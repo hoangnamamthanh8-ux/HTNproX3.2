@@ -10,6 +10,7 @@ import {
   OutputBusTarget,
   ScannedAudioDevice,
   ScannedOutputDevice,
+  SceneRecallScope,
   ScribbleColor,
   StripIconKey,
 } from '../../types/mixer';
@@ -39,6 +40,12 @@ interface SetupViewProps {
   onCopyChannel: () => void;
   onPasteChannel: () => void;
   hasCopiedChannel: boolean;
+  recallScope: SceneRecallScope;
+  currentSceneSlot: number;
+  onToggleRecallSafe: (chId: number) => void;
+  onToggleRecallScope: (key: keyof SceneRecallScope) => void;
+  onLoadScene: (slot: number) => void;
+  onSaveScene: () => void;
 }
 
 const PRESET_SWATCHES: { color: ScribbleColor; hex: string; label: string }[] = [
@@ -76,6 +83,12 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onCopyChannel,
   onPasteChannel,
   hasCopiedChannel,
+  recallScope,
+  currentSceneSlot,
+  onToggleRecallSafe,
+  onToggleRecallScope,
+  onLoadScene,
+  onSaveScene,
 }) => {
   const [bankPage, setBankPage] = useState<'1-16' | '17-32'>(ch.id >= 17 && ch.id <= 32 ? '17-32' : '1-16');
 
@@ -114,18 +127,28 @@ export const SetupView: React.FC<SetupViewProps> = ({
         {/* Left: Channel Rename + Scribble Color + Icon + Master Multi-Output */}
         <div className="flex flex-col gap-1.5">
           <div className="bg-[#080c14] border border-slate-800 rounded p-2 flex flex-col gap-1.5">
-            <label className="flex items-center justify-between gap-2 text-[9px] font-bold text-slate-300">
-              <span>Tên kênh ({ch.code}):</span>
-              <input
-                type="text"
-                maxLength={8}
-                value={ch.name}
-                onChange={(e) => onRenameChannel(e.target.value.toUpperCase())}
-                placeholder="Tên tối đa 8 ký tự"
-                aria-label="Channel name"
-                className="w-36 bg-slate-950 border border-slate-700 rounded px-2 py-0.5 text-[9.5px] font-mono-tech font-bold text-white"
-              />
-            </label>
+            <div className="flex items-center justify-between gap-2 text-[9px] font-bold text-slate-300">
+              <label className="flex items-center gap-2 min-w-0">
+                <span>Tên kênh ({ch.code}):</span>
+                <input
+                  type="text"
+                  maxLength={8}
+                  value={ch.name}
+                  onChange={(e) => onRenameChannel(e.target.value.toUpperCase())}
+                  placeholder="Tên tối đa 8 ký tự"
+                  aria-label="Channel name"
+                  className="w-28 bg-slate-950 border border-slate-700 rounded px-2 py-0.5 text-[9.5px] font-mono-tech font-bold text-white"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => onToggleRecallSafe(ch.id)}
+                aria-pressed={Boolean(ch.recallSafe)}
+                className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold shrink-0 ${ch.recallSafe ? 'active-yellow' : 'text-slate-300'}`}
+              >
+                {ch.recallSafe ? '🔒 SAFE ON' : '🔓 RECALL SAFE'}
+              </button>
+            </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
               {PRESET_SWATCHES.map((s) => (
@@ -211,6 +234,58 @@ export const SetupView: React.FC<SetupViewProps> = ({
               >
                 📥 Paste
               </button>
+            </div>
+
+            {/* Scene Recall Scope & 8 Show Scenes */}
+            <div className="border-t border-slate-800/80 pt-1.5 flex flex-col gap-1">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="text-[7.5px] font-extrabold text-amber-300 uppercase">
+                  Scene Recall Scope (SC0{currentSceneSlot})
+                </span>
+                <div className="flex flex-wrap items-center gap-0.5">
+                  {(
+                    [
+                      ['faders', 'Faders'],
+                      ['eq', 'EQ'],
+                      ['dynamics', 'Dyn'],
+                      ['fxRouting', 'FX/Route'],
+                      ['preampNames', 'Preamp'],
+                    ] as const
+                  ).map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => onToggleRecallScope(k)}
+                      aria-pressed={recallScope[k]}
+                      className={`hw-btn px-1 py-0.5 rounded text-[6.5px] font-bold ${recallScope[k] ? 'active-blue' : 'opacity-60'}`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center gap-1">
+                <div className="grid grid-cols-8 gap-0.5 flex-1">
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((slot) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      onClick={() => onLoadScene(slot)}
+                      aria-pressed={currentSceneSlot === slot}
+                      className={`hw-btn py-0.5 rounded text-[6.5px] font-extrabold ${currentSceneSlot === slot ? 'active-blue' : ''}`}
+                    >
+                      SC0{slot}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={onSaveScene}
+                  className="hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold text-emerald-300 shrink-0"
+                >
+                  SAVE
+                </button>
+              </div>
             </div>
           </div>
 
@@ -386,7 +461,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     onClick={() => onSelectChannel(c.id)}
                     className="flex items-center justify-between text-[7.5px] font-extrabold text-left cursor-pointer"
                   >
-                    <span className={isSel ? 'text-amber-300' : 'text-sky-300'}>{c.code}</span>
+                    <span className={isSel ? 'text-amber-300' : 'text-sky-300'}>
+                      {c.code}{c.recallSafe ? ' 🔒' : ''}
+                    </span>
                     <span className="text-slate-300 truncate max-w-[54px]">{c.name}</span>
                   </button>
                   <select

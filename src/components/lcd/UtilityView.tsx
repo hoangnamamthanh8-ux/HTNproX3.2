@@ -244,6 +244,13 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
           >
             USB 1-8
           </button>
+          <a
+            href="/downloads/HTNproX-X32-Offline.zip"
+            download="HTNproX-X32-Offline.zip"
+            className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-cyan-300"
+          >
+            ⬇ ZIP OFFLINE
+          </a>
         </div>
       </div>
     </div>

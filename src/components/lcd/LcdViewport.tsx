@@ -16,6 +16,7 @@ import {
   ProQBand,
   ScannedAudioDevice,
   ScannedOutputDevice,
+  SceneRecallScope,
   ScribbleColor,
   StripIconKey,
   XtecSideState,
@@ -131,6 +132,15 @@ interface LcdViewportProps {
   onTapTempo: () => void;
   onSetInputSource: (src: string) => void;
   onUploadAudioFile: (file: File) => void;
+  recallScope: SceneRecallScope;
+  currentSceneSlot: number;
+  onToggleRecallSafe: (chId: number) => void;
+  onToggleRecallScope: (key: keyof SceneRecallScope) => void;
+  onLoadScene: (slot: number) => void;
+  onSaveScene: () => void;
+  midiBindingCount: number;
+  onScanMidi: () => void;
+  onToggleMidiLearn: () => void;
 }
 
 const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
@@ -270,6 +280,12 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onCopyChannel={props.onCopyChannel}
             onPasteChannel={props.onPasteChannel}
             hasCopiedChannel={props.hasCopiedChannel}
+            recallScope={props.recallScope}
+            currentSceneSlot={props.currentSceneSlot}
+            onToggleRecallSafe={props.onToggleRecallSafe}
+            onToggleRecallScope={props.onToggleRecallScope}
+            onLoadScene={props.onLoadScene}
+            onSaveScene={props.onSaveScene}
           />
         )}
 
@@ -333,6 +349,9 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             usbAudioActive={usbAudioActive}
             onScanUsbDevices={props.onScanUsbDevices}
             onUnlockAndScanDevices={props.onUnlockAndScanDevices}
+            midiBindingCount={props.midiBindingCount}
+            onScanMidi={props.onScanMidi}
+            onToggleMidiLearn={props.onToggleMidiLearn}
             onToggleMultiInput={props.onToggleMultiInput}
             onChangeMultiInputChannel={props.onChangeMultiInputChannel}
             onToggleMultiOutput={props.onToggleMultiOutput}

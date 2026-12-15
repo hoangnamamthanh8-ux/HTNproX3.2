@@ -19,6 +19,10 @@ import {
   shadeHexColor,
   getContrastInkForHex,
   encodeStereoWavBuffer,
+  DEFAULT_RECALL_SCOPE,
+  applySceneWithScope,
+  parseMidiCcMessage,
+  encodeOscMessage,
 } from './dspMath';
 import { createInitialChannels } from '../data/consolePresets';
 
@@ -173,3 +177,49 @@ test('parseAutoFxEchoParams and clampEchoParams parse all 9 FX modes and clamp b
   assert.equal(clamped.hpfHz, 20);
   assert.equal(clamped.lpfHz, 20000);
 });
+
+test('applySceneWithScope preserves recallSafe channels and respects partial scope flags', () => {
+  const base = createInitialChannels();
+  const current = base.map((c) => {
+    if (c.id === 1) return { ...c, fader: 91, name: 'MC_LOCK', recallSafe: true };
+    if (c.id === 2) return { ...c, fader: 77, eqOn: false, name: 'KEEP_NM' };
+    return c;
+  });
+  const recalled = base.map((c) => {
+    if (c.id === 1) return { ...c, fader: 12, name: 'OVERWR' };
+    if (c.id === 2) return { ...c, fader: 35, eqOn: true, name: 'NEW_NM', gain: 24 };
+    return c;
+  });
+  const merged = applySceneWithScope(current, recalled, {
+    ...DEFAULT_RECALL_SCOPE,
+    faders: false,
+    preampNames: false,
+  });
+  const ch1 = merged.find((c) => c.id === 1)!;
+  const ch2 = merged.find((c) => c.id === 2)!;
+  assert.equal(ch1.fader, 91);
+  assert.equal(ch1.name, 'MC_LOCK');
+  assert.equal(ch2.fader, 77); // faders unchecked -> preserved
+  assert.equal(ch2.name, 'KEEP_NM'); // preampNames unchecked -> preserved
+  assert.equal(ch2.eqOn, true); // eq checked -> updated from scene
+});
+
+test('parseMidiCcMessage decodes CC channel, controller, value, and normalized percentage', () => {
+  assert.equal(parseMidiCcMessage([0x90, 60, 127]), null); // Note On ignored
+  const cc = parseMidiCcMessage(new Uint8Array([0xb2, 7, 127]));
+  assert.deepEqual(cc, { midiChannel: 3, cc: 7, value: 127, pct: 100 });
+  const ccZero = parseMidiCcMessage([0xb0, 10, 0]);
+  assert.deepEqual(ccZero, { midiChannel: 1, cc: 10, value: 0, pct: 0 });
+});
+
+test('encodeOscMessage formats 4-byte aligned OSC address, type tag, and IEEE754 float32', () => {
+  const pkt = encodeOscMessage('/ch/01/mix/fader', 0.5);
+  assert.equal(pkt.length, 28);
+  assert.equal(pkt.length % 4, 0);
+  const text = new TextDecoder().decode(pkt.slice(0, pkt.length - 4));
+  assert.ok(text.startsWith('/ch/01/mix/fader'));
+  assert.ok(text.includes(',f'));
+  const view = new DataView(pkt.buffer, pkt.byteOffset, pkt.byteLength);
+  assert.equal(view.getFloat32(pkt.length - 4, false), 0.5);
+});
+

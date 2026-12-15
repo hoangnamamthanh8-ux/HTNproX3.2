@@ -18,8 +18,11 @@ interface ConnectViewProps {
   multiOutputRoutes: MultiOutputRoute[];
   channels: MixerChannel[];
   usbAudioActive: boolean;
+  midiBindingCount: number;
   onScanUsbDevices: () => void;
   onUnlockAndScanDevices: () => void;
+  onScanMidi: () => void;
+  onToggleMidiLearn: () => void;
   onToggleMultiInput: (deviceId: string, label: string, chId: number, enabled: boolean) => void;
   onChangeMultiInputChannel: (deviceId: string, label: string, chId: number) => void;
   onToggleMultiOutput: (deviceId: string, label: string, bus: OutputBusTarget, enabled: boolean) => void;
@@ -38,8 +41,11 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
   multiOutputRoutes,
   channels,
   usbAudioActive,
+  midiBindingCount,
   onScanUsbDevices,
   onUnlockAndScanDevices,
+  onScanMidi,
+  onToggleMidiLearn,
   onToggleMultiInput,
   onChangeMultiInputChannel,
   onToggleMultiOutput,
@@ -241,14 +247,29 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
       {/* 3 Connection Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-1.5 shrink-0">
         <div className="bg-[#080c14] border border-slate-800 rounded p-1.5">
-          <div className="flex items-center justify-between text-[8px] font-extrabold">
+          <div className="flex items-center justify-between text-[8px] font-extrabold gap-1">
             <span className="text-emerald-300">USB / MIDI BRIDGE</span>
-            <span className={hwState.usbConnected || usbAudioActive || activeInCount > 0 ? 'text-emerald-400' : 'text-slate-400'}>
-              {hwState.usbConnected || usbAudioActive || activeInCount > 0 ? 'LIVE' : 'STANDBY'}
-            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onScanMidi}
+                className="px-1.5 rounded bg-slate-800 hover:bg-slate-700 text-[6.5px] font-extrabold text-sky-300"
+              >
+                Quét MIDI
+              </button>
+              <button
+                type="button"
+                onClick={onToggleMidiLearn}
+                aria-pressed={hwState.midiLearnActive}
+                className={`px-1.5 rounded text-[6.5px] font-extrabold ${hwState.midiLearnActive ? 'bg-amber-400 text-black' : 'bg-slate-800 text-slate-300'}`}
+              >
+                {hwState.midiLearnActive ? 'LEARN ON' : 'MIDI LEARN'}
+              </button>
+            </div>
           </div>
-          <div className="text-[7px] font-mono-tech text-slate-300 mt-0.5">
-            In: {audioDevices.length} • Out: {outputDevices.length} • MIDI: {hwState.midiInputs.length}
+          <div className="text-[7px] font-mono-tech text-slate-300 mt-0.5 truncate">
+            In:{audioDevices.length} • Out:{outputDevices.length} • MIDI:{hwState.midiInputs.length} • Map:{midiBindingCount}
+            {hwState.lastMidiCc ? ` (${hwState.lastMidiCc})` : ''}
           </div>
         </div>
 

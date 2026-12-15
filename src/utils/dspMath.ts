@@ -12,6 +12,7 @@ import {
   MultiOutputRoute,
   OutputBusTarget,
   ProQBand,
+  SceneRecallScope,
 } from '../types/mixer';
 
 export function faderPctToLinearGain(pct: number): number {
@@ -414,5 +415,123 @@ export function parseAutoFxEchoParams(mode: AutoFxModePreset): EchoParams {
     modDepthPct: mode.id === 9 ? 65 : mode.id === 5 ? 35 : 22,
   });
 }
+
+export const DEFAULT_RECALL_SCOPE: SceneRecallScope = {
+  faders: true,
+  eq: true,
+  dynamics: true,
+  fxRouting: true,
+  preampNames: true,
+};
+
+export function applySceneWithScope(
+  currentChannels: MixerChannel[],
+  recalledChannels: MixerChannel[],
+  scope: SceneRecallScope,
+): MixerChannel[] {
+  const recalledById = new Map(recalledChannels.map((c) => [c.id, c]));
+  return currentChannels.map((cur) => {
+    if (cur.recallSafe) return cur;
+    const next = recalledById.get(cur.id);
+    if (!next) return cur;
+    return {
+      ...cur,
+      ...(scope.faders
+        ? {
+            fader: next.fader,
+            mute: next.mute,
+            solo: next.solo,
+            pan: next.pan,
+            dcaIdx: next.dcaIdx,
+            grpIdx: next.grpIdx,
+            linked: next.linked,
+          }
+        : {}),
+      ...(scope.eq
+        ? {
+            eqOn: next.eqOn,
+            eqModel: next.eqModel,
+            eqBands: next.eqBands,
+            eq15Gains: next.eq15Gains,
+            hpfOn: next.hpfOn,
+            hpfFreq: next.hpfFreq,
+            lpfOn: next.lpfOn,
+            lpfFreq: next.lpfFreq,
+          }
+        : {}),
+      ...(scope.dynamics
+        ? {
+            gateOn: next.gateOn,
+            gateThr: next.gateThr,
+            compOn: next.compOn,
+            compThr: next.compThr,
+            heater: next.heater,
+          }
+        : {}),
+      ...(scope.fxRouting
+        ? {
+            fxSend: next.fxSend,
+            sends: next.sends,
+            xtecInsert: next.xtecInsert,
+            fbeNotches: next.fbeNotches,
+            inputSource: next.inputSource,
+          }
+        : {}),
+      ...(scope.preampNames
+        ? {
+            name: next.name,
+            gain: next.gain,
+            phantom48v: next.phantom48v,
+            phase: next.phase,
+            color: next.color,
+            customColor: next.customColor,
+            icon: next.icon,
+          }
+        : {}),
+    };
+  });
+}
+
+export function parseMidiCcMessage(
+  data: Uint8Array | number[],
+): { midiChannel: number; cc: number; value: number; pct: number } | null {
+  if (!data || data.length < 3) return null;
+  const status = data[0] & 0xf0;
+  if (status !== 0xb0) return null;
+  const midiChannel = (data[0] & 0x0f) + 1;
+  const cc = data[1] & 0x7f;
+  const value = data[2] & 0x7f;
+  const pct = Math.round((value / 127) * 100);
+  return { midiChannel, cc, value, pct };
+}
+
+function padOscString(str: string): Uint8Array {
+  const encoder = new TextEncoder();
+  const raw = encoder.encode(str);
+  const totalLen = Math.ceil((raw.length + 1) / 4) * 4;
+  const out = new Uint8Array(totalLen);
+  out.set(raw);
+  return out;
+}
+
+export function encodeOscMessage(address: string, floatArg?: number): Uint8Array {
+  const addrBytes = padOscString(address.startsWith('/') ? address : `/${address}`);
+  if (floatArg === undefined) {
+    const tagBytes = padOscString(',');
+    const out = new Uint8Array(addrBytes.length + tagBytes.length);
+    out.set(addrBytes, 0);
+    out.set(tagBytes, addrBytes.length);
+    return out;
+  }
+  const tagBytes = padOscString(',f');
+  const valBuf = new ArrayBuffer(4);
+  new DataView(valBuf).setFloat32(0, floatArg, false);
+  const out = new Uint8Array(addrBytes.length + tagBytes.length + 4);
+  out.set(addrBytes, 0);
+  out.set(tagBytes, addrBytes.length);
+  out.set(new Uint8Array(valBuf), addrBytes.length + tagBytes.length);
+  return out;
+}
+
 
 

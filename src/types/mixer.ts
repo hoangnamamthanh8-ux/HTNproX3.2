@@ -149,6 +149,7 @@ export interface MixerChannel {
   dcaIdx: number;
   fbeNotches: FbeNotch[];
   heater: HeaterState;
+  recallSafe?: boolean;
   isMaster?: boolean;
   meter: number;
   grMeter: number;
@@ -369,6 +370,21 @@ export interface InOutNodeDef {
 
 export type InOutEdge = [fromId: string, toId: string, label?: string, isSidechain?: boolean];
 
+export interface SceneRecallScope {
+  faders: boolean;
+  eq: boolean;
+  dynamics: boolean;
+  fxRouting: boolean;
+  preampNames: boolean;
+}
+
+export interface MidiBinding {
+  cc: number;
+  midiChannel: number;
+  chId: number;
+  target: 'fader' | 'mute' | 'pan';
+}
+
 export interface FullShowPayload {
   version: string;
   channels: Partial<MixerChannel>[];
@@ -380,6 +396,7 @@ export interface FullShowPayload {
   autoFbeActive: boolean;
   activeBankLayer: BankLayerId;
   selectedChId: number;
+  recallScope?: SceneRecallScope;
   usbAudioPrefs?: {
     preferredDeviceId: string;
     autoHotplug: boolean;

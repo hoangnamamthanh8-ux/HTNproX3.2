@@ -21,6 +21,7 @@ import {
   faderPctToLinearGain,
   makeSaturationCurve,
 } from '../utils/dspMath';
+import { MASTER_DSP_WORKLET_CODE, MASTER_DSP_WORKLET_NAME } from './dspWorkletCode';
 
 export interface ChannelDspChain {
   inputGain: GainNode;
@@ -62,6 +63,8 @@ export class MixerAudioEngine {
   masterSubDelay: DelayNode | null = null;
   masterPreAnalyser: AnalyserNode | null = null;
   masterCompressor: DynamicsCompressorNode | null = null;
+  masterWorklet: AudioWorkletNode | null = null;
+  masterWorkletActive = false;
   masterAnalyser: AnalyserNode | null = null;
   masterFft: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(512));
   masterTimeData: Float32Array<ArrayBuffer> = new Float32Array(new ArrayBuffer(1024 * 4));
@@ -191,6 +194,36 @@ export class MixerAudioEngine {
     this.masterSubDelay.connect(this.masterCompressor);
     this.masterCompressor.connect(this.masterAnalyser);
     this.masterAnalyser.connect(ctx.destination);
+
+    // Asynchronously load AudioWorkletNode for sample-accurate True-Peak Limiter, Width, Transients & Clipper
+    if (typeof AudioWorkletNode !== 'undefined' && ctx.audioWorklet) {
+      const blob = new Blob([MASTER_DSP_WORKLET_CODE], { type: 'application/javascript' });
+      const workletUrl = URL.createObjectURL(blob);
+      ctx.audioWorklet
+        .addModule(workletUrl)
+        .then(() => {
+          URL.revokeObjectURL(workletUrl);
+          if (!this.ctx || !this.masterCompressor || !this.masterAnalyser) return;
+          const node = new AudioWorkletNode(this.ctx, MASTER_DSP_WORKLET_NAME, {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            outputChannelCount: [2],
+          });
+          try {
+            this.masterCompressor.disconnect(this.masterAnalyser);
+          } catch {
+            // ignore
+          }
+          this.masterCompressor.connect(node);
+          node.connect(this.masterAnalyser);
+          this.masterWorklet = node;
+          this.masterWorkletActive = true;
+        })
+        .catch(() => {
+          URL.revokeObjectURL(workletUrl);
+          this.masterWorkletActive = false;
+        });
+    }
 
     this.fxReverbConvolver = ctx.createConvolver();
     this.fxReverbConvolver.buffer = this.createImpulseResponse(2.2, 2.6);
@@ -636,7 +669,33 @@ export class MixerAudioEngine {
         }),
       );
     this.updateMaster(channels, ctxParams.geq, ctxParams.global, ctxParams.talkback);
+    this.updateMasterWorklet(channels, ctxParams.monoSum, ctxParams.licenseActivated);
     this.applyFxRackParams(ctxParams.fxRack);
+  }
+
+  updateMasterWorklet(channels: MixerChannel[], monoSum: boolean, licenseActivated: boolean) {
+    if (!this.ctx || !this.masterWorklet) return;
+    const masterCh = channels.find((c) => c.isMaster);
+    if (!masterCh) return;
+    const hd = masterCh.heater;
+    const now = this.ctx.currentTime;
+    const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+    const params = this.masterWorklet.parameters as unknown as Map<string, AudioParam>;
+    const setP = (name: string, val: number) => {
+      const p = params.get(name);
+      if (p) p.setTargetAtTime(val, now, 0.02);
+    };
+    const clipModeIdx = hd.clipMode === 'Hard' ? 1 : hd.clipMode === 'Tape' ? 2 : 0;
+    setP('limiterOn', hd.stages?.comp && hd.limiter ? 1 : 1);
+    setP('limiterCeilingDb', clamp(hd.stages?.clipper ? Math.min(-0.3, hd.clipThr ?? -1.5) : -0.3, -12, 0));
+    setP('stereoWidth', clamp(monoSum || hd.monoizer ? 0 : (hd.masterWidth ?? 100) / 100, 0, 2));
+    setP('monoizer', monoSum || hd.monoizer ? 1 : 0);
+    setP('trIntensity', clamp(licenseActivated && hd.stages?.transients ? hd.trIntensity || 0 : 0, 0, 100));
+    setP('trAtk', clamp(hd.trAtk || 0, -100, 100));
+    setP('trSustain', clamp((hd.trSustain || 0) / 4, -100, 100));
+    setP('clipperOn', hd.stages?.clipper ? 1 : 0);
+    setP('clipThrDb', clamp(hd.clipThr ?? -1.5, -24, 0));
+    setP('clipMode', clipModeIdx);
   }
 
   applyFxRackParams(fxRack: FxRackState) {

@@ -1,0 +1,42 @@
+appId: com.htnprox.x32console
+productName: HTNproX X32
+copyright: Copyright © 2026 HTNproX Audio
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+
+extraMetadata:
+  main: electron/main.cjs
+
+mac:
+  category: public.app-category.music
+  icon: build/icon.png
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: HTNproX X32 Console cần quyền truy cập micro và giao diện âm thanh USB/Loopback để xử lý tín hiệu trực tiếp.
+    NSCameraUsageDescription: Không sử dụng camera.
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+
+dmg:
+  title: HTNproX X32 Vintage Console 32CH
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
+
+zip:
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}

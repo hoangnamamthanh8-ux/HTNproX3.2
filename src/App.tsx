@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
+import { midiController } from './audio/midiEngine';
 import { StripMeterHandles } from './components/FaderStrip';
 import { LeftConsoleDeck } from './components/LeftConsoleDeck';
 import { MasterDock } from './components/MasterDock';
@@ -28,6 +29,7 @@ import {
   HwConnectionState,
   LcdPageId,
   LicenseState,
+  MidiBinding,
   MixerChannel,
   MultiInputRoute,
   MultiOutputRoute,
@@ -35,14 +37,18 @@ import {
   ProQBand,
   ScannedAudioDevice,
   ScannedOutputDevice,
+  SceneRecallScope,
   ScribbleColor,
   StripIconKey,
   XtecSideState,
   XtecState,
 } from './types/mixer';
 import {
+  DEFAULT_RECALL_SCOPE,
+  applySceneWithScope,
   computeExpectedCodeForSerial,
   computeSubAlignCorrelation,
+  encodeOscMessage,
   generateSerialFromDevice,
   getLinkPartner,
   getMuteGroupChannelIds,
@@ -55,6 +61,7 @@ import {
 const AUTOSAVE_KEY = 'htnprox_autosave_v1';
 const ECO_KEY = 'htnprox_eco_cpu_v1';
 const LICENSE_KEY = 'htnprox_offline_license_v1';
+const MIDI_BINDINGS_KEY = 'htnprox_midi_bindings_v1';
 
 const LCD_PAGE_CYCLE: LcdPageId[] = [
   'METERS',
@@ -156,6 +163,21 @@ export default function App() {
   const [activeEqBand, setActiveEqBand] = useState<EqBandKey>('low');
   const [sendsOnFaderIdx, setSendsOnFaderIdx] = useState<number | null>(null);
   const [currentSceneSlot, setCurrentSceneSlot] = useState<number>(1);
+  const [recallScope, setRecallScope] = useState<SceneRecallScope>(
+    savedShow?.recallScope ? { ...DEFAULT_RECALL_SCOPE, ...savedShow.recallScope } : DEFAULT_RECALL_SCOPE,
+  );
+  const [midiBindings, setMidiBindings] = useState<MidiBinding[]>(() => {
+    try {
+      const raw = localStorage.getItem(MIDI_BINDINGS_KEY);
+      return raw ? (JSON.parse(raw) as MidiBinding[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const armedMidiTargetRef = useRef<{ chId: number; target: 'fader' | 'mute' | 'pan' }>({
+    chId: 1,
+    target: 'fader',
+  });
   const [muteGroups, setMuteGroups] = useState<boolean[]>(
     savedShow?.muteGroups && savedShow.muteGroups.length === 6
       ? savedShow.muteGroups
@@ -318,6 +340,7 @@ export default function App() {
           autoFbeActive,
           activeBankLayer,
           selectedChId,
+          recallScope,
           usbAudioPrefs: { preferredDeviceId: selectedAudioDeviceId, autoHotplug: true },
         };
         localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(payload));
@@ -326,7 +349,7 @@ export default function App() {
       }
     }, 650);
     return () => clearTimeout(t);
-  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, autoFbeActive, activeBankLayer, selectedChId, selectedAudioDeviceId]);
+  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, autoFbeActive, activeBankLayer, selectedChId, recallScope, selectedAudioDeviceId]);
 
   // Clock & Uptime
   useEffect(() => {
@@ -524,9 +547,23 @@ export default function App() {
     [],
   );
 
+  const sendOscParam = useCallback(
+    (addr: string, val: number) => {
+      const bridge = (window as unknown as {
+        htnproxDesktop?: { sendOsc: (ip: string, port: number, bytes: number[]) => Promise<{ ok: boolean }> };
+      }).htnproxDesktop;
+      if (hwState.lanConnected && bridge?.sendOsc) {
+        const bytes = Array.from(encodeOscMessage(addr, val));
+        void bridge.sendOsc(hwState.lanIp, hwState.lanPort, bytes);
+      }
+    },
+    [hwState.lanConnected, hwState.lanIp, hwState.lanPort],
+  );
+
   const handleFaderChange = useCallback(
     (chId: number, pct: number) => {
       const clamped = Math.max(0, Math.min(100, pct));
+      armedMidiTargetRef.current = { chId, target: 'fader' };
       if (sendsOnFaderIdx !== null) {
         updateChannelWithLink(chId, (c) => {
           if (c.kind !== 'input') return { fader: clamped };
@@ -539,9 +576,14 @@ export default function App() {
         });
       } else {
         updateChannelWithLink(chId, () => ({ fader: clamped }));
+        const oscAddr =
+          chId === MASTER_CH_ID
+            ? '/main/st/mix/fader'
+            : `/ch/${String(chId).padStart(2, '0')}/mix/fader`;
+        sendOscParam(oscAddr, clamped / 100);
       }
     },
-    [sendsOnFaderIdx, updateChannelWithLink],
+    [sendsOnFaderIdx, updateChannelWithLink, sendOscParam],
   );
 
   const handleToggleLink = useCallback((chId: number) => {
@@ -606,20 +648,84 @@ export default function App() {
         }
         const parsed = JSON.parse(raw) as Partial<FullShowPayload>;
         if (parsed.channels) {
-          setChannels((prev) => hydrateChannelList(prev, parsed.channels));
+          setChannels((prev) => {
+            const hydrated = hydrateChannelList(prev, parsed.channels);
+            return applySceneWithScope(prev, hydrated, recallScope);
+          });
         }
         if (parsed.muteGroups) setMuteGroups(parsed.muteGroups);
-        if (parsed.xtecState) setXtecState({ ...createInitialXtecState(), ...parsed.xtecState });
-        if (parsed.geqState) setGeqState({ ...createInitialGeqState(), ...parsed.geqState });
-        if (parsed.fxRackState) setFxRackState(hydrateFxRackState(parsed.fxRackState));
+        if (parsed.xtecState && recallScope.eq) {
+          setXtecState({ ...createInitialXtecState(), ...parsed.xtecState });
+        }
+        if (parsed.geqState && recallScope.eq) {
+          setGeqState({ ...createInitialGeqState(), ...parsed.geqState });
+        }
+        if (parsed.fxRackState && recallScope.fxRouting) {
+          setFxRackState(hydrateFxRackState(parsed.fxRackState));
+        }
         if (parsed.globalParams) setGlobalParams(parsed.globalParams);
-        showToast(`Đã gọi Scene SC0${slot}`);
+        showToast(`Đã gọi Scene SC0${slot} theo Recall Scope`);
       } catch {
         showToast(`Lỗi khi đọc Scene SC0${slot}`);
       }
     },
-    [showToast],
+    [recallScope, showToast],
   );
+
+  const midiRuntimeRef = useRef({ midiLearnActive: false, midiBindings });
+  midiRuntimeRef.current = { midiLearnActive: hwState.midiLearnActive, midiBindings };
+
+  const handleScanMidi = useCallback(async () => {
+    const res = await midiController.connect(({ deviceName, midiChannel, cc, value, pct }) => {
+      const ccLabel = `CH${midiChannel} CC${cc}:${value}`;
+      setHwState((p) => ({ ...p, lastMidiCc: ccLabel }));
+      pushPacketLog('RX', 'MIDI', `${deviceName} -> ${ccLabel}`);
+
+      const rt = midiRuntimeRef.current;
+      if (rt.midiLearnActive) {
+        const target = armedMidiTargetRef.current;
+        const nextBinding: MidiBinding = { cc, midiChannel, chId: target.chId, target: target.target };
+        setMidiBindings((prev) => {
+          const filtered = prev.filter(
+            (b) => !(b.cc === cc && b.midiChannel === midiChannel) && !(b.chId === target.chId && b.target === target.target),
+          );
+          const updated = [...filtered, nextBinding];
+          try {
+            localStorage.setItem(MIDI_BINDINGS_KEY, JSON.stringify(updated));
+          } catch {
+            // ignore
+          }
+          return updated;
+        });
+        setHwState((p) => ({ ...p, midiLearnActive: false }));
+        showToast(`Đã gán MIDI CC${cc} (CH${midiChannel}) -> CH${target.chId} ${target.target.toUpperCase()}`);
+        return;
+      }
+
+      const matched = rt.midiBindings.find((b) => b.cc === cc && b.midiChannel === midiChannel);
+      if (matched) {
+        if (matched.target === 'fader') {
+          updateChannelWithLink(matched.chId, () => ({ fader: pct }));
+        } else if (matched.target === 'mute') {
+          updateChannelWithLink(matched.chId, () => ({ mute: value >= 64 }));
+        } else if (matched.target === 'pan') {
+          updateChannelWithLink(matched.chId, () => ({ pan: Math.round((pct - 50) * 2) }));
+        }
+      }
+    });
+
+    setHwState((p) => ({
+      ...p,
+      midiInputs: res.inputs,
+      midiOutputs: res.outputs,
+    }));
+    if (!res.supported) {
+      showToast('Trình duyệt hiện tại chưa bật Web MIDI API (hỗ trợ trên Chrome/Edge/Electron)');
+      return;
+    }
+    pushPacketLog('RX', 'MIDI', `Found ${res.inputs.length} MIDI In / ${res.outputs.length} MIDI Out`);
+    showToast(`Đã quét MIDI: ${res.inputs.length} Input, ${res.outputs.length} Output`);
+  }, [pushPacketLog, showToast, updateChannelWithLink]);
 
   // Audio Device Scanning (Inputs + Outputs) & Multi-Device Live Routing
   const scanAudioDevices = useCallback(async () => {
@@ -1204,6 +1310,7 @@ export default function App() {
               autoFbeActive,
               activeBankLayer,
               selectedChId,
+              recallScope,
             };
             triggerTextDownload(
               `HTNproX_X32_Show_${new Date().toISOString().slice(0, 10)}.json`,
@@ -1446,6 +1553,25 @@ export default function App() {
               }
             });
           }}
+          recallScope={recallScope}
+          currentSceneSlot={currentSceneSlot}
+          onToggleRecallSafe={(chId) =>
+            setChannels((prev) =>
+              prev.map((c) => (c.id === chId ? { ...c, recallSafe: !c.recallSafe } : c)),
+            )
+          }
+          onToggleRecallScope={(key) =>
+            setRecallScope((prev) => ({ ...prev, [key]: !prev[key] }))
+          }
+          onLoadScene={handleLoadScene}
+          onSaveScene={handleSaveCurrentScene}
+          midiBindingCount={midiBindings.length}
+          onScanMidi={() => void handleScanMidi()}
+          onToggleMidiLearn={() => {
+            armedMidiTargetRef.current = { chId: selectedChId, target: 'fader' };
+            setHwState((p) => ({ ...p, midiLearnActive: !p.midiLearnActive }));
+            void handleScanMidi();
+          }}
         />
       </div>
 
@@ -1459,7 +1585,16 @@ export default function App() {
         muteGroups={muteGroups}
         onSelectBankLayer={setActiveBankLayer}
         onSelectChannel={setSelectedChId}
-        onToggleMute={(id) => updateChannelWithLink(id, (c) => ({ mute: !c.mute }))}
+        onToggleMute={(id) => {
+          armedMidiTargetRef.current = { chId: id, target: 'mute' };
+          const curCh = channels.find((c) => c.id === id);
+          if (curCh) {
+            const addr =
+              id === MASTER_CH_ID ? '/main/st/mix/on' : `/ch/${String(id).padStart(2, '0')}/mix/on`;
+            sendOscParam(addr, curCh.mute ? 1 : 0);
+          }
+          updateChannelWithLink(id, (c) => ({ mute: !c.mute }));
+        }}
         onToggleSolo={(id) => updateChannelWithLink(id, (c) => ({ solo: !c.solo }))}
         onToggleLink={handleToggleLink}
         onFaderChange={handleFaderChange}
@@ -1484,7 +1619,13 @@ export default function App() {
           const found = audioDevices.find((d) => d.deviceId === id);
           if (id) void routeDeviceStreamToChannel(id, found?.shortLabel || 'USB Audio');
         }}
-        onUpdateHwState={(patch) => setHwState((p) => ({ ...p, ...patch }))}
+        onUpdateHwState={(patch) => {
+          setHwState((p) => ({ ...p, ...patch }));
+          if (patch.midiLearnActive) {
+            armedMidiTargetRef.current = { chId: selectedChId, target: 'fader' };
+            void handleScanMidi();
+          }
+        }}
         onToggleLan={() =>
           setHwState((p) => ({
             ...p,
@@ -1511,13 +1652,14 @@ export default function App() {
             `#!/bin/bash\necho "HTNproX X32 Console Desktop Launcher"\nopen "http://localhost:3000"\n`,
           )
         }
-        onDownloadOfflineHtml={() =>
-          triggerTextDownload(
-            'HTNproX_X32_Snapshot.json',
-            JSON.stringify({ version: '2.0', geqFreqs: GEQ_31_FREQS, channels }, null, 2),
-            'application/json',
-          )
-        }
+        onDownloadOfflineHtml={() => {
+          const a = document.createElement('a');
+          a.href = '/downloads/HTNproX-X32-Offline.zip';
+          a.download = 'HTNproX-X32-Offline.zip';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }}
         licenseState={licenseState}
         onActivateLicense={(serialRaw, codeRaw) => {
           const serial = normalizeSerialInput(serialRaw) || generateSerialFromDevice();

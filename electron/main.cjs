@@ -1,0 +1,196 @@
+const { app, BrowserWindow, ipcMain, Menu, session, shell, systemPreferences } = require('electron');
+const dgram = require('dgram');
+const path = require('path');
+
+let udpSocket = null;
+function getUdpSocket() {
+  if (!udpSocket) {
+    udpSocket = dgram.createSocket('udp4');
+    udpSocket.on('error', () => {});
+  }
+  return udpSocket;
+}
+
+let mainWindow = null;
+
+function createAppMenu() {
+  const isMac = process.platform === 'darwin';
+  const template = [
+    ...(isMac
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: 'about', label: 'Về HTNproX X32 Console' },
+              { type: 'separator' },
+              { role: 'services' },
+              { type: 'separator' },
+              { role: 'hide' },
+              { role: 'hideOthers' },
+              { role: 'unhide' },
+              { type: 'separator' },
+              { role: 'quit', label: 'Thoát HTNproX X32' },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: 'File',
+      submenu: [isMac ? { role: 'close', label: 'Đóng cửa sổ' } : { role: 'quit' }],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload', label: 'Tải lại' },
+        { role: 'forceReload', label: 'Tải lại hoàn toàn' },
+        { role: 'toggleDevTools', label: 'Công cụ nhà phát triển' },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: 'Toàn màn hình' },
+      ],
+    },
+    {
+      label: 'Window',
+      submenu: [
+        { role: 'minimize' },
+        { role: 'zoom' },
+        ...(isMac
+          ? [{ type: 'separator' }, { role: 'front' }]
+          : [{ role: 'close' }]),
+      ],
+    },
+  ];
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+async function ensureMacAudioPermissions() {
+  if (process.platform === 'darwin' && systemPreferences && systemPreferences.askForMediaAccess) {
+    try {
+      const status = systemPreferences.getMediaAccessStatus('microphone');
+      if (status !== 'granted') {
+        await systemPreferences.askForMediaAccess('microphone');
+      }
+    } catch {
+      // Ignore if running in headless environment
+    }
+  }
+
+  const allowedPermissions = new Set([
+    'media',
+    'mediaKeySystem',
+    'audioCapture',
+    'speaker-selection',
+    'clipboard-read',
+    'clipboard-sanitized-write',
+  ]);
+
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+    return allowedPermissions.has(permission);
+  });
+
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(allowedPermissions.has(permission));
+  });
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1120,
+    minHeight: 720,
+    backgroundColor: '#070a0f',
+    title: 'HTNproX X32 Vintage Console 32CH',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: process.platform === 'darwin' ? { x: 14, y: 12 } : undefined,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    mainWindow.loadURL(devUrl);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    ipcMain.handle('osc:send', (_event, payload) => {
+      return new Promise((resolve) => {
+        try {
+          const { ip, port, bytes } = payload || {};
+          if (!ip || !port || !bytes) {
+            resolve({ ok: false, error: 'Missing OSC target' });
+            return;
+          }
+          const buf = Buffer.from(bytes);
+          getUdpSocket().send(buf, 0, buf.length, Number(port) || 10023, String(ip), (err) => {
+            resolve(err ? { ok: false, error: err.message } : { ok: true });
+          });
+        } catch (err) {
+          resolve({ ok: false, error: String(err) });
+        }
+      });
+    });
+
+    createAppMenu();
+    await ensureMacAudioPermissions();
+    createWindow();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+      }
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+}

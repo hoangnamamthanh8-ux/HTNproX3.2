@@ -1,0 +1,6 @@
+{
+  "name": "HTNproX X32 Vintage Console 32CH",
+  "description": "Digital audio mixing console and real-time Web Audio DSP workstation with 32 input channels, Dual Xtec EQ1, Heater Dynamics, 31-band RTA/GEQ, Auto FBE, and SVG patchbay.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

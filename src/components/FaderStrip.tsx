@@ -1,0 +1,330 @@
+import React, { useRef } from 'react';
+import { MixerChannel } from '../types/mixer';
+import {
+  faderToDbLabel,
+  getContrastInkForHex,
+  shadeHexColor,
+} from '../utils/dspMath';
+import { StripIconSvg, resolveChannelIconKey } from './StripIcons';
+
+export interface StripMeterHandles {
+  tel: HTMLDivElement | null;
+  rail: HTMLDivElement | null;
+  slot: HTMLDivElement | null;
+}
+
+interface FaderStripProps {
+  channel: MixerChannel;
+  partner: MixerChannel | null;
+  isSelected: boolean;
+  sendsOnFaderIdx: number | null;
+  onSelect: (chId: number) => void;
+  onToggleMute: (chId: number) => void;
+  onToggleSolo: (chId: number) => void;
+  onToggleLink: (chId: number) => void;
+  onFaderChange: (chId: number, pct: number) => void;
+  onRegisterMeterRef: (chId: number, handles: StripMeterHandles | null) => void;
+}
+
+export const FaderStrip: React.FC<FaderStripProps> = React.memo(
+  ({
+    channel: ch,
+    partner,
+    isSelected,
+    sendsOnFaderIdx,
+    onSelect,
+    onToggleMute,
+    onToggleSolo,
+    onToggleLink,
+    onFaderChange,
+    onRegisterMeterRef,
+  }) => {
+    const trackRef = useRef<HTMLDivElement | null>(null);
+    const telRef = useRef<HTMLDivElement | null>(null);
+    const railRef = useRef<HTMLDivElement | null>(null);
+    const slotRef = useRef<HTMLDivElement | null>(null);
+    const draggingRef = useRef(false);
+
+    const setMeterRefs = () => {
+      onRegisterMeterRef(ch.id, {
+        tel: telRef.current,
+        rail: railRef.current,
+        slot: slotRef.current,
+      });
+    };
+
+    const isSof = sendsOnFaderIdx !== null && ch.kind === 'input';
+    const valPct = isSof
+      ? ch.sends
+        ? ch.sends[sendsOnFaderIdx!]
+        : ch.fxSend
+      : ch.fader;
+    const activeNotches = Array.isArray(ch.fbeNotches)
+      ? ch.fbeNotches.filter((n) => n.active).length
+      : 0;
+    const pLo = partner ? Math.min(ch.id, partner.id) : 0;
+    const pHi = partner ? Math.max(ch.id, partner.id) : 0;
+    const capClass = ch.isMaster
+      ? ' master-cap'
+      : isSof
+        ? ' sof-cap'
+        : ch.kind === 'fx'
+          ? ' fx-cap'
+          : '';
+    const stripCls = `ch-strip-card${isSelected ? ' is-selected' : ''}${ch.isMaster ? ' is-master' : ''}${ch.linked ? ' is-linked' : ''}`;
+
+    const srcTag = ch.inputSource &&
+      (ch.inputSource.startsWith('USB ') ||
+        ch.inputSource.startsWith('LPB') ||
+        ch.inputSource.startsWith('ASIO') ||
+        ch.inputSource === 'MIC' ||
+        ch.inputSource === 'FILE')
+      ? ch.inputSource
+      : activeNotches > 0
+        ? `FBE:${activeNotches}`
+        : ch.xtecInsert
+          ? 'XTEC'
+          : ch.kind === 'fx'
+            ? 'RET'
+            : 'MAIN LR';
+
+    const panTag =
+      ch.pan === 0
+        ? 'C'
+        : ch.pan < 0
+          ? `L${Math.abs(Math.round(ch.pan))}`
+          : `R${Math.round(ch.pan)}`;
+    const topSlotLabel = partner
+      ? ch.linked
+        ? `LINK ${pLo}-${pHi}`
+        : `ST ${pLo}-${pHi}`
+      : ch.isMaster
+        ? 'MAIN LR'
+        : 'FX BUS';
+
+    const customLcdStyle: React.CSSProperties | undefined = ch.customColor
+      ? {
+          background: `linear-gradient(180deg, ${ch.customColor} 0%, ${shadeHexColor(ch.customColor, 0.74)} 100%)`,
+          color: getContrastInkForHex(ch.customColor),
+          borderColor: shadeHexColor(ch.customColor, 0.55),
+        }
+      : undefined;
+
+    const updateFromClientY = (clientY: number) => {
+      const rect = trackRef.current?.getBoundingClientRect();
+      if (!rect || !rect.height) return;
+      const pct = 100 - ((clientY - rect.top) / rect.height) * 100;
+      onFaderChange(ch.id, Math.max(0, Math.min(100, pct)));
+    };
+
+    return (
+      <div
+        id={`fader-strip-${ch.id}`}
+        data-testid={`fader-strip-${ch.id}`}
+        className={stripCls}
+      >
+        <button
+          type="button"
+          onClick={() => onSelect(ch.id)}
+          aria-pressed={isSelected}
+          aria-label={`Select ${ch.code} ${ch.name}`}
+          className={`strip-select-key ${isSelected ? 'is-active' : ''}`}
+        >
+          SELECT
+        </button>
+
+        <div className="strip-eqdy-bar" aria-hidden="true">
+          <span className={`strip-eqdy-flag ${ch.eqOn ? 'on-eq' : ''}`}>EQ</span>
+          <span className={`strip-eqdy-flag ${ch.gateOn ? 'on-dy' : ''}`}>DY</span>
+          <span className={`strip-eqdy-flag ${ch.compOn ? 'on-cp' : ''}`}>CP</span>
+        </div>
+
+        <div className="strip-tel-row">
+          <div className="strip-tel-meter" title="Mức tín hiệu kênh">
+            <div
+              ref={(el) => {
+                telRef.current = el;
+                setMeterRefs();
+              }}
+              className="w-full bg-gradient-to-t from-emerald-500 via-yellow-400 to-red-500"
+              style={{ height: '6%' }}
+            />
+          </div>
+          <div className="strip-tel-bars">
+            {partner ? (
+              <button
+                type="button"
+                id={`btn-link-${ch.id}`}
+                onClick={() => onToggleLink(ch.id)}
+                aria-pressed={ch.linked}
+                title={`Link 2 kênh ${pLo}-${pHi}`}
+                className={`strip-tel-top ${ch.linked ? 'is-linked' : ''}`}
+              >
+                <span>{topSlotLabel}</span>
+                <span className="strip-tel-dot" />
+              </button>
+            ) : (
+              <div className="strip-tel-top">
+                <span>{topSlotLabel}</span>
+                <span className="strip-tel-dot" />
+              </div>
+            )}
+            <div className={`strip-tel-bot ${ch.kind === 'fx' ? 'is-fx' : ''}`}>
+              {srcTag}
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          id={`btn-solo-${ch.id}`}
+          onClick={() => onToggleSolo(ch.id)}
+          aria-pressed={ch.solo}
+          aria-label={`Solo ${ch.code} ${ch.name}`}
+          className={`strip-solo-key ${ch.solo ? 'is-active' : ''}`}
+        >
+          SOLO
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelect(ch.id)}
+          className={`scribble-lcd ${ch.customColor ? '' : `scribble-${ch.color}`} w-full rounded px-1 py-0.5 cursor-pointer text-left`}
+          style={customLcdStyle}
+          aria-label={`${ch.code} ${ch.name}`}
+        >
+          <div className="text-[6.5px] font-mono-tech font-extrabold leading-tight flex items-center justify-between whitespace-nowrap opacity-90">
+            <span>{ch.code}</span>
+            <span>
+              <StripIconSvg iconKey={resolveChannelIconKey(ch)} size={9} />
+            </span>
+          </div>
+          <div className="text-[8.5px] font-extrabold leading-tight truncate text-left">
+            {ch.name}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          id={`btn-mute-${ch.id}`}
+          onClick={() => onToggleMute(ch.id)}
+          aria-pressed={ch.mute}
+          aria-label={`Mute ${ch.code} ${ch.name}`}
+          className={`strip-mute-key ${ch.mute ? 'is-active' : ''}`}
+        >
+          MUTE
+        </button>
+
+        <div className="fader-db-row">
+          <span
+            className={
+              isSof
+                ? 'text-sky-300'
+                : ch.isMaster
+                  ? 'text-rose-300'
+                  : 'text-slate-300'
+            }
+          >
+            {isSof ? `${Math.round(valPct)}%` : faderToDbLabel(valPct)}
+          </span>
+          <span>{panTag}</span>
+        </div>
+
+        <div className="fader-stage">
+          <div className="fader-scale-nums" aria-hidden="true">
+            <span>+10</span>
+            <span>+5</span>
+            <span>0</span>
+            <span>-10</span>
+            <span>-20</span>
+            <span>-30</span>
+            <span>-40</span>
+          </div>
+
+          <div className="flex items-center justify-center gap-1 ml-2.5 h-full">
+            <div
+              ref={trackRef}
+              role="slider"
+              tabIndex={0}
+              aria-label={`Fader ${ch.code} ${ch.name}`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(valPct)}
+              className="fader-track"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                draggingRef.current = true;
+                updateFromClientY(e.clientY);
+              }}
+              onPointerMove={(e) => {
+                if (draggingRef.current) updateFromClientY(e.clientY);
+              }}
+              onPointerUp={(e) => {
+                if (draggingRef.current) {
+                  draggingRef.current = false;
+                  try {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {
+                    // ignore
+                  }
+                }
+              }}
+              onWheel={(e) => {
+                e.preventDefault();
+                onFaderChange(
+                  ch.id,
+                  Math.max(0, Math.min(100, valPct + (e.deltaY < 0 ? 2.5 : -2.5))),
+                );
+              }}
+              onDoubleClick={() => onFaderChange(ch.id, 82)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  onFaderChange(ch.id, Math.min(100, valPct + 2.5));
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  onFaderChange(ch.id, Math.max(0, valPct - 2.5));
+                } else if (e.key === 'Home') {
+                  e.preventDefault();
+                  onFaderChange(ch.id, 82);
+                }
+              }}
+            >
+              <div
+                ref={(el) => {
+                  railRef.current = el;
+                  setMeterRefs();
+                }}
+                className="fader-rail-led"
+                style={{ height: '6%' }}
+              />
+              <div className="fader-tick" style={{ bottom: '92%' }} />
+              <div className="fader-tick" style={{ bottom: '87%' }} />
+              <div className="fader-tick is-zero" style={{ bottom: '82%' }} />
+              <div className="fader-tick" style={{ bottom: '66%' }} />
+              <div className="fader-tick" style={{ bottom: '50%' }} />
+              <div className="fader-tick" style={{ bottom: '32%' }} />
+              <div className="fader-tick" style={{ bottom: '14%' }} />
+              <div
+                className={`fader-cap${capClass}`}
+                style={{ bottom: `${valPct}%` }}
+              />
+            </div>
+            <div className="fader-slot-meter" title="Dải đèn tín hiệu kênh">
+              <div
+                ref={(el) => {
+                  slotRef.current = el;
+                  setMeterRefs();
+                }}
+                className="fader-slot-meter-fill"
+                style={{ height: '6%' }}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  },
+);
+FaderStrip.displayName = 'FaderStrip';

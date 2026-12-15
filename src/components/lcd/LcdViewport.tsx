@@ -1,0 +1,400 @@
+import React from 'react';
+import { HEATER_PRESETS_ORDER } from '../../data/consolePresets';
+import {
+  BankLayerId,
+  EqBandKey,
+  FxRackState,
+  FxSlotState,
+  GeqState,
+  HeaterState,
+  HwConnectionState,
+  LcdPageId,
+  MixerChannel,
+  MultiInputRoute,
+  MultiOutputRoute,
+  OutputBusTarget,
+  ProQBand,
+  ScannedAudioDevice,
+  ScannedOutputDevice,
+  ScribbleColor,
+  StripIconKey,
+  XtecSideState,
+  XtecState,
+} from '../../types/mixer';
+import { AutoFbeView } from './AutoFbeView';
+import { ChEqView } from './ChEqView';
+import { ConnectView } from './ConnectView';
+import { EffectsView } from './EffectsView';
+import { EqRtaView } from './EqRtaView';
+import { HeaterDynView } from './HeaterDynView';
+import { InOutPatchbayView } from './InOutPatchbayView';
+import { MeterTickPayload, MetersHomeView } from './MetersHomeView';
+import { SetupView } from './SetupView';
+import { UtilityView } from './UtilityView';
+
+interface LcdViewportProps {
+  activeLcdPage: LcdPageId;
+  lcdExpanded: boolean;
+  clockText: string;
+  usbAudioActive: boolean;
+  isRecordingWav: boolean;
+  channels: MixerChannel[];
+  selectedChannel: MixerChannel;
+  activeEqBand: EqBandKey;
+  proQBands: ProQBand[];
+  selectedProQIdx: number;
+  geq: GeqState;
+  xtec: XtecState;
+  fxRack: FxRackState;
+  hwState: HwConnectionState;
+  audioDevices: ScannedAudioDevice[];
+  outputDevices: ScannedOutputDevice[];
+  multiInputRoutes: MultiInputRoute[];
+  multiOutputRoutes: MultiOutputRoute[];
+  muteGroups: boolean[];
+  activeBankLayer: BankLayerId;
+  autoFbeActive: boolean;
+  vocalActivityDetected: boolean;
+  bpm: number;
+  licenseActivated: boolean;
+  canUndoHeater: boolean;
+  hasCopiedChannel: boolean;
+  onSelectLcdPage: (page: LcdPageId) => void;
+  onToggleLcdExpanded: () => void;
+  registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
+  onSelectChannel: (chId: number) => void;
+  onSelectProQBand: (idx: number) => void;
+  onUpdateProQBand: (idx: number, patch: Partial<ProQBand>) => void;
+  onSelectEqBand: (band: EqBandKey) => void;
+  onUpdateEqBand: (band: EqBandKey, freq: number, gain: number) => void;
+  onUpdateCh15Band: (chId: number, bandIdx: number, gainDb: number) => void;
+  onResetCh15Flat: (chId: number) => void;
+  onToggleEqOn: () => void;
+  onSetEqModel: (model: 'WING' | 'VINTAGE') => void;
+  onToggleHpf: () => void;
+  onToggleLpf: () => void;
+  onResetEqFlat: () => void;
+  onUpdateGeq: (updater: (prev: GeqState) => GeqState) => void;
+  onUpdateGeqBand: (idx: number, db: number) => void;
+  onApplyGeqPreset: (preset: 'flat' | 'vocal' | 'bolero' | 'edm' | 'antifb') => void;
+  onCopyAB: () => void;
+  onAutoAlignSub: () => void;
+  onRenameChannel: (name: string) => void;
+  onSetPresetColor: (color: ScribbleColor) => void;
+  onSetCustomColor: (hex: string | null) => void;
+  onSetIcon: (icon: StripIconKey | null) => void;
+  onExportShow: () => void;
+  onImportShowFile: (file: File) => void;
+  onCopyChannel: () => void;
+  onPasteChannel: () => void;
+  onSetChannelInputSource: (chId: number, src: string) => void;
+  onAssignDeviceToChannel: (chId: number, deviceId: string) => void;
+  onUploadFileToChannel: (chId: number, file: File) => void;
+  onOpenHwModal: () => void;
+  onUpdateHeater: (updater: (prev: HeaterState) => HeaterState, saveUndo?: boolean) => void;
+  onApplyHeaterPreset: (presetKey: (typeof HEATER_PRESETS_ORDER)[number]) => void;
+  onUndoHeater: () => void;
+  onToggleChannelMuteSolo: (key: 'mute' | 'solo') => void;
+  onToggleGate: () => void;
+  onUpdateGateThr: (thr: number) => void;
+  onAutoSense: () => void;
+  onSelectFxSlot: (slot: 1 | 2 | 3 | 4 | 5) => void;
+  onToggleFxSlotPower: (slot: 1 | 2 | 3 | 4) => void;
+  onUpdateFxSlot: (
+    slot: 1 | 2 | 3 | 4,
+    patch: Partial<FxSlotState> | ((prev: FxSlotState) => Partial<FxSlotState>),
+  ) => void;
+  onSelectVocalPreset: (preset: 'pop' | 'bolero' | 'live') => void;
+  onToggleVocalStage: (id: number) => void;
+  onApplyVocalChain: (chId: number) => void;
+  onUpdateXtec: (updater: (prev: XtecState) => XtecState) => void;
+  onUpdateXtecSide: (patch: Partial<XtecSideState>) => void;
+  onToggleAutoFbe: () => void;
+  onScanFbeChannel: (chId: number) => void;
+  onScanFbeVocalBank: () => void;
+  onClearFbeNotches: (chId: number) => void;
+  onToggleFbeNotch: (chId: number, idx: number) => void;
+  onScanUsbDevices: () => void;
+  onUnlockAndScanDevices: () => void;
+  onToggleMultiInput: (deviceId: string, label: string, chId: number, enabled: boolean) => void;
+  onChangeMultiInputChannel: (deviceId: string, label: string, chId: number) => void;
+  onToggleMultiOutput: (deviceId: string, label: string, bus: OutputBusTarget, enabled: boolean) => void;
+  onChangeMultiOutputBus: (deviceId: string, label: string, bus: OutputBusTarget) => void;
+  onRoutePreferredKind: (kind: 'MAC_LPB' | 'WIN_ASIO' | 'AUTO' | 'USB18') => void;
+  onToggleLan: () => void;
+  onToggleWifi: () => void;
+  onToggleMuteGroup: (idx: number) => void;
+  onAllMuteToggle: () => void;
+  onClearSolo: () => void;
+  onSelectBankLayer: (layer: BankLayerId) => void;
+  onToggleWavRecord: () => void;
+  onTapTempo: () => void;
+  onSetInputSource: (src: string) => void;
+  onUploadAudioFile: (file: File) => void;
+}
+
+const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
+  { page: 'METERS', label: 'HOME' },
+  { page: 'ROUTING', label: 'EQ/RTA' },
+  { page: 'SETUP', label: 'SETUP' },
+  { page: 'LIBRARY', label: 'COM/GATE' },
+  { page: 'EFFECTS', label: 'EFFECTS' },
+  { page: 'AUTOFBE', label: 'AUTO FBE' },
+  { page: 'CONNECT', label: 'CONNECT' },
+  { page: 'MUTEG', label: 'IN/OUT' },
+  { page: 'UTILITY', label: 'UTILITY' },
+];
+
+export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
+  const {
+    activeLcdPage,
+    lcdExpanded,
+    clockText,
+    usbAudioActive,
+    isRecordingWav,
+    selectedChannel,
+    geq,
+    onSelectLcdPage,
+    onToggleLcdExpanded,
+  } = props;
+
+  return (
+    <div
+      id="console-lcd-shell"
+      className={`flex-1 min-w-0 min-h-[340px] xl:min-h-0 mixer-module p-1.5 flex gap-1.5 xl:h-full ${lcdExpanded ? 'lcd-expanded' : ''}`}
+    >
+      {/* Main Black-Glass LCD Screen */}
+      <div className="flex-1 min-w-0 bg-[#05080f] border-2 border-[#1f293d] rounded-md p-1.5 flex flex-col overflow-hidden">
+        {/* Top Console Status Strip */}
+        <div className="flex items-center justify-between gap-2 bg-[#0b101a] border border-slate-800/80 rounded px-2 py-0.5 mb-1 shrink-0 text-[8px] font-mono-tech">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-extrabold text-amber-400 tracking-wider">
+              HTNproX X32
+            </span>
+            <span className="text-sky-300 font-bold truncate">
+              SEL: {selectedChannel.code} {selectedChannel.name}
+            </span>
+            <span
+              className={`px-1 rounded text-[7px] font-extrabold ${usbAudioActive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}
+            >
+              {usbAudioActive ? 'USB AUDIO LIVE' : '48kHz / 24-BIT'}
+            </span>
+            {isRecordingWav && (
+              <span className="px-1 rounded bg-rose-600 text-white font-extrabold">
+                ● REC WAV
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-slate-300">{clockText}</span>
+            <button
+              type="button"
+              onClick={onToggleLcdExpanded}
+              aria-pressed={lcdExpanded}
+              className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold ${lcdExpanded ? 'active-blue' : ''}`}
+            >
+              {lcdExpanded ? 'EXIT FULL' : 'FULL'}
+            </button>
+          </div>
+        </div>
+
+        {/* Active LCD View */}
+        {activeLcdPage === 'METERS' && (
+          <MetersHomeView
+            channels={props.channels}
+            proQBands={props.proQBands}
+            selectedProQIdx={props.selectedProQIdx}
+            selectedChannel={selectedChannel}
+            onSelectProQBand={props.onSelectProQBand}
+            onUpdateProQBand={props.onUpdateProQBand}
+            onSelectChannel={props.onSelectChannel}
+            onUpdateCh15Band={props.onUpdateCh15Band}
+            onResetCh15Flat={props.onResetCh15Flat}
+            onUpdateGeqBand={props.onUpdateGeqBand}
+            geqBands={geq.abSlot === 'B' ? geq.bandsB : geq.bandsA}
+            geqActive={geq.active}
+            onSelectGeqBand={(idx) => props.onUpdateGeq((p) => ({ ...p, selectedBand: idx }))}
+            registerTick={props.registerTick}
+          />
+        )}
+
+        {activeLcdPage === 'HOME' && (
+          <ChEqView
+            channel={selectedChannel}
+            activeEqBand={props.activeEqBand}
+            licenseActivated={props.licenseActivated}
+            onSelectEqBand={props.onSelectEqBand}
+            onToggleEqOn={props.onToggleEqOn}
+            onSetEqModel={props.onSetEqModel}
+            onToggleHpf={props.onToggleHpf}
+            onToggleLpf={props.onToggleLpf}
+            onResetEqFlat={props.onResetEqFlat}
+            onUpdateBand={props.onUpdateEqBand}
+          />
+        )}
+
+        {activeLcdPage === 'ROUTING' && (
+          <EqRtaView
+            channels={props.channels}
+            geq={geq}
+            onUpdateGeq={props.onUpdateGeq}
+            onApplyGeqPreset={props.onApplyGeqPreset}
+            onCopyAB={props.onCopyAB}
+            onAutoAlignSub={props.onAutoAlignSub}
+            registerTick={props.registerTick}
+          />
+        )}
+
+        {activeLcdPage === 'SETUP' && (
+          <SetupView
+            channels={props.channels}
+            channel={selectedChannel}
+            audioDevices={props.audioDevices}
+            outputDevices={props.outputDevices}
+            multiOutputRoutes={props.multiOutputRoutes}
+            licenseActivated={props.licenseActivated}
+            onSelectChannel={props.onSelectChannel}
+            onSetChannelInputSource={props.onSetChannelInputSource}
+            onAssignDeviceToChannel={props.onAssignDeviceToChannel}
+            onUploadFileToChannel={props.onUploadFileToChannel}
+            onScanUsbDevices={props.onScanUsbDevices}
+            onUnlockAndScanDevices={props.onUnlockAndScanDevices}
+            onToggleMultiOutput={props.onToggleMultiOutput}
+            onChangeMultiOutputBus={props.onChangeMultiOutputBus}
+            onRenameChannel={props.onRenameChannel}
+            onSetPresetColor={props.onSetPresetColor}
+            onSetCustomColor={props.onSetCustomColor}
+            onSetIcon={props.onSetIcon}
+            onExportShow={props.onExportShow}
+            onImportShowFile={props.onImportShowFile}
+            onCopyChannel={props.onCopyChannel}
+            onPasteChannel={props.onPasteChannel}
+            hasCopiedChannel={props.hasCopiedChannel}
+          />
+        )}
+
+        {activeLcdPage === 'LIBRARY' && (
+          <HeaterDynView
+            channel={selectedChannel}
+            onUpdateHeater={props.onUpdateHeater}
+            onApplyPreset={props.onApplyHeaterPreset}
+            onUndoHeater={props.onUndoHeater}
+            canUndo={props.canUndoHeater}
+            onToggleChannelFlag={props.onToggleChannelMuteSolo}
+            onToggleGate={props.onToggleGate}
+            onUpdateGateThr={props.onUpdateGateThr}
+            onAutoSense={props.onAutoSense}
+            registerTick={props.registerTick}
+          />
+        )}
+
+        {activeLcdPage === 'EFFECTS' && (
+          <EffectsView
+            channels={props.channels}
+            selectedChId={selectedChannel.id}
+            bpm={props.bpm}
+            fxRack={props.fxRack}
+            xtec={props.xtec}
+            onSelectSlot={props.onSelectFxSlot}
+            onToggleSlotPower={props.onToggleFxSlotPower}
+            onUpdateSlot={props.onUpdateFxSlot}
+            onSelectVocalPreset={props.onSelectVocalPreset}
+            onToggleVocalStage={props.onToggleVocalStage}
+            onApplyVocalChain={props.onApplyVocalChain}
+            onSelectTargetCh={props.onSelectChannel}
+            onUpdateXtec={props.onUpdateXtec}
+            onUpdateXtecSide={props.onUpdateXtecSide}
+            registerTick={props.registerTick}
+          />
+        )}
+
+        {activeLcdPage === 'AUTOFBE' && (
+          <AutoFbeView
+            channel={selectedChannel}
+            autoFbeActive={props.autoFbeActive}
+            vocalActivityDetected={props.vocalActivityDetected}
+            onToggleAutoFbe={props.onToggleAutoFbe}
+            onScanChannel={props.onScanFbeChannel}
+            onScanVocalBank={props.onScanFbeVocalBank}
+            onClearNotches={props.onClearFbeNotches}
+            onToggleNotch={props.onToggleFbeNotch}
+            registerTick={props.registerTick}
+          />
+        )}
+
+        {activeLcdPage === 'CONNECT' && (
+          <ConnectView
+            hwState={props.hwState}
+            audioDevices={props.audioDevices}
+            outputDevices={props.outputDevices}
+            multiInputRoutes={props.multiInputRoutes}
+            multiOutputRoutes={props.multiOutputRoutes}
+            channels={props.channels}
+            usbAudioActive={usbAudioActive}
+            onScanUsbDevices={props.onScanUsbDevices}
+            onUnlockAndScanDevices={props.onUnlockAndScanDevices}
+            onToggleMultiInput={props.onToggleMultiInput}
+            onChangeMultiInputChannel={props.onChangeMultiInputChannel}
+            onToggleMultiOutput={props.onToggleMultiOutput}
+            onChangeMultiOutputBus={props.onChangeMultiOutputBus}
+            onRoutePreferredKind={(k) => props.onRoutePreferredKind(k)}
+            onToggleLan={props.onToggleLan}
+            onToggleWifi={props.onToggleWifi}
+            onOpenHwModal={props.onOpenHwModal}
+          />
+        )}
+
+        {activeLcdPage === 'MUTEG' && (
+          <InOutPatchbayView
+            muteGroups={props.muteGroups}
+            onToggleMuteGroup={props.onToggleMuteGroup}
+            onAllMuteToggle={props.onAllMuteToggle}
+            onClearSolo={props.onClearSolo}
+          />
+        )}
+
+        {activeLcdPage === 'UTILITY' && (
+          <UtilityView
+            channels={props.channels}
+            selectedChannel={selectedChannel}
+            activeBankLayer={props.activeBankLayer}
+            bpm={props.bpm}
+            isRecordingWav={isRecordingWav}
+            onSelectBankLayer={props.onSelectBankLayer}
+            onSelectChannel={props.onSelectChannel}
+            onToggleWavRecord={props.onToggleWavRecord}
+            onTapTempo={props.onTapTempo}
+            onCopyChannel={props.onCopyChannel}
+            onPasteChannel={props.onPasteChannel}
+            hasCopiedChannel={props.hasCopiedChannel}
+            onSetInputSource={props.onSetInputSource}
+            onUploadAudioFile={props.onUploadAudioFile}
+            onRoutePreferredKind={(k) => props.onRoutePreferredKind(k)}
+            registerTick={props.registerTick}
+          />
+        )}
+      </div>
+
+      {/* Right Hardware Bezel Column (9 Screen Buttons) */}
+      <nav
+        aria-label="Console Display Modes"
+        className="w-[68px] shrink-0 flex flex-col justify-between gap-1"
+      >
+        {BEZEL_TABS.map((t) => {
+          const isAct = activeLcdPage === t.page;
+          return (
+            <button
+              key={t.page}
+              type="button"
+              onClick={() => onSelectLcdPage(t.page)}
+              aria-pressed={isAct}
+              className={`bezel-btn hw-btn flex-1 rounded text-[7.5px] font-extrabold px-1 ${isAct ? 'active-blue' : ''}`}
+            >
+              {t.label}
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+};

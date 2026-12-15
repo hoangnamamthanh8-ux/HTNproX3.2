@@ -1,0 +1,1541 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { audioEngine } from './audio/audioEngine';
+import { StripMeterHandles } from './components/FaderStrip';
+import { LeftConsoleDeck } from './components/LeftConsoleDeck';
+import { MasterDock } from './components/MasterDock';
+import { ActiveModalType, ConsoleModals } from './components/Modals';
+import { LcdViewport } from './components/lcd/LcdViewport';
+import { MeterTickPayload } from './components/lcd/MetersHomeView';
+import {
+  GEQ_31_FREQS,
+  HEATER_PRESETS_ORDER,
+  MASTER_CH_ID,
+  createInitialChannels,
+  createInitialFxRackState,
+  createInitialGeqState,
+  createInitialProQBands,
+  createInitialXtecState,
+} from './data/consolePresets';
+import {
+  BankLayerId,
+  EqBandKey,
+  FullShowPayload,
+  FxRackState,
+  FxSlotState,
+  GeqState,
+  GlobalParams,
+  HeaterState,
+  HwConnectionState,
+  LcdPageId,
+  LicenseState,
+  MixerChannel,
+  MultiInputRoute,
+  MultiOutputRoute,
+  OutputBusTarget,
+  ProQBand,
+  ScannedAudioDevice,
+  ScannedOutputDevice,
+  ScribbleColor,
+  StripIconKey,
+  XtecSideState,
+  XtecState,
+} from './types/mixer';
+import {
+  computeExpectedCodeForSerial,
+  computeSubAlignCorrelation,
+  generateSerialFromDevice,
+  getLinkPartner,
+  getMuteGroupChannelIds,
+  normalizeSerialInput,
+  scoreAudioInputDevice,
+  upsertMultiInputRoute,
+  upsertMultiOutputRoute,
+} from './utils/dspMath';
+
+const AUTOSAVE_KEY = 'htnprox_autosave_v1';
+const ECO_KEY = 'htnprox_eco_cpu_v1';
+const LICENSE_KEY = 'htnprox_offline_license_v1';
+
+const LCD_PAGE_CYCLE: LcdPageId[] = [
+  'METERS',
+  'HOME',
+  'ROUTING',
+  'SETUP',
+  'LIBRARY',
+  'EFFECTS',
+  'AUTOFBE',
+  'CONNECT',
+  'MUTEG',
+  'UTILITY',
+];
+
+function loadInitialLicense(): LicenseState {
+  const defaultSerial = generateSerialFromDevice();
+  const defaultCode = computeExpectedCodeForSerial(defaultSerial);
+  try {
+    const raw = localStorage.getItem(LICENSE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LicenseState>;
+      if (parsed && parsed.serial) {
+        return {
+          activated: parsed.activated ?? true,
+          serial: parsed.serial,
+          activationCode: parsed.activationCode || computeExpectedCodeForSerial(parsed.serial),
+        };
+      }
+    }
+  } catch {
+    // ignore storage read error
+  }
+  return {
+    activated: true,
+    serial: defaultSerial,
+    activationCode: defaultCode,
+  };
+}
+
+function loadAutosave(): Partial<FullShowPayload> | null {
+  try {
+    const raw = localStorage.getItem(AUTOSAVE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as Partial<FullShowPayload>;
+  } catch {
+    return null;
+  }
+}
+
+function hydrateChannelList(
+  current: MixerChannel[],
+  savedList?: Partial<MixerChannel>[],
+): MixerChannel[] {
+  if (!savedList) return current;
+  return current.map((c) => {
+    const s = savedList.find((x) => x.id === c.id);
+    if (!s) return c;
+    return {
+      ...c,
+      ...s,
+      eqBands: s.eqBands ? { ...c.eqBands, ...s.eqBands } : c.eqBands,
+      eq15Gains:
+        Array.isArray(s.eq15Gains) && s.eq15Gains.length === 15 ? s.eq15Gains : c.eq15Gains,
+      heater: s.heater
+        ? { ...c.heater, ...s.heater, stages: { ...c.heater.stages, ...(s.heater.stages || {}) } }
+        : c.heater,
+    };
+  });
+}
+
+function hydrateFxRackState(saved?: Partial<FxRackState>): FxRackState {
+  const def = createInitialFxRackState();
+  if (!saved) return def;
+  return {
+    ...def,
+    ...saved,
+    slots: {
+      1: { ...def.slots[1], ...(saved.slots?.[1] || {}), echo: saved.slots?.[1]?.echo || def.slots[1].echo },
+      2: { ...def.slots[2], ...(saved.slots?.[2] || {}), echo: saved.slots?.[2]?.echo || def.slots[2].echo },
+      3: { ...def.slots[3], ...(saved.slots?.[3] || {}), echo: saved.slots?.[3]?.echo || def.slots[3].echo },
+      4: { ...def.slots[4], ...(saved.slots?.[4] || {}), echo: saved.slots?.[4]?.echo || def.slots[4].echo },
+    },
+  };
+}
+
+export default function App() {
+  const savedShow = useRef<Partial<FullShowPayload> | null>(loadAutosave()).current;
+
+  const [channels, setChannels] = useState<MixerChannel[]>(() =>
+    hydrateChannelList(createInitialChannels(), savedShow?.channels),
+  );
+
+  const [activeBankLayer, setActiveBankLayer] = useState<BankLayerId>(
+    savedShow?.activeBankLayer || '1-12fx',
+  );
+  const [selectedChId, setSelectedChId] = useState<number>(savedShow?.selectedChId || 1);
+  const [activeLcdPage, setActiveLcdPage] = useState<LcdPageId>('METERS');
+  const [lcdExpanded, setLcdExpanded] = useState(false);
+  const [activeEqBand, setActiveEqBand] = useState<EqBandKey>('low');
+  const [sendsOnFaderIdx, setSendsOnFaderIdx] = useState<number | null>(null);
+  const [currentSceneSlot, setCurrentSceneSlot] = useState<number>(1);
+  const [muteGroups, setMuteGroups] = useState<boolean[]>(
+    savedShow?.muteGroups && savedShow.muteGroups.length === 6
+      ? savedShow.muteGroups
+      : [false, false, false, false, false, false],
+  );
+  const [geqState, setGeqState] = useState<GeqState>(() =>
+    savedShow?.geqState ? { ...createInitialGeqState(), ...savedShow.geqState } : createInitialGeqState(),
+  );
+  const [xtecState, setXtecState] = useState<XtecState>(() =>
+    savedShow?.xtecState ? { ...createInitialXtecState(), ...savedShow.xtecState } : createInitialXtecState(),
+  );
+  const [fxRackState, setFxRackState] = useState<FxRackState>(() =>
+    hydrateFxRackState(savedShow?.fxRackState),
+  );
+  const [proQBands, setProQBands] = useState<ProQBand[]>(() => createInitialProQBands());
+  const [selectedProQIdx, setSelectedProQIdx] = useState<number>(3);
+  const [globalParams, setGlobalParams] = useState<GlobalParams>(
+    savedShow?.globalParams || { monLevel: 80, talkLevel: 55 },
+  );
+  const [talkbackActive, setTalkbackActive] = useState(false);
+  const [pinkNoiseActive, setPinkNoiseActive] = useState(false);
+  const [monoSumActive, setMonoSumActive] = useState(false);
+  const [autoFbeActive, setAutoFbeActive] = useState<boolean>(savedShow?.autoFbeActive ?? false);
+  const [vocalActivityDetected, setVocalActivityDetected] = useState(false);
+  const [isBandSynthPlaying, setIsBandSynthPlaying] = useState(false);
+  const [isRecordingWav, setIsRecordingWav] = useState(false);
+  const [bpm, setBpm] = useState(124);
+  const [ecoCpuMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(ECO_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [licenseState, setLicenseState] = useState<LicenseState>(() => loadInitialLicense());
+  const [copiedChannel, setCopiedChannel] = useState<Partial<MixerChannel> | null>(null);
+  const [heaterUndoMap, setHeaterUndoMap] = useState<Record<number, HeaterState[]>>({});
+  const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const [audioDevices, setAudioDevices] = useState<ScannedAudioDevice[]>([]);
+  const [outputDevices, setOutputDevices] = useState<ScannedOutputDevice[]>([]);
+  const [multiInputRoutes, setMultiInputRoutes] = useState<MultiInputRoute[]>([]);
+  const [multiOutputRoutes, setMultiOutputRoutes] = useState<MultiOutputRoute[]>([]);
+  const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState<string>(
+    savedShow?.usbAudioPrefs?.preferredDeviceId || '',
+  );
+  const [usbAudioActive, setUsbAudioActive] = useState(false);
+  const [usbActiveLabel, setUsbActiveLabel] = useState('');
+
+  const [hwState, setHwState] = useState<HwConnectionState>({
+    usbConnected: false,
+    usbDevices: [],
+    midiInputs: [],
+    midiOutputs: [],
+    midiLearnActive: false,
+    lastMidiCc: null,
+    lanConnected: false,
+    lanIp: '192.168.1.50',
+    lanPort: 10023,
+    lanLatencyMs: null,
+    wifiConnected: false,
+    wifiSsid: 'HTNproX-X32-5G',
+    wifiHost: 'ws://192.168.1.50:8080',
+    wifiAutoReconnect: true,
+    wifiLatencyMs: null,
+    packetLogs: [],
+  });
+
+  const [clockText, setClockText] = useState('--:--:--');
+  const [uptimeText, setUptimeText] = useState('00:00');
+  const tapTimesRef = useRef<number[]>([]);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const preampMeterRef = useRef<HTMLDivElement | null>(null);
+  const gateGrRef = useRef<HTMLDivElement | null>(null);
+  const dynGrRef = useRef<HTMLDivElement | null>(null);
+  const stripMeterRefs = useRef<Map<number, StripMeterHandles>>(new Map());
+  const lcdTickCbRef = useRef<((info: MeterTickPayload) => void) | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(null), 2600);
+  }, []);
+
+  const pushPacketLog = useCallback((dir: 'TX' | 'RX', transport: string, msg: string) => {
+    const ts = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+    setHwState((prev) => ({
+      ...prev,
+      packetLogs: [{ id: `${Date.now()}-${Math.random()}`, ts, dir, transport, msg }, ...prev.packetLogs].slice(0, 30),
+    }));
+  }, []);
+
+  const stateRef = useRef({
+    channels,
+    selectedChId,
+    xtecState,
+    fxRackState,
+    geqState,
+    globalParams,
+    talkbackActive,
+    monoSumActive,
+    licenseState,
+    bpm,
+    autoFbeActive,
+    ecoCpuMode,
+  });
+  stateRef.current = {
+    channels,
+    selectedChId,
+    xtecState,
+    fxRackState,
+    geqState,
+    globalParams,
+    talkbackActive,
+    monoSumActive,
+    licenseState,
+    bpm,
+    autoFbeActive,
+    ecoCpuMode,
+  };
+
+  // Sync audio DSP whenever mixer state changes
+  useEffect(() => {
+    if (!audioEngine.ctx) return;
+    audioEngine.updateAllChannels(channels, {
+      xtec: xtecState,
+      fxRack: fxRackState,
+      geq: geqState,
+      global: globalParams,
+      talkback: talkbackActive,
+      monoSum: monoSumActive,
+      licenseActivated: licenseState.activated,
+    });
+  }, [channels, xtecState, fxRackState, geqState, globalParams, talkbackActive, monoSumActive, licenseState.activated]);
+
+  // Body ECO class sync
+  useEffect(() => {
+    document.body.classList.toggle('eco-mode', ecoCpuMode);
+    try {
+      localStorage.setItem(ECO_KEY, ecoCpuMode ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [ecoCpuMode]);
+
+  // Debounced localStorage autosave
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        const payload: FullShowPayload = {
+          version: '2.0',
+          channels: channels.map(({ meter: _m, grMeter: _g, gateClosed: _gc, ...rest }) => rest),
+          muteGroups,
+          xtecState,
+          geqState,
+          fxRackState,
+          globalParams,
+          autoFbeActive,
+          activeBankLayer,
+          selectedChId,
+          usbAudioPrefs: { preferredDeviceId: selectedAudioDeviceId, autoHotplug: true },
+        };
+        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(payload));
+      } catch {
+        // ignore quota errors
+      }
+    }, 650);
+    return () => clearTimeout(t);
+  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, autoFbeActive, activeBankLayer, selectedChId, selectedAudioDeviceId]);
+
+  // Clock & Uptime
+  useEffect(() => {
+    const startMs = Date.now();
+    const updateTime = () => {
+      const now = new Date();
+      setClockText(now.toLocaleTimeString('vi-VN', { hour12: false }));
+      const sec = Math.floor((Date.now() - startMs) / 1000);
+      const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+      const ss = String(sec % 60).padStart(2, '0');
+      setUptimeText(`${mm}:${ss}`);
+    };
+    updateTime();
+    const id = setInterval(updateTime, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  // 60FPS / 15FPS Imperative Meter & Canvas RAF Loop (0 React state churn)
+  useEffect(() => {
+    let rafId = 0;
+    let lastDraw = 0;
+    const chLevels = new Map<number, number>();
+    const chGrs = new Map<number, number>();
+
+    const loop = (ts: number) => {
+      rafId = requestAnimationFrame(loop);
+      const minInterval = stateRef.current.ecoCpuMode ? 66 : 16;
+      if (ts - lastDraw < minInterval) return;
+      lastDraw = ts;
+
+      const s = stateRef.current;
+      const running = audioEngine.isAudioRunning;
+      const tSec = ts / 1000;
+      let maxMasterPct = 6;
+
+      s.channels.forEach((ch) => {
+        let lvl = 6;
+        let gr = 0;
+        const chain = audioEngine.chains.get(ch.id);
+        if (running && chain && !ch.mute) {
+          chain.analyser.getByteFrequencyData(chain.fftData);
+          let sum = 0;
+          for (let i = 0; i < 32; i++) sum += chain.fftData[i];
+          lvl = Math.min(100, Math.max(6, (sum / 32 / 255) * 145));
+          if (ch.compOn) {
+            const red = Math.abs(chain.comp.reduction || 0);
+            gr = Math.min(100, (red / 14) * 100);
+          }
+        } else if (running && !ch.mute && ch.kind !== 'input' && ch.kind !== 'fx') {
+          lvl = Math.min(92, (ch.fader / 100) * 62 + Math.sin(tSec * 4 + ch.id) * 6);
+        } else if (!ch.mute && ch.id <= 16 && s.channels.some((x) => x.isMaster && !x.mute)) {
+          lvl = 6 + ((ch.fader / 100) * 4 + Math.sin(tSec * 2.1 + ch.id) * 2);
+        }
+        if (ch.isMaster) {
+          if (running && audioEngine.masterAnalyser && !ch.mute) {
+            audioEngine.masterAnalyser.getByteFrequencyData(audioEngine.masterFft);
+            let sum = 0;
+            for (let i = 0; i < 48; i++) sum += audioEngine.masterFft[i];
+            lvl = Math.min(100, Math.max(8, (sum / 48 / 255) * 145));
+          } else {
+            lvl = running && !ch.mute ? Math.min(95, (ch.fader / 100) * 68) : 6;
+          }
+          maxMasterPct = lvl;
+        }
+
+        chLevels.set(ch.id, lvl);
+        chGrs.set(ch.id, gr);
+
+        const handles = stripMeterRefs.current.get(ch.id);
+        if (handles) {
+          const pctStr = `${Math.max(4, Math.min(100, Math.round(lvl)))}%`;
+          if (handles.tel) handles.tel.style.height = pctStr;
+          if (handles.rail) handles.rail.style.height = pctStr;
+          if (handles.slot) handles.slot.style.height = pctStr;
+        }
+      });
+
+      const selLvl = chLevels.get(s.selectedChId) ?? 8;
+      const selGr = chGrs.get(s.selectedChId) ?? 0;
+      const selCh = s.channels.find((c) => c.id === s.selectedChId);
+      if (preampMeterRef.current) {
+        preampMeterRef.current.style.height = `${Math.max(6, Math.round(selLvl))}%`;
+      }
+      if (gateGrRef.current) {
+        gateGrRef.current.style.height = selCh?.gateOn && !running ? '24%' : '0%';
+      }
+      if (dynGrRef.current) {
+        dynGrRef.current.style.height = `${Math.round(selGr)}%`;
+      }
+
+      const tpDbNum = running ? -18 + (maxMasterPct / 100) * 17.2 : -36;
+      const lufsNum = tpDbNum - 2.4;
+
+      lcdTickCbRef.current?.({
+        tpDb: `${tpDbNum.toFixed(1)} dBTP`,
+        lufsStr: lufsNum.toFixed(1),
+        isClip: tpDbNum > -0.3,
+        masterLevelPct: maxMasterPct,
+        selectedInPct: Math.min(100, selLvl * 0.92),
+        selectedOutPct: selLvl,
+        selectedGrPct: selGr,
+        chLevels,
+        chGrs,
+      });
+    };
+
+    rafId = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  // Auto FBE dynamic feedback scanner loop
+  useEffect(() => {
+    if (!autoFbeActive) return;
+    const id = setInterval(() => {
+      const chId = stateRef.current.selectedChId;
+      setVocalActivityDetected(audioEngine.isVocalEnergyPresent(chId));
+      const peakHz = audioEngine.detectFeedbackPeakFreq(chId);
+      if (peakHz) {
+        setChannels((prev) =>
+          prev.map((c) => {
+            if (c.id !== chId) return c;
+            const dup = c.fbeNotches.some((n) => Math.abs(n.freq - peakHz) < 35);
+            if (dup || c.fbeNotches.length >= 8) return c;
+            return {
+              ...c,
+              fbeNotches: [...c.fbeNotches, { freq: peakHz, q: 12, gain: -8.5, active: true }],
+            };
+          }),
+        );
+      }
+    }, 320);
+    return () => clearInterval(id);
+  }, [autoFbeActive]);
+
+  const ensureAudio = useCallback(() => {
+    const s = stateRef.current;
+    return audioEngine.ensureInitialized(s.channels, {
+      xtec: s.xtecState,
+      fxRack: s.fxRackState,
+      geq: s.geqState,
+      global: s.globalParams,
+      talkback: s.talkbackActive,
+      monoSum: s.monoSumActive,
+      licenseActivated: s.licenseState.activated,
+      bpm: s.bpm,
+    });
+  }, []);
+
+  const registerMeterRef = useCallback((chId: number, handles: StripMeterHandles | null) => {
+    if (handles) stripMeterRefs.current.set(chId, handles);
+    else stripMeterRefs.current.delete(chId);
+  }, []);
+
+  const registerLcdTick = useCallback((cb: ((info: MeterTickPayload) => void) | null) => {
+    lcdTickCbRef.current = cb;
+  }, []);
+
+  const selectedChannel = channels.find((c) => c.id === selectedChId) || channels[0];
+  const masterChannel = channels.find((c) => c.isMaster) || channels[channels.length - 1];
+
+  // Channel Update Helpers (respecting Stereo Link)
+  const updateChannelWithLink = useCallback(
+    (chId: number, updater: (ch: MixerChannel) => Partial<MixerChannel>) => {
+      setChannels((prev) => {
+        const target = prev.find((c) => c.id === chId);
+        const partner = target?.linked ? getLinkPartner(prev, target) : null;
+        return prev.map((c) => {
+          if (c.id === chId) return { ...c, ...updater(c) };
+          if (partner && c.id === partner.id) {
+            const patch = updater(target!);
+            const mirror: Partial<MixerChannel> = {};
+            if (patch.fader !== undefined) mirror.fader = patch.fader;
+            if (patch.mute !== undefined) mirror.mute = patch.mute;
+            if (patch.solo !== undefined) mirror.solo = patch.solo;
+            if (patch.gain !== undefined) mirror.gain = patch.gain;
+            if (patch.eqOn !== undefined) mirror.eqOn = patch.eqOn;
+            if (patch.eqModel !== undefined) mirror.eqModel = patch.eqModel;
+            if (patch.eqBands !== undefined) mirror.eqBands = patch.eqBands;
+            if (patch.hpfOn !== undefined) mirror.hpfOn = patch.hpfOn;
+            if (patch.hpfFreq !== undefined) mirror.hpfFreq = patch.hpfFreq;
+            if (patch.lpfOn !== undefined) mirror.lpfOn = patch.lpfOn;
+            if (patch.lpfFreq !== undefined) mirror.lpfFreq = patch.lpfFreq;
+            if (patch.gateOn !== undefined) mirror.gateOn = patch.gateOn;
+            if (patch.gateThr !== undefined) mirror.gateThr = patch.gateThr;
+            if (patch.compOn !== undefined) mirror.compOn = patch.compOn;
+            if (patch.compThr !== undefined) mirror.compThr = patch.compThr;
+            if (patch.sends !== undefined) mirror.sends = patch.sends;
+            if (patch.fxSend !== undefined) mirror.fxSend = patch.fxSend;
+            return { ...c, ...mirror };
+          }
+          return c;
+        });
+      });
+    },
+    [],
+  );
+
+  const handleFaderChange = useCallback(
+    (chId: number, pct: number) => {
+      const clamped = Math.max(0, Math.min(100, pct));
+      if (sendsOnFaderIdx !== null) {
+        updateChannelWithLink(chId, (c) => {
+          if (c.kind !== 'input') return { fader: clamped };
+          const nextSends = [...(c.sends || [c.fxSend, 0, 15, 10, 45, 45, 50, 50])];
+          nextSends[sendsOnFaderIdx] = Math.round(clamped);
+          return {
+            sends: nextSends,
+            fxSend: sendsOnFaderIdx === 0 ? Math.round(clamped) : c.fxSend,
+          };
+        });
+      } else {
+        updateChannelWithLink(chId, () => ({ fader: clamped }));
+      }
+    },
+    [sendsOnFaderIdx, updateChannelWithLink],
+  );
+
+  const handleToggleLink = useCallback((chId: number) => {
+    setChannels((prev) => {
+      const ch = prev.find((c) => c.id === chId);
+      const partner = getLinkPartner(prev, ch);
+      if (!ch || !partner) return prev;
+      const nextLinked = !ch.linked;
+      return prev.map((c) => {
+        if (c.id === ch.id) {
+          return { ...c, linked: nextLinked, pan: nextLinked ? (c.id < partner.id ? -100 : 100) : 0 };
+        }
+        if (c.id === partner.id) {
+          return {
+            ...c,
+            linked: nextLinked,
+            fader: nextLinked ? ch.fader : c.fader,
+            pan: nextLinked ? (partner.id < ch.id ? -100 : 100) : 0,
+          };
+        }
+        return c;
+      });
+    });
+  }, []);
+
+  const handleToggleMuteGroup = useCallback((idx: number) => {
+    const ids = new Set(getMuteGroupChannelIds(idx));
+    setMuteGroups((prev) => {
+      const nextVal = !prev[idx];
+      const next = [...prev];
+      next[idx] = nextVal;
+      setChannels((chs) => chs.map((c) => (ids.has(c.id) ? { ...c, mute: nextVal } : c)));
+      return next;
+    });
+  }, []);
+
+  const handleSaveCurrentScene = useCallback(() => {
+    const payload = {
+      channels: channels.map(({ meter: _m, grMeter: _g, gateClosed: _gc, ...r }) => r),
+      muteGroups,
+      xtecState,
+      geqState,
+      fxRackState,
+      globalParams,
+    };
+    try {
+      localStorage.setItem(`x32_pro_scene_${currentSceneSlot}`, JSON.stringify(payload));
+      showToast(`Đã lưu Scene SC0${currentSceneSlot}`);
+    } catch {
+      showToast('Không thể lưu Scene vào localStorage');
+    }
+  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, currentSceneSlot, showToast]);
+
+  const handleLoadScene = useCallback(
+    (slot: number) => {
+      setCurrentSceneSlot(slot);
+      try {
+        const raw = localStorage.getItem(`x32_pro_scene_${slot}`);
+        if (!raw) {
+          showToast(`Đã chọn Scene SC0${slot} (chưa có bản lưu, nhấn SAVE SCN để ghi)`);
+          return;
+        }
+        const parsed = JSON.parse(raw) as Partial<FullShowPayload>;
+        if (parsed.channels) {
+          setChannels((prev) => hydrateChannelList(prev, parsed.channels));
+        }
+        if (parsed.muteGroups) setMuteGroups(parsed.muteGroups);
+        if (parsed.xtecState) setXtecState({ ...createInitialXtecState(), ...parsed.xtecState });
+        if (parsed.geqState) setGeqState({ ...createInitialGeqState(), ...parsed.geqState });
+        if (parsed.fxRackState) setFxRackState(hydrateFxRackState(parsed.fxRackState));
+        if (parsed.globalParams) setGlobalParams(parsed.globalParams);
+        showToast(`Đã gọi Scene SC0${slot}`);
+      } catch {
+        showToast(`Lỗi khi đọc Scene SC0${slot}`);
+      }
+    },
+    [showToast],
+  );
+
+  // Audio Device Scanning (Inputs + Outputs) & Multi-Device Live Routing
+  const scanAudioDevices = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const isMac = /mac/i.test(navigator.platform || navigator.userAgent || '');
+    const isWin = /win/i.test(navigator.platform || navigator.userAgent || '');
+    try {
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      const inputs = devs
+        .filter((d) => d.kind === 'audioinput')
+        .map((d, idx) => {
+          const s = scoreAudioInputDevice(d, { isMac, isWin });
+          const fallbackLabel = d.label || `Audio Input ${idx + 1}`;
+          return {
+            deviceId: d.deviceId || `in-${idx}`,
+            groupId: d.groupId,
+            label: fallbackLabel,
+            ...s,
+            shortLabel: d.label ? s.shortLabel : fallbackLabel,
+          };
+        })
+        .sort((a, b) => b.score - a.score);
+
+      const outputs: ScannedOutputDevice[] = devs
+        .filter((d) => d.kind === 'audiooutput')
+        .map((d, idx) => {
+          const rawLabel = d.label || (d.deviceId === 'default' ? 'System Default Output' : `Audio Output ${idx + 1}`);
+          const shortLabel = rawLabel.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*/gi, '').trim() || rawLabel;
+          return {
+            deviceId: d.deviceId || `out-${idx}`,
+            groupId: d.groupId,
+            label: rawLabel,
+            shortLabel,
+            isDefault: d.deviceId === 'default' || idx === 0,
+          };
+        });
+
+      setAudioDevices(inputs);
+      setOutputDevices(outputs);
+      pushPacketLog('RX', 'AUDIO-IO', `Quét thấy ${inputs.length} Input • ${outputs.length} Output`);
+      showToast(`Đã quét ${inputs.length} Input & ${outputs.length} Output`);
+    } catch {
+      showToast('Trình duyệt không cho phép liệt kê thiết bị audio');
+    }
+  }, [pushPacketLog, showToast]);
+
+  const unlockAndScanDevices = useCallback(async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      await scanAudioDevices();
+      return;
+    }
+    try {
+      const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+      probe.getTracks().forEach((t) => t.stop());
+      await scanAudioDevices();
+    } catch {
+      showToast('Chưa được cấp quyền Micro; hiển thị danh sách mặc định');
+      await scanAudioDevices();
+    }
+  }, [scanAudioDevices, showToast]);
+
+  const routeDeviceStreamToChannel = useCallback(
+    async (deviceId?: string, labelHint?: string, targetChId?: number): Promise<boolean> => {
+      const chId = targetChId ?? selectedChId;
+      const targetCh = channels.find((c) => c.id === chId) || selectedChannel;
+      if (!navigator.mediaDevices?.getUserMedia) {
+        showToast('Trình duyệt không hỗ trợ ghi âm / USB Audio');
+        return false;
+      }
+      try {
+        const ctx = ensureAudio();
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            deviceId: deviceId ? { exact: deviceId } : undefined,
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          },
+        });
+        const prev = audioEngine.micStreams.get(chId);
+        if (prev) {
+          prev.stream.getTracks().forEach((t) => t.stop());
+          prev.node.disconnect();
+        }
+        const node = ctx.createMediaStreamSource(stream);
+        const chain = audioEngine.chains.get(chId);
+        if (chain) node.connect(chain.inputGain);
+        audioEngine.micStreams.set(chId, { stream, node, deviceId });
+        setUsbAudioActive(true);
+        setUsbActiveLabel(labelHint || 'LIVE MIC');
+        updateChannelWithLink(chId, () => ({ inputSource: 'MIC' }));
+        pushPacketLog('RX', 'AUDIO-IN', `Routed ${labelHint || 'Live Mic'} -> ${targetCh.code}`);
+        showToast(`Đã kết nối ${labelHint || 'Micro'} vào ${targetCh.code}`);
+        return true;
+      } catch {
+        showToast('Không thể mở Micro/Soundcard (kiểm tra quyền truy cập)');
+        return false;
+      }
+    },
+    [channels, ensureAudio, selectedChId, selectedChannel, updateChannelWithLink, pushPacketLog, showToast],
+  );
+
+  const handleToggleMultiInput = useCallback(
+    async (deviceId: string, label: string, chId: number, enabled: boolean) => {
+      if (!enabled) {
+        audioEngine.stopInputDeviceByDeviceId(deviceId);
+        setMultiInputRoutes((prev) => upsertMultiInputRoute(prev, deviceId, { label, chId, enabled: false }));
+        setUsbAudioActive(audioEngine.micStreams.size > 0);
+        pushPacketLog('TX', 'MULTI-IN', `Ngắt Input ${label}`);
+        return;
+      }
+      setMultiInputRoutes((prev) => upsertMultiInputRoute(prev, deviceId, { label, chId, enabled: true }));
+      const ok = await routeDeviceStreamToChannel(deviceId, label, chId);
+      if (!ok) {
+        setMultiInputRoutes((prev) => upsertMultiInputRoute(prev, deviceId, { label, chId, enabled: false }));
+      }
+    },
+    [pushPacketLog, routeDeviceStreamToChannel],
+  );
+
+  const handleChangeMultiInputChannel = useCallback(
+    async (deviceId: string, label: string, chId: number) => {
+      const existing = multiInputRoutes.find((r) => r.deviceId === deviceId);
+      const isEnabled = Boolean(existing?.enabled);
+      setMultiInputRoutes((prev) => upsertMultiInputRoute(prev, deviceId, { label, chId, enabled: isEnabled }));
+      if (isEnabled) {
+        audioEngine.stopInputDeviceByDeviceId(deviceId);
+        await routeDeviceStreamToChannel(deviceId, label, chId);
+      }
+    },
+    [multiInputRoutes, routeDeviceStreamToChannel],
+  );
+
+  const handleToggleMultiOutput = useCallback(
+    async (deviceId: string, label: string, bus: OutputBusTarget, enabled: boolean) => {
+      if (!enabled) {
+        audioEngine.stopOutputSink(deviceId);
+        setMultiOutputRoutes((prev) => upsertMultiOutputRoute(prev, deviceId, { label, bus, enabled: false }));
+        pushPacketLog('TX', 'MULTI-OUT', `Ngắt Output ${label}`);
+        return;
+      }
+      ensureAudio();
+      const res = await audioEngine.startOutputSink(deviceId, bus);
+      setMultiOutputRoutes((prev) =>
+        upsertMultiOutputRoute(prev, deviceId, {
+          label,
+          bus,
+          enabled: res.ok,
+          sinkSupported: res.sinkSupported,
+        }),
+      );
+      pushPacketLog('TX', 'MULTI-OUT', `Routed ${bus} -> ${label}`);
+      showToast(`Đã xuất ${bus} ra ${label}`);
+    },
+    [ensureAudio, pushPacketLog, showToast],
+  );
+
+  const handleChangeMultiOutputBus = useCallback(
+    async (deviceId: string, label: string, bus: OutputBusTarget) => {
+      const existing = multiOutputRoutes.find((r) => r.deviceId === deviceId);
+      const isEnabled = Boolean(existing?.enabled);
+      setMultiOutputRoutes((prev) => upsertMultiOutputRoute(prev, deviceId, { label, bus, enabled: isEnabled }));
+      if (isEnabled) {
+        ensureAudio();
+        const res = await audioEngine.startOutputSink(deviceId, bus);
+        setMultiOutputRoutes((prev) =>
+          upsertMultiOutputRoute(prev, deviceId, { label, bus, enabled: res.ok, sinkSupported: res.sinkSupported }),
+        );
+        pushPacketLog('TX', 'MULTI-OUT', `Chuyển Output ${label} -> ${bus}`);
+      }
+    },
+    [ensureAudio, multiOutputRoutes, pushPacketLog],
+  );
+
+  const handleToggleBandSynth = useCallback(() => {
+    ensureAudio();
+    if (audioEngine.isBandSynthPlaying) {
+      audioEngine.stopBandSynth();
+      setIsBandSynthPlaying(false);
+    } else {
+      audioEngine.startBandSynth(bpm);
+      setIsBandSynthPlaying(true);
+      showToast('Đang phát Live Band Synth 32CH');
+    }
+  }, [ensureAudio, bpm, showToast]);
+
+  const handleStopBandSynth = useCallback(() => {
+    audioEngine.stopBandSynth();
+    setIsBandSynthPlaying(false);
+    if (pinkNoiseActive) {
+      audioEngine.togglePinkNoise(selectedChId);
+      setPinkNoiseActive(false);
+    }
+  }, [pinkNoiseActive, selectedChId]);
+
+  const handleTogglePinkNoise = useCallback(() => {
+    ensureAudio();
+    const active = audioEngine.togglePinkNoise(selectedChId);
+    setPinkNoiseActive(active);
+    showToast(active ? `Pink Noise -> ${selectedChannel.code}` : 'Đã tắt Pink Noise');
+  }, [ensureAudio, selectedChId, selectedChannel.code, showToast]);
+
+  const handleFbeScanChannel = useCallback(
+    (chId: number) => {
+      ensureAudio();
+      const detected = audioEngine.detectFeedbackPeakFreq(chId);
+      const fallbackFreqs = [880, 1450, 2380, 3150, 4600, 6200];
+      setChannels((prev) =>
+        prev.map((c) => {
+          if (c.id !== chId) return c;
+          const used = c.fbeNotches.length;
+          if (used >= 8) return c;
+          const freq = detected || fallbackFreqs[used % fallbackFreqs.length];
+          return {
+            ...c,
+            fbeNotches: [...c.fbeNotches, { freq, q: 12, gain: -8.5, active: true }],
+          };
+        }),
+      );
+      showToast(`Đã quét & đặt Notch chống hú cho kênh ${chId}`);
+    },
+    [ensureAudio, showToast],
+  );
+
+  const handleApplyHeaterPreset = useCallback(
+    (presetKey: (typeof HEATER_PRESETS_ORDER)[number]) => {
+      setHeaterUndoMap((prev) => ({
+        ...prev,
+        [selectedChId]: [...(prev[selectedChId] || []).slice(-15), selectedChannel.heater],
+      }));
+      setChannels((prev) =>
+        prev.map((c) => {
+          if (c.id !== selectedChId) return c;
+          const hd = { ...c.heater, stages: { ...c.heater.stages } };
+          if (presetKey === 'kickPunch') {
+            hd.toneLow = 3.5; hd.toneMid = -2.0; hd.compPct = 55; hd.satDrive = 11.2; hd.trIntensity = 88;
+          } else if (presetKey === 'snareCrack') {
+            hd.toneMid = 2.5; hd.toneHi = 3.0; hd.compModel = 'FET 76'; hd.compPct = 62; hd.trIntensity = 92;
+          } else if (presetKey === 'vocalAir') {
+            hd.toneHi = 4.0; hd.deEss = 3.2; hd.compModel = 'Opto 2A'; hd.compPct = 44; hd.satDrive = 7.4;
+          } else if (presetKey === 'bassGrowl') {
+            hd.toneLow = 4.2; hd.satPreamp = 'PRE 08'; hd.satDrive = 14.5; hd.compPct = 52;
+          } else if (presetKey === 'acousticShine') {
+            hd.toneLow = -1.5; hd.toneHi = 3.8; hd.satDrive = 5.5; hd.trIntensity = 65;
+          } else if (presetKey === 'flatReset') {
+            hd.toneLow = 0; hd.toneMid = 0; hd.toneHi = 0; hd.satDrive = 0; hd.compPct = 20; hd.deEss = 0;
+          }
+          return { ...c, heater: hd };
+        }),
+      );
+      showToast(`Đã nạp Heater preset: ${presetKey}`);
+    },
+    [selectedChId, selectedChannel.heater, showToast],
+  );
+
+  const handleApplyGeqPreset = useCallback(
+    (preset: 'flat' | 'vocal' | 'bolero' | 'edm' | 'antifb') => {
+      setGeqState((prev) => {
+        const next = new Array(31).fill(0);
+        if (preset === 'vocal') {
+          next[5] = -3; next[9] = -2.5; next[14] = -1.5; next[21] = 2.5; next[26] = 3.5; next[28] = 3.0;
+        } else if (preset === 'bolero') {
+          next[3] = 2.0; next[6] = 1.5; next[13] = -1.5; next[22] = 2.0; next[27] = 3.5;
+        } else if (preset === 'edm') {
+          next[2] = 3.5; next[4] = 3.0; next[12] = -2.0; next[25] = 2.5; next[28] = 3.5;
+        } else if (preset === 'antifb') {
+          next[16] = -4.5; next[20] = -5.0; next[23] = -4.0; next[26] = -3.5;
+        }
+        return prev.abSlot === 'B' ? { ...prev, bandsB: next } : { ...prev, bandsA: next };
+      });
+      showToast(`GEQ Preset: ${preset.toUpperCase()}`);
+    },
+    [showToast],
+  );
+
+  const handleSelectVocalPreset = useCallback((preset: 'pop' | 'bolero' | 'live') => {
+    setFxRackState((prev) => ({
+      ...prev,
+      vocalPreset: preset,
+      vocalStages: prev.vocalStages.map((s) => {
+        if (preset === 'bolero' && s.id === 9) return { ...s, detail: '3.1s Lush Hall Decay' };
+        if (preset === 'live' && s.id === 8) return { ...s, detail: 'Aggressive Anti-FB Hold' };
+        if (preset === 'pop' && s.id === 9) return { ...s, detail: '2.2s Decay Pre-Dly 28ms' };
+        return s;
+      }),
+    }));
+  }, []);
+
+  const handleApplyVocalChain = useCallback(
+    (chId: number) => {
+      const stages = fxRackState.vocalStages;
+      const isOn = (id: number) => stages.find((s) => s.id === id)?.on ?? true;
+      updateChannelWithLink(chId, () => ({
+        hpfOn: isOn(1),
+        hpfFreq: fxRackState.vocalPreset === 'bolero' ? 90 : 105,
+        gateOn: isOn(1),
+        gateThr: -52,
+        eqOn: isOn(3),
+        compOn: isOn(4),
+        compThr: fxRackState.vocalPreset === 'live' ? -16 : -20,
+        xtecInsert: isOn(6),
+        fxSend: isOn(9) ? (fxRackState.vocalPreset === 'bolero' ? 54 : 42) : 0,
+      }));
+      showToast(`Đã áp dụng Chuỗi Vocal 11 tầng (${fxRackState.vocalPreset.toUpperCase()})`);
+    },
+    [fxRackState, updateChannelWithLink, showToast],
+  );
+
+  const handleToggleWavRecord = useCallback(() => {
+    ensureAudio();
+    if (!audioEngine.isRecordingWav) {
+      if (audioEngine.startWavRecording()) {
+        setIsRecordingWav(true);
+        showToast('Đang thu âm Stereo WAV 24-bit Master...');
+      }
+    } else {
+      const blob = audioEngine.stopAndExportWav();
+      setIsRecordingWav(false);
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `HTNproX_Master_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.wav`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('Đã xuất file Stereo .WAV thành công');
+      }
+    }
+  }, [ensureAudio, showToast]);
+
+  const handleTapTempo = useCallback(() => {
+    const now = performance.now();
+    const recent = tapTimesRef.current.filter((t) => now - t < 2500);
+    recent.push(now);
+    tapTimesRef.current = recent;
+    if (recent.length >= 2) {
+      let sum = 0;
+      for (let i = 1; i < recent.length; i++) sum += recent[i] - recent[i - 1];
+      const nextBpm = Math.max(55, Math.min(200, Math.round(60000 / (sum / (recent.length - 1)))));
+      setBpm(nextBpm);
+      const syncedMs = Math.max(60, Math.min(1000, Math.round((60000 / nextBpm) * 0.75)));
+      setFxRackState((prev) => {
+        const nextSlots = { ...prev.slots };
+        ([1, 2, 3, 4] as const).forEach((id) => {
+          const sl = nextSlots[id];
+          if (sl.echo?.bpmSync) {
+            nextSlots[id] = {
+              ...sl,
+              echo: { ...sl.echo, delayMs: syncedMs },
+              p1: Math.round(Math.min(100, (syncedMs / 500) * 100)),
+            };
+          }
+        });
+        return { ...prev, slots: nextSlots };
+      });
+      audioEngine.updateDelayTime(nextBpm);
+      showToast(`Tap Tempo: ${nextBpm} BPM`);
+    }
+  }, [showToast]);
+
+  const triggerTextDownload = (filename: string, content: string, mime = 'text/plain') => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Global Keyboard Shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        handleToggleBandSynth();
+      } else if (e.key === 'm' || e.key === 'M') {
+        updateChannelWithLink(selectedChId, (c) => ({ mute: !c.mute }));
+      } else if (e.key === 's' && !e.ctrlKey && !e.metaKey) {
+        updateChannelWithLink(selectedChId, (c) => ({ solo: !c.solo }));
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleSaveCurrentScene();
+      } else if (e.key === 'f' || e.key === 'F') {
+        setAutoFbeActive((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleToggleBandSynth, handleSaveCurrentScene, selectedChId, updateChannelWithLink]);
+
+  return (
+    <div className="mixer-chassis flex-1 flex flex-col gap-1.5 p-1.5 min-h-0 overflow-y-auto xl:overflow-hidden">
+      {/* Top Toast Notification */}
+      {toastMsg && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 border border-sky-400 text-sky-100 px-3 py-1.5 rounded-md text-xs font-bold shadow-xl pointer-events-none"
+        >
+          {toastMsg}
+        </div>
+      )}
+
+      {/* TOP HARDWARE DECK: Left Strip + Center LCD Viewport + Right Bezel */}
+      <div className="flex flex-col xl:flex-row gap-1.5 xl:h-[51%] min-h-[295px] shrink-0">
+        <LeftConsoleDeck
+          selectedChannel={selectedChannel}
+          masterChannel={masterChannel}
+          globalParams={globalParams}
+          talkbackActive={talkbackActive}
+          pinkNoiseActive={pinkNoiseActive}
+          monoSumActive={monoSumActive}
+          autoFbeActive={autoFbeActive}
+          isBandSynthPlaying={isBandSynthPlaying}
+          uptimeText={uptimeText}
+          activeEqBand={activeEqBand}
+          usbConnected={hwState.usbConnected || usbAudioActive}
+          lanConnected={hwState.lanConnected}
+          wifiConnected={hwState.wifiConnected}
+          usbAudioActive={usbAudioActive}
+          usbActiveLabel={usbActiveLabel}
+          preampMeterRef={preampMeterRef}
+          gateGrRef={gateGrRef}
+          dynGrRef={dynGrRef}
+          onUpdateGlobalParam={(k, v) => setGlobalParams((p) => ({ ...p, [k]: v }))}
+          onUpdateChannelField={(k, v) => updateChannelWithLink(selectedChId, () => ({ [k]: v }))}
+          onToggleChannelFlag={(flag) =>
+            updateChannelWithLink(selectedChId, (c) => ({ [flag]: !c[flag] }))
+          }
+          onSelectEqBand={setActiveEqBand}
+          onUpdateEqBandParam={(param, val) =>
+            updateChannelWithLink(selectedChId, (c) => ({
+              eqBands: {
+                ...c.eqBands,
+                [activeEqBand]: { ...c.eqBands[activeEqBand], [param]: val },
+              },
+            }))
+          }
+          onToggleTalkback={() => setTalkbackActive((v) => !v)}
+          onTogglePinkNoise={handleTogglePinkNoise}
+          onToggleBandSynth={handleToggleBandSynth}
+          onStopBandSynth={handleStopBandSynth}
+          onToggleUsbMic={() => void routeDeviceStreamToChannel(selectedAudioDeviceId || undefined, usbActiveLabel || 'USB MIC')}
+          onOpenViewEq={() => setActiveLcdPage('HOME')}
+          onToggleSoloSelected={() =>
+            updateChannelWithLink(selectedChId, (c) => ({ solo: !c.solo }))
+          }
+          onToggleMonoSum={() => setMonoSumActive((v) => !v)}
+          onToggleMainStereo={() =>
+            setChannels((prev) => prev.map((c) => (c.isMaster ? { ...c, mute: !c.mute } : c)))
+          }
+          onToggleAutoFbe={() => setAutoFbeActive((v) => !v)}
+          onCycleView={() => {
+            const idx = LCD_PAGE_CYCLE.indexOf(activeLcdPage);
+            setActiveLcdPage(LCD_PAGE_CYCLE[(idx + 1) % LCD_PAGE_CYCLE.length]);
+          }}
+        />
+
+        <LcdViewport
+          activeLcdPage={activeLcdPage}
+          lcdExpanded={lcdExpanded}
+          clockText={clockText}
+          usbAudioActive={usbAudioActive}
+          isRecordingWav={isRecordingWav}
+          channels={channels}
+          selectedChannel={selectedChannel}
+          activeEqBand={activeEqBand}
+          proQBands={proQBands}
+          selectedProQIdx={selectedProQIdx}
+          geq={geqState}
+          xtec={xtecState}
+          fxRack={fxRackState}
+          hwState={hwState}
+          audioDevices={audioDevices}
+          outputDevices={outputDevices}
+          multiInputRoutes={multiInputRoutes}
+          multiOutputRoutes={multiOutputRoutes}
+          muteGroups={muteGroups}
+          activeBankLayer={activeBankLayer}
+          autoFbeActive={autoFbeActive}
+          vocalActivityDetected={vocalActivityDetected}
+          bpm={bpm}
+          licenseActivated={licenseState.activated}
+          canUndoHeater={(heaterUndoMap[selectedChId]?.length || 0) > 0}
+          hasCopiedChannel={Boolean(copiedChannel)}
+          onSelectLcdPage={setActiveLcdPage}
+          onToggleLcdExpanded={() => setLcdExpanded((v) => !v)}
+          registerTick={registerLcdTick}
+          onSelectChannel={setSelectedChId}
+          onSelectProQBand={setSelectedProQIdx}
+          onUpdateProQBand={(idx, patch) =>
+            setProQBands((prev) => prev.map((b, i) => (i === idx ? { ...b, ...patch } : b)))
+          }
+          onSelectEqBand={setActiveEqBand}
+          onUpdateEqBand={(band, freq, gain) =>
+            updateChannelWithLink(selectedChId, (c) => ({
+              eqBands: { ...c.eqBands, [band]: { freq, gain } },
+            }))
+          }
+          onUpdateCh15Band={(chId, bandIdx, gainDb) =>
+            updateChannelWithLink(chId, (c) => {
+              const next15 = [...(c.eq15Gains && c.eq15Gains.length === 15 ? c.eq15Gains : new Array(15).fill(0))];
+              next15[bandIdx] = gainDb;
+              return { eq15Gains: next15 };
+            })
+          }
+          onResetCh15Flat={(chId) => {
+            updateChannelWithLink(chId, () => ({ eq15Gains: new Array(15).fill(0) }));
+            showToast(`Đã đưa EQ 15-Band kênh ${chId} về 0.0 dB`);
+          }}
+          onToggleEqOn={() => updateChannelWithLink(selectedChId, (c) => ({ eqOn: !c.eqOn }))}
+          onSetEqModel={(model) => updateChannelWithLink(selectedChId, () => ({ eqModel: model }))}
+          onToggleHpf={() => updateChannelWithLink(selectedChId, (c) => ({ hpfOn: !c.hpfOn }))}
+          onToggleLpf={() => updateChannelWithLink(selectedChId, (c) => ({ lpfOn: !c.lpfOn }))}
+          onResetEqFlat={() =>
+            updateChannelWithLink(selectedChId, (c) => ({
+              eqBands: {
+                low: { ...c.eqBands.low, gain: 0 },
+                lomid: { ...c.eqBands.lomid, gain: 0 },
+                himid: { ...c.eqBands.himid, gain: 0 },
+                high: { ...c.eqBands.high, gain: 0 },
+              },
+            }))
+          }
+          onUpdateGeq={setGeqState}
+          onUpdateGeqBand={(idx, db) =>
+            setGeqState((p) => {
+              const a = [...p.bandsA];
+              const b = [...p.bandsB];
+              if (p.abSlot === 'B') b[idx] = db;
+              else a[idx] = db;
+              return { ...p, bandsA: a, bandsB: b };
+            })
+          }
+          onApplyGeqPreset={handleApplyGeqPreset}
+          onCopyAB={() =>
+            setGeqState((p) =>
+              p.abSlot === 'A' ? { ...p, bandsB: [...p.bandsA] } : { ...p, bandsA: [...p.bandsB] },
+            )
+          }
+          onAutoAlignSub={() =>
+            setGeqState((p) => {
+              const delayMs = 2.8;
+              const polInvert = false;
+              return {
+                ...p,
+                subAlign: {
+                  ...p.subAlign,
+                  delayMs,
+                  polInvert,
+                  corrPct: computeSubAlignCorrelation(delayMs, polInvert),
+                },
+              };
+            })
+          }
+          onRenameChannel={(name) =>
+            setChannels((prev) => prev.map((c) => (c.id === selectedChId ? { ...c, name } : c)))
+          }
+          onSetPresetColor={(color: ScribbleColor) =>
+            setChannels((prev) =>
+              prev.map((c) => (c.id === selectedChId ? { ...c, color, customColor: null } : c)),
+            )
+          }
+          onSetCustomColor={(customColor) =>
+            setChannels((prev) => prev.map((c) => (c.id === selectedChId ? { ...c, customColor } : c)))
+          }
+          onSetIcon={(icon: StripIconKey | null) =>
+            setChannels((prev) => prev.map((c) => (c.id === selectedChId ? { ...c, icon } : c)))
+          }
+          onExportShow={() => {
+            const payload: FullShowPayload = {
+              version: '2.0',
+              channels: channels.map(({ meter: _m, grMeter: _g, gateClosed: _gc, ...rest }) => rest),
+              muteGroups,
+              xtecState,
+              geqState,
+              fxRackState,
+              globalParams,
+              autoFbeActive,
+              activeBankLayer,
+              selectedChId,
+            };
+            triggerTextDownload(
+              `HTNproX_X32_Show_${new Date().toISOString().slice(0, 10)}.json`,
+              JSON.stringify(payload, null, 2),
+              'application/json',
+            );
+            showToast('Đã xuất Show (.json)');
+          }}
+          onImportShowFile={(file) => {
+            void file.text().then((txt) => {
+              try {
+                const p = JSON.parse(txt) as Partial<FullShowPayload>;
+                if (p.channels) {
+                  setChannels((prev) => hydrateChannelList(prev, p.channels));
+                }
+                if (p.muteGroups) setMuteGroups(p.muteGroups);
+                if (p.xtecState) setXtecState({ ...createInitialXtecState(), ...p.xtecState });
+                if (p.geqState) setGeqState({ ...createInitialGeqState(), ...p.geqState });
+                if (p.fxRackState) setFxRackState(hydrateFxRackState(p.fxRackState));
+                showToast(`Đã nạp Show: ${file.name}`);
+              } catch {
+                showToast('File Show JSON không hợp lệ');
+              }
+            });
+          }}
+          onCopyChannel={() => {
+            const { id: _id, code: _code, name: _name, isMaster: _im, ...rest } = selectedChannel;
+            setCopiedChannel(rest);
+            showToast(`Đã copy cài đặt từ ${selectedChannel.code}`);
+          }}
+          onPasteChannel={() => {
+            if (!copiedChannel) return;
+            setChannels((prev) =>
+              prev.map((c) => (c.id === selectedChId ? { ...c, ...copiedChannel } : c)),
+            );
+            showToast(`Đã paste vào ${selectedChannel.code}`);
+          }}
+          onSetChannelInputSource={(chId, src) => {
+            updateChannelWithLink(chId, () => ({ inputSource: src }));
+            if (src === 'PINK') {
+              ensureAudio();
+              const active = audioEngine.togglePinkNoise(chId);
+              setPinkNoiseActive(active);
+            } else if (src === 'MIC') {
+              void routeDeviceStreamToChannel(selectedAudioDeviceId || undefined, 'LIVE MIC', chId);
+            }
+            const target = channels.find((c) => c.id === chId);
+            showToast(`Input ${target?.code || `CH${chId}`}: ${src}`);
+          }}
+          onAssignDeviceToChannel={(chId, deviceId) => {
+            const dev = audioDevices.find((d) => d.deviceId === deviceId);
+            setSelectedChId(chId);
+            void routeDeviceStreamToChannel(deviceId, dev?.shortLabel || 'USB Audio', chId);
+          }}
+          onUploadFileToChannel={(chId, file) => {
+            ensureAudio();
+            void file.arrayBuffer().then(async (buf) => {
+              const ok = await audioEngine.decodeAndPlayFile(chId, buf);
+              if (ok) {
+                const target = channels.find((c) => c.id === chId);
+                updateChannelWithLink(chId, () => ({ inputSource: 'FILE' }));
+                showToast(`Đang phát loop file "${file.name}" trên ${target?.code || `CH${chId}`}`);
+              }
+            });
+          }}
+          onOpenHwModal={() => setActiveModal('hw')}
+          onUpdateHeater={(updater, saveUndo) => {
+            if (saveUndo) {
+              setHeaterUndoMap((prev) => ({
+                ...prev,
+                [selectedChId]: [...(prev[selectedChId] || []).slice(-15), selectedChannel.heater],
+              }));
+            }
+            setChannels((prev) =>
+              prev.map((c) => (c.id === selectedChId ? { ...c, heater: updater(c.heater) } : c)),
+            );
+          }}
+          onApplyHeaterPreset={handleApplyHeaterPreset}
+          onUndoHeater={() => {
+            const hist = heaterUndoMap[selectedChId] || [];
+            if (hist.length === 0) return;
+            const prevState = hist[hist.length - 1];
+            setHeaterUndoMap((prev) => ({ ...prev, [selectedChId]: hist.slice(0, -1) }));
+            setChannels((prev) =>
+              prev.map((c) => (c.id === selectedChId ? { ...c, heater: prevState } : c)),
+            );
+          }}
+          onToggleChannelMuteSolo={(key) =>
+            updateChannelWithLink(selectedChId, (c) => ({ [key]: !c[key] }))
+          }
+          onToggleGate={() =>
+            updateChannelWithLink(selectedChId, (c) => ({ gateOn: !c.gateOn }))
+          }
+          onUpdateGateThr={(thr) =>
+            updateChannelWithLink(selectedChId, () => ({ gateThr: thr }))
+          }
+          onAutoSense={() => {
+            setHeaterUndoMap((prev) => ({
+              ...prev,
+              [selectedChId]: [...(prev[selectedChId] || []).slice(-15), selectedChannel.heater],
+            }));
+            updateChannelWithLink(selectedChId, (c) => ({
+              heater: {
+                ...c.heater,
+                mode: 'auto',
+                deEss: 2.8,
+                satDrive: 9.2,
+                compPct: 48,
+                stages: { ...c.heater.stages, sat: true, cleaner: true, comp: true },
+              },
+            }));
+            showToast('SENSE™ đã tự động cân chỉnh Dynamics');
+          }}
+          onSelectFxSlot={(slot) => setFxRackState((p) => ({ ...p, activeSlot: slot }))}
+          onToggleFxSlotPower={(slot) =>
+            setFxRackState((p) => ({
+              ...p,
+              slots: {
+                ...p.slots,
+                [slot]: { ...p.slots[slot], power: !p.slots[slot].power },
+              },
+            }))
+          }
+          onUpdateFxSlot={(
+            slot: 1 | 2 | 3 | 4,
+            patch: Partial<FxSlotState> | ((prev: FxSlotState) => Partial<FxSlotState>),
+          ) =>
+            setFxRackState((p) => {
+              const cur = p.slots[slot];
+              const resolved = typeof patch === 'function' ? patch(cur) : patch;
+              return {
+                ...p,
+                slots: { ...p.slots, [slot]: { ...cur, ...resolved } },
+              };
+            })
+          }
+          onSelectVocalPreset={handleSelectVocalPreset}
+          onToggleVocalStage={(id) =>
+            setFxRackState((p) => ({
+              ...p,
+              vocalStages: p.vocalStages.map((st) => (st.id === id ? { ...st, on: !st.on } : st)),
+            }))
+          }
+          onApplyVocalChain={handleApplyVocalChain}
+          onUpdateXtec={setXtecState}
+          onUpdateXtecSide={(patch: Partial<XtecSideState>) =>
+            setXtecState((p) => ({ ...p, [p.activeSide]: { ...p[p.activeSide], ...patch } }))
+          }
+          onToggleAutoFbe={() => setAutoFbeActive((v) => !v)}
+          onScanFbeChannel={handleFbeScanChannel}
+          onScanFbeVocalBank={() => {
+            [1, 2, 3, 4, 5, 6, 7, 8].forEach((id) => handleFbeScanChannel(id));
+          }}
+          onClearFbeNotches={(chId) =>
+            setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, fbeNotches: [] } : c)))
+          }
+          onToggleFbeNotch={(chId, idx) =>
+            setChannels((prev) =>
+              prev.map((c) =>
+                c.id === chId
+                  ? {
+                      ...c,
+                      fbeNotches: c.fbeNotches.map((n, i) =>
+                        i === idx ? { ...n, active: !n.active } : n,
+                      ),
+                    }
+                  : c,
+              ),
+            )
+          }
+          onScanUsbDevices={() => void scanAudioDevices()}
+          onUnlockAndScanDevices={() => void unlockAndScanDevices()}
+          onToggleMultiInput={(deviceId, label, chId, enabled) =>
+            void handleToggleMultiInput(deviceId, label, chId, enabled)
+          }
+          onChangeMultiInputChannel={(deviceId, label, chId) =>
+            void handleChangeMultiInputChannel(deviceId, label, chId)
+          }
+          onToggleMultiOutput={(deviceId, label, bus, enabled) =>
+            void handleToggleMultiOutput(deviceId, label, bus, enabled)
+          }
+          onChangeMultiOutputBus={(deviceId, label, bus) =>
+            void handleChangeMultiOutputBus(deviceId, label, bus)
+          }
+          onRoutePreferredKind={(kind) => {
+            if (audioDevices.length === 0) {
+              void scanAudioDevices();
+              return;
+            }
+            const pick =
+              kind === 'MAC_LPB'
+                ? audioDevices.find((d) => d.isMacLoopback) || audioDevices[0]
+                : kind === 'WIN_ASIO'
+                  ? audioDevices.find((d) => d.isWinAsio) || audioDevices[0]
+                  : audioDevices[0];
+            if (pick) {
+              setSelectedAudioDeviceId(pick.deviceId);
+              void routeDeviceStreamToChannel(pick.deviceId, pick.shortLabel);
+            }
+          }}
+          onToggleLan={() => {
+            setHwState((p) => ({
+              ...p,
+              lanConnected: !p.lanConnected,
+              lanLatencyMs: !p.lanConnected ? 4 : null,
+            }));
+            pushPacketLog('TX', 'LAN-OSC', 'Handshake /xinfo -> 192.168.1.50:10023');
+          }}
+          onToggleWifi={() => {
+            setHwState((p) => ({
+              ...p,
+              wifiConnected: !p.wifiConnected,
+              wifiLatencyMs: !p.wifiConnected ? 7 : null,
+            }));
+            pushPacketLog('TX', 'WIFI-OSC', 'WS Subscribe /ch/*/mix/fader');
+          }}
+          onToggleMuteGroup={handleToggleMuteGroup}
+          onAllMuteToggle={() => {
+            const allMuted = channels.filter((c) => c.kind === 'input').every((c) => c.mute);
+            setChannels((prev) =>
+              prev.map((c) => (c.kind === 'input' ? { ...c, mute: !allMuted } : c)),
+            );
+          }}
+          onClearSolo={() => setChannels((prev) => prev.map((c) => ({ ...c, solo: false })))}
+          onSelectBankLayer={setActiveBankLayer}
+          onToggleWavRecord={handleToggleWavRecord}
+          onTapTempo={handleTapTempo}
+          onSetInputSource={(src) => {
+            updateChannelWithLink(selectedChId, () => ({ inputSource: src }));
+            if (src === 'PINK') handleTogglePinkNoise();
+            else if (src === 'MIC') void routeDeviceStreamToChannel(selectedAudioDeviceId || undefined, 'LIVE MIC');
+          }}
+          onUploadAudioFile={(file) => {
+            ensureAudio();
+            void file.arrayBuffer().then(async (buf) => {
+              const ok = await audioEngine.decodeAndPlayFile(selectedChId, buf);
+              if (ok) {
+                updateChannelWithLink(selectedChId, () => ({ inputSource: 'FILE' }));
+                showToast(`Đang phát loop file "${file.name}" trên ${selectedChannel.code}`);
+              }
+            });
+          }}
+        />
+      </div>
+
+      {/* BOTTOM FADER BAY + MASTER DOCK */}
+      <MasterDock
+        channels={channels}
+        activeBankLayer={activeBankLayer}
+        selectedChId={selectedChId}
+        sendsOnFaderIdx={sendsOnFaderIdx}
+        currentSceneSlot={currentSceneSlot}
+        muteGroups={muteGroups}
+        onSelectBankLayer={setActiveBankLayer}
+        onSelectChannel={setSelectedChId}
+        onToggleMute={(id) => updateChannelWithLink(id, (c) => ({ mute: !c.mute }))}
+        onToggleSolo={(id) => updateChannelWithLink(id, (c) => ({ solo: !c.solo }))}
+        onToggleLink={handleToggleLink}
+        onFaderChange={handleFaderChange}
+        onToggleSof={(idx) => setSendsOnFaderIdx((cur) => (cur === idx ? null : idx))}
+        onExitSof={() => setSendsOnFaderIdx(null)}
+        onSaveCurrentScene={handleSaveCurrentScene}
+        onLoadScene={handleLoadScene}
+        onToggleMuteGroup={handleToggleMuteGroup}
+        onRegisterMeterRef={registerMeterRef}
+      />
+
+      <ConsoleModals
+        activeModal={activeModal}
+        onClose={() => setActiveModal(null)}
+        hwState={hwState}
+        audioDevices={audioDevices}
+        selectedAudioDeviceId={selectedAudioDeviceId}
+        selectedChannel={selectedChannel}
+        onScanUsbDevices={() => void scanAudioDevices()}
+        onSelectAudioDevice={(id) => {
+          setSelectedAudioDeviceId(id);
+          const found = audioDevices.find((d) => d.deviceId === id);
+          if (id) void routeDeviceStreamToChannel(id, found?.shortLabel || 'USB Audio');
+        }}
+        onUpdateHwState={(patch) => setHwState((p) => ({ ...p, ...patch }))}
+        onToggleLan={() =>
+          setHwState((p) => ({
+            ...p,
+            lanConnected: !p.lanConnected,
+            lanLatencyMs: !p.lanConnected ? 4 : null,
+          }))
+        }
+        onToggleWifi={() =>
+          setHwState((p) => ({
+            ...p,
+            wifiConnected: !p.wifiConnected,
+            wifiLatencyMs: !p.wifiConnected ? 7 : null,
+          }))
+        }
+        onDownloadOscBridge={() =>
+          triggerTextDownload(
+            'osc_bridge.js',
+            `// HTNproX X32 WebSocket <-> UDP OSC Bridge\nconst dgram = require('dgram');\nconsole.log('X32 OSC Bridge ready on UDP ${hwState.lanPort}');\n`,
+          )
+        }
+        onDownloadMacCommand={() =>
+          triggerTextDownload(
+            'HTNproX_MacApp_Builder.command',
+            `#!/bin/bash\necho "HTNproX X32 Console Desktop Launcher"\nopen "http://localhost:3000"\n`,
+          )
+        }
+        onDownloadOfflineHtml={() =>
+          triggerTextDownload(
+            'HTNproX_X32_Snapshot.json',
+            JSON.stringify({ version: '2.0', geqFreqs: GEQ_31_FREQS, channels }, null, 2),
+            'application/json',
+          )
+        }
+        licenseState={licenseState}
+        onActivateLicense={(serialRaw, codeRaw) => {
+          const serial = normalizeSerialInput(serialRaw) || generateSerialFromDevice();
+          const expected = computeExpectedCodeForSerial(serial);
+          const cleanCode = (codeRaw || '').trim().toUpperCase();
+          if (cleanCode === expected) {
+            const next: LicenseState = { activated: true, serial, activationCode: cleanCode };
+            setLicenseState(next);
+            try {
+              localStorage.setItem(LICENSE_KEY, JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+            return { ok: true, msg: 'Kích hoạt thành công! Đã mở khóa toàn bộ DSP.' };
+          }
+          return { ok: false, msg: `Mã kích hoạt chưa khớp cho Serial ${serial}.` };
+        }}
+      />
+    </div>
+  );
+}

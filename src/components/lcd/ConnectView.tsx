@@ -1,0 +1,312 @@
+import React from 'react';
+import { OUTPUT_BUS_TARGETS } from '../../data/consolePresets';
+import {
+  HwConnectionState,
+  MixerChannel,
+  MultiInputRoute,
+  MultiOutputRoute,
+  OutputBusTarget,
+  ScannedAudioDevice,
+  ScannedOutputDevice,
+} from '../../types/mixer';
+
+interface ConnectViewProps {
+  hwState: HwConnectionState;
+  audioDevices: ScannedAudioDevice[];
+  outputDevices: ScannedOutputDevice[];
+  multiInputRoutes: MultiInputRoute[];
+  multiOutputRoutes: MultiOutputRoute[];
+  channels: MixerChannel[];
+  usbAudioActive: boolean;
+  onScanUsbDevices: () => void;
+  onUnlockAndScanDevices: () => void;
+  onToggleMultiInput: (deviceId: string, label: string, chId: number, enabled: boolean) => void;
+  onChangeMultiInputChannel: (deviceId: string, label: string, chId: number) => void;
+  onToggleMultiOutput: (deviceId: string, label: string, bus: OutputBusTarget, enabled: boolean) => void;
+  onChangeMultiOutputBus: (deviceId: string, label: string, bus: OutputBusTarget) => void;
+  onRoutePreferredKind: (kind: 'MAC_LPB' | 'WIN_ASIO' | 'AUTO') => void;
+  onToggleLan: () => void;
+  onToggleWifi: () => void;
+  onOpenHwModal: () => void;
+}
+
+export const ConnectView: React.FC<ConnectViewProps> = ({
+  hwState,
+  audioDevices,
+  outputDevices,
+  multiInputRoutes,
+  multiOutputRoutes,
+  channels,
+  usbAudioActive,
+  onScanUsbDevices,
+  onUnlockAndScanDevices,
+  onToggleMultiInput,
+  onChangeMultiInputChannel,
+  onToggleMultiOutput,
+  onChangeMultiOutputBus,
+  onRoutePreferredKind,
+  onToggleLan,
+  onToggleWifi,
+  onOpenHwModal,
+}) => {
+  const inputChannelOptions = channels.filter((c) => c.kind === 'input');
+  const activeInCount = multiInputRoutes.filter((r) => r.enabled).length;
+  const activeOutCount = multiOutputRoutes.filter((r) => r.enabled).length;
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-y-auto pr-1">
+      <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-800 pb-1">
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-extrabold text-sky-300 uppercase">
+            Multi-Device Audio In/Out • OSC • MIDI
+          </span>
+          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[7.5px] font-mono-tech font-extrabold">
+            IN: {activeInCount} ACTIVE • OUT: {activeOutCount} ACTIVE
+          </span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onScanUsbDevices}
+            className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold text-emerald-300"
+          >
+            Quét In/Out
+          </button>
+          <button
+            type="button"
+            onClick={onUnlockAndScanDevices}
+            className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-bold text-sky-300"
+          >
+            Cấp quyền Mic
+          </button>
+          <button
+            type="button"
+            onClick={onOpenHwModal}
+            className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold text-amber-300"
+          >
+            Mở I/O Manager
+          </button>
+        </div>
+      </div>
+
+      {/* Simultaneous Multi-Input & Multi-Output Device Routing */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-1.5 shrink-0">
+        {/* Multi-Input Devices */}
+        <div className="bg-[#080c14] border border-slate-800 rounded p-2 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[8.5px] font-extrabold text-amber-300 uppercase">
+              Audio Input (Chọn nhiều thiết bị cùng lúc)
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onRoutePreferredKind('MAC_LPB')}
+                className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-bold"
+              >
+                Mac LPB
+              </button>
+              <button
+                type="button"
+                onClick={() => onRoutePreferredKind('WIN_ASIO')}
+                className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-bold"
+              >
+                ASIO
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1 max-h-[125px] overflow-y-auto pr-0.5">
+            {audioDevices.length === 0 ? (
+              <div className="text-[7.5px] font-mono-tech text-slate-400 bg-slate-950 border border-slate-800 rounded p-2">
+                Chưa thấy thiết bị Input. Nhấn <strong>Quét In/Out</strong> hoặc <strong>Cấp quyền Mic</strong> để liệt kê nhiều thiết bị.
+              </div>
+            ) : (
+              audioDevices.map((d, idx) => {
+                const route = multiInputRoutes.find((r) => r.deviceId === d.deviceId);
+                const enabled = Boolean(route?.enabled);
+                const targetChId = route?.chId ?? Math.min(32, idx + 1);
+                return (
+                  <div
+                    key={d.deviceId || `in-${idx}`}
+                    className={`flex items-center justify-between gap-1.5 rounded border px-1.5 py-1 ${enabled ? 'bg-emerald-950/35 border-emerald-500/50' : 'bg-slate-950 border-slate-800'}`}
+                  >
+                    <label className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        aria-label={`Bật Input ${d.shortLabel}`}
+                        checked={enabled}
+                        onChange={(e) =>
+                          onToggleMultiInput(d.deviceId, d.shortLabel, targetChId, e.target.checked)
+                        }
+                        className="accent-emerald-400"
+                      />
+                      <span className="px-1 rounded bg-slate-800 text-[6.5px] font-mono-tech text-sky-300 shrink-0">
+                        {d.driverKind}
+                      </span>
+                      <span className="text-[7.5px] font-bold text-slate-200 truncate">
+                        {d.shortLabel}
+                      </span>
+                    </label>
+                    <select
+                      aria-label={`Kênh cho Input ${d.shortLabel}`}
+                      value={targetChId}
+                      onChange={(e) =>
+                        onChangeMultiInputChannel(d.deviceId, d.shortLabel, Number(e.target.value))
+                      }
+                      className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-mono-tech font-bold text-amber-300"
+                    >
+                      {inputChannelOptions.map((ch) => (
+                        <option key={ch.id} value={ch.id}>
+                          {ch.code} {ch.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Multi-Output Devices */}
+        <div className="bg-[#080c14] border border-slate-800 rounded p-2 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[8.5px] font-extrabold text-emerald-300 uppercase">
+              Audio Output (Xuất nhiều thiết bị cùng lúc)
+            </span>
+            <span className="text-[7px] font-mono-tech text-slate-400">
+              Web Audio Sink Multi-Out
+            </span>
+          </div>
+
+          <div className="space-y-1 max-h-[125px] overflow-y-auto pr-0.5">
+            {outputDevices.length === 0 ? (
+              <div className="text-[7.5px] font-mono-tech text-slate-400 bg-slate-950 border border-slate-800 rounded p-2">
+                Chưa thấy thiết bị Output. Nhấn <strong>Quét In/Out</strong> để quét loa / tai nghe / Soundcard Out.
+              </div>
+            ) : (
+              outputDevices.map((d, idx) => {
+                const route = multiOutputRoutes.find((r) => r.deviceId === d.deviceId);
+                const enabled = Boolean(route?.enabled);
+                const targetBus: OutputBusTarget =
+                  route?.bus ?? OUTPUT_BUS_TARGETS[idx % OUTPUT_BUS_TARGETS.length].id;
+                return (
+                  <div
+                    key={d.deviceId || `out-${idx}`}
+                    className={`flex items-center justify-between gap-1.5 rounded border px-1.5 py-1 ${enabled ? 'bg-sky-950/40 border-sky-500/60' : 'bg-slate-950 border-slate-800'}`}
+                  >
+                    <label className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        aria-label={`Bật Output ${d.shortLabel}`}
+                        checked={enabled}
+                        onChange={(e) =>
+                          onToggleMultiOutput(d.deviceId, d.shortLabel, targetBus, e.target.checked)
+                        }
+                        className="accent-sky-400"
+                      />
+                      <span className="px-1 rounded bg-slate-800 text-[6.5px] font-mono-tech text-emerald-300 shrink-0">
+                        {d.isDefault ? 'DEF' : 'OUT'}
+                      </span>
+                      <span className="text-[7.5px] font-bold text-slate-200 truncate">
+                        {d.shortLabel}
+                      </span>
+                    </label>
+                    <select
+                      aria-label={`Bus cho Output ${d.shortLabel}`}
+                      value={targetBus}
+                      onChange={(e) =>
+                        onChangeMultiOutputBus(
+                          d.deviceId,
+                          d.shortLabel,
+                          e.target.value as OutputBusTarget,
+                        )
+                      }
+                      className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-mono-tech font-bold text-sky-300"
+                    >
+                      {OUTPUT_BUS_TARGETS.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 3 Connection Summary Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-1.5 shrink-0">
+        <div className="bg-[#080c14] border border-slate-800 rounded p-1.5">
+          <div className="flex items-center justify-between text-[8px] font-extrabold">
+            <span className="text-emerald-300">USB / MIDI BRIDGE</span>
+            <span className={hwState.usbConnected || usbAudioActive || activeInCount > 0 ? 'text-emerald-400' : 'text-slate-400'}>
+              {hwState.usbConnected || usbAudioActive || activeInCount > 0 ? 'LIVE' : 'STANDBY'}
+            </span>
+          </div>
+          <div className="text-[7px] font-mono-tech text-slate-300 mt-0.5">
+            In: {audioDevices.length} • Out: {outputDevices.length} • MIDI: {hwState.midiInputs.length}
+          </div>
+        </div>
+
+        <div className="bg-[#080c14] border border-slate-800 rounded p-1.5">
+          <div className="flex items-center justify-between text-[8px] font-extrabold">
+            <span className="text-sky-300">LAN OSC (X32/XR)</span>
+            <button
+              type="button"
+              onClick={onToggleLan}
+              className={`px-1.5 rounded text-[7px] font-extrabold ${hwState.lanConnected ? 'bg-sky-500 text-black' : 'bg-slate-800 text-slate-300'}`}
+            >
+              {hwState.lanConnected ? 'ONLINE' : 'CONNECT'}
+            </button>
+          </div>
+          <div className="text-[7px] font-mono-tech text-slate-300 mt-0.5">
+            {hwState.lanIp}:{hwState.lanPort} {hwState.lanLatencyMs ? `(${hwState.lanLatencyMs}ms)` : ''}
+          </div>
+        </div>
+
+        <div className="bg-[#080c14] border border-slate-800 rounded p-1.5">
+          <div className="flex items-center justify-between text-[8px] font-extrabold">
+            <span className="text-purple-300">WI-FI REMOTE OSC</span>
+            <button
+              type="button"
+              onClick={onToggleWifi}
+              className={`px-1.5 rounded text-[7px] font-extrabold ${hwState.wifiConnected ? 'bg-emerald-500 text-black' : 'bg-slate-800 text-slate-300'}`}
+            >
+              {hwState.wifiConnected ? 'ONLINE' : 'CONNECT'}
+            </button>
+          </div>
+          <div className="text-[7px] font-mono-tech text-slate-300 mt-0.5">
+            SSID: {hwState.wifiSsid} • {hwState.wifiHost}
+          </div>
+        </div>
+      </div>
+
+      {/* Live Packet Log */}
+      <div className="bg-[#04060a] border border-slate-800 rounded p-1.5 flex-1 min-h-[54px] flex flex-col">
+        <div className="text-[7px] font-bold text-slate-400 uppercase mb-0.5">
+          Live Audio I/O &amp; OSC Telemetry
+        </div>
+        <div className="flex-1 overflow-y-auto space-y-0.5 font-mono-tech text-[7px]">
+          {hwState.packetLogs.length === 0 ? (
+            <div className="text-slate-500">Nhấn Quét In/Out hoặc Kết nối LAN/Wi-Fi để xem nhật ký định tuyến.</div>
+          ) : (
+            hwState.packetLogs.slice(0, 10).map((p) => (
+              <div key={p.id} className="flex items-center gap-2 text-slate-300">
+                <span className="text-slate-500">{p.ts}</span>
+                <span className={p.dir === 'TX' ? 'text-sky-400' : 'text-emerald-400'}>
+                  {p.dir}
+                </span>
+                <span className="text-amber-300">[{p.transport}]</span>
+                <span className="truncate">{p.msg}</span>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

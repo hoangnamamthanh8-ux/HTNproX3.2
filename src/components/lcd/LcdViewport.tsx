@@ -230,7 +230,11 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             <span
               className={`px-1 rounded text-[7px] font-extrabold ${usbAudioActive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}
             >
-              {usbAudioActive ? 'USB AUDIO LIVE' : '48kHz / 24-BIT'}
+              {usbAudioActive
+                ? 'USB AUDIO LIVE'
+                : typeof window !== 'undefined' && window.htnproxDesktop?.isDesktop
+                  ? `DESKTOP ${Math.round(props.audioTelemetry.sampleRate / 1000)}kHz`
+                  : `${Math.round(props.audioTelemetry.sampleRate / 1000)}kHz / 24-BIT`}
             </span>
             {isRecordingWav && (
               <span className="px-1 rounded bg-rose-600 text-white font-extrabold">

@@ -81,13 +81,25 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
   const [serialInput, setSerialInput] = useState(licenseState.serial || generateSerialFromDevice());
   const [codeInput, setCodeInput] = useState(licenseState.activationCode || '');
   const [licMsg, setLicMsg] = useState<string | null>(null);
+  const [desktopInfo, setDesktopInfo] = useState<{
+    platform: string;
+    arch: string;
+    release: string;
+    electronVersion: string;
+  } | null>(null);
   const fp = computeMachineFingerprint();
+  const isMacHost =
+    desktopInfo?.platform === 'darwin' ||
+    (typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || ''));
 
   useEffect(() => {
     if (activeModal === 'license') {
       setSerialInput(licenseState.serial || generateSerialFromDevice());
       setCodeInput(licenseState.activationCode || '');
       setLicMsg(null);
+    }
+    if ((activeModal === 'mac' || activeModal === 'hw') && window.htnproxDesktop?.getSystemInfo) {
+      void window.htnproxDesktop.getSystemInfo().then(setDesktopInfo).catch(() => {});
     }
   }, [activeModal, licenseState.serial, licenseState.activationCode]);
 
@@ -215,7 +227,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                     onClick={onOpenWinSoundSettings}
                     className="hw-btn px-2.5 py-1 rounded text-xs font-bold text-sky-300"
                   >
-                    🎛 Win Sound (mmsys.cpl)
+                    {isMacHost ? '🍎 Audio MIDI Setup' : '🎛 Win Sound (mmsys.cpl)'}
                   </button>
                 </div>
                 <button
@@ -352,6 +364,14 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
             </button>
           </div>
           <div className="bg-[#080c14] border border-slate-800 rounded p-3 text-xs text-slate-300 space-y-2 leading-relaxed">
+            {desktopInfo && (
+              <div className="bg-emerald-950/40 border border-emerald-500/40 rounded px-2.5 py-1.5 text-[11px] font-mono-tech text-emerald-300 flex items-center justify-between">
+                <span>
+                  🖥️ DESKTOP APP ACTIVE ({desktopInfo.platform === 'darwin' ? 'macOS' : desktopInfo.platform === 'win32' ? 'Windows' : desktopInfo.platform} {desktopInfo.arch})
+                </span>
+                <span>Electron {desktopInfo.electronVersion}</span>
+              </div>
+            )}
             <div>
               <span className="font-extrabold text-emerald-300">1. Xuất file .EXE cài đặt Windows 7 / 8 / 10 / 11 (x64 &amp; 32-bit):</span>
               <div className="text-[11px] text-slate-400 mt-0.5">

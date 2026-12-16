@@ -171,7 +171,9 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
             onClick={onOpenWinSoundSettings}
             className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-bold text-sky-300"
           >
-            Win Sound (mmsys)
+            {/mac/i.test(navigator.platform || navigator.userAgent || '')
+              ? 'Audio MIDI Setup'
+              : 'Win Sound (mmsys)'}
           </button>
         </div>
       </div>

@@ -1,5 +1,6 @@
-const { app, BrowserWindow, ipcMain, Menu, session, shell, systemPreferences } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, systemPreferences } = require('electron');
 const dgram = require('dgram');
+const fs = require('fs');
 const os = require('os');
 const { exec } = require('child_process');
 const path = require('path');
@@ -233,6 +234,31 @@ if (!gotLock) {
           resolve(err ? { ok: false, error: err.message } : { ok: true });
         });
       });
+    });
+
+    ipcMain.handle('dialog:saveFile', async (_event, payload) => {
+      try {
+        const { defaultName, contentBase64, textContent, filters } = payload || {};
+        if (!defaultName || (!contentBase64 && typeof textContent !== 'string')) {
+          return { ok: false, canceled: false, error: 'Missing file data' };
+        }
+        const safeName = path.basename(String(defaultName));
+        const res = await dialog.showSaveDialog(mainWindow || undefined, {
+          defaultPath: path.join(app.getPath('documents'), safeName),
+          filters: Array.isArray(filters) ? filters : undefined,
+        });
+        if (res.canceled || !res.filePath) {
+          return { ok: false, canceled: true };
+        }
+        if (contentBase64) {
+          await fs.promises.writeFile(res.filePath, Buffer.from(String(contentBase64), 'base64'));
+        } else {
+          await fs.promises.writeFile(res.filePath, String(textContent), 'utf8');
+        }
+        return { ok: true, canceled: false, filePath: res.filePath };
+      } catch (err) {
+        return { ok: false, canceled: false, error: String(err) };
+      }
     });
 
     ipcMain.handle('app:getSystemInfo', () => ({

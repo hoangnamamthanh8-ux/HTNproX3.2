@@ -57,6 +57,12 @@ declare global {
       sendOsc?: (ip: string, port: number, bytes: number[]) => Promise<{ ok: boolean; error?: string }>;
       openWinSoundSettings?: () => Promise<{ ok: boolean; error?: string }>;
       openMacAudioMidiSetup?: () => Promise<{ ok: boolean; error?: string }>;
+      saveFile?: (payload: {
+        defaultName: string;
+        contentBase64?: string;
+        textContent?: string;
+        filters?: { name: string; extensions: string[] }[];
+      }) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>;
       getSystemInfo?: () => Promise<{ platform: string; arch: string; release: string; electronVersion: string }>;
     };
   }
@@ -1452,13 +1458,42 @@ export default function App() {
       const blob = audioEngine.stopAndExportWav();
       setIsRecordingWav(false);
       if (blob) {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `HTNproX_Master_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.wav`;
-        a.click();
-        URL.revokeObjectURL(url);
-        showToast('Đã xuất file Stereo .WAV thành công');
+        const filename = `HTNproX_Master_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.wav`;
+        const saveNative = window.htnproxDesktop?.saveFile;
+        if (saveNative) {
+          void blob.arrayBuffer().then(async (buf) => {
+            const bytes = new Uint8Array(buf);
+            let bin = '';
+            const chunk = 0x8000;
+            for (let i = 0; i < bytes.length; i += chunk) {
+              bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+            }
+            const res = await saveNative({
+              defaultName: filename,
+              contentBase64: btoa(bin),
+              filters: [{ name: 'WAV Audio', extensions: ['wav'] }],
+            });
+            if (res.ok) {
+              showToast(`Đã lưu WAV: ${res.filePath || filename}`);
+            } else if (!res.canceled) {
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = filename;
+              a.click();
+              URL.revokeObjectURL(url);
+              showToast('Đã xuất file Stereo .WAV thành công');
+            }
+          });
+        } else {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          a.click();
+          URL.revokeObjectURL(url);
+          showToast('Đã xuất file Stereo .WAV thành công');
+        }
       }
     }
   }, [ensureAudio, showToast]);
@@ -1494,6 +1529,28 @@ export default function App() {
   }, [showToast]);
 
   const triggerTextDownload = (filename: string, content: string, mime = 'text/plain') => {
+    const saveNative = window.htnproxDesktop?.saveFile;
+    if (saveNative) {
+      const ext = filename.split('.').pop() || 'txt';
+      void saveNative({
+        defaultName: filename,
+        textContent: content,
+        filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+      }).then((res) => {
+        if (res.ok) {
+          showToast(`Đã lưu: ${res.filePath || filename}`);
+        } else if (!res.canceled) {
+          const blob = new Blob([content], { type: mime });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          a.click();
+          URL.revokeObjectURL(url);
+        }
+      });
+      return;
+    }
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1505,9 +1562,48 @@ export default function App() {
 
   // Global Keyboard Shortcuts
   useEffect(() => {
+    const fKeyPages: LcdPageId[] = [
+      'METERS',
+      'ROUTING',
+      'SETUP',
+      'LIBRARY',
+      'EFFECTS',
+      'AUTOFBE',
+      'CONNECT',
+      'MUTEG',
+      'UTILITY',
+    ];
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName;
+      if (e.key === 'Escape') {
+        if (activeModal) {
+          setActiveModal(null);
+          return;
+        }
+        if (lcdExpanded) {
+          setLcdExpanded(false);
+          return;
+        }
+      }
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (/^F[1-9]$/.test(e.key)) {
+        const idx = Number(e.key.slice(1)) - 1;
+        if (fKeyPages[idx]) {
+          e.preventDefault();
+          setActiveLcdPage(fKeyPages[idx]);
+          return;
+        }
+      }
+      const role = el?.getAttribute('role');
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && role !== 'slider') {
+        e.preventDefault();
+        setSelectedChId((cur) => {
+          if (cur > 32) return 1;
+          return e.key === 'ArrowRight' ? (cur >= 32 ? 1 : cur + 1) : cur <= 1 ? 32 : cur - 1;
+        });
+        return;
+      }
       if (e.code === 'Space') {
         e.preventDefault();
         handleToggleBandSynth();
@@ -1531,7 +1627,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleToggleBandSynth, handleSaveCurrentScene, handleUndoConsole, handleRedoConsole, requireLicense, selectedChId, updateChannelWithLink]);
+  }, [activeModal, lcdExpanded, handleToggleBandSynth, handleSaveCurrentScene, handleUndoConsole, handleRedoConsole, requireLicense, selectedChId, updateChannelWithLink]);
 
   return (
     <div className="mixer-chassis flex-1 flex flex-col gap-1.5 p-1.5 min-h-0 overflow-y-auto xl:overflow-hidden">
@@ -2072,12 +2168,21 @@ export default function App() {
             });
           }}
           onOpenWinSoundSettings={() => {
-            if (window.htnproxDesktop?.openWinSoundSettings) {
+            const isMac = /mac/i.test(navigator.platform || navigator.userAgent || '');
+            if (isMac && window.htnproxDesktop?.openMacAudioMidiSetup) {
+              void window.htnproxDesktop.openMacAudioMidiSetup().then((r) => {
+                if (!r?.ok) showToast('Mở Spotlight (Cmd+Space) gõ "Audio MIDI Setup" để cấu hình 48kHz');
+              });
+            } else if (window.htnproxDesktop?.openWinSoundSettings) {
               void window.htnproxDesktop.openWinSoundSettings().then((r) => {
                 if (!r?.ok) showToast('Mở Windows Settings > Sound (hoặc nhấn Win+R gõ mmsys.cpl)');
               });
             } else {
-              showToast('Trên Windows: nhấn Win+R gõ "mmsys.cpl" để chỉnh 48000 Hz / 24-bit');
+              showToast(
+                isMac
+                  ? 'Trên macOS: mở Spotlight (Cmd+Space) gõ "Audio MIDI Setup" để chọn 48kHz / Aggregate'
+                  : 'Trên Windows: nhấn Win+R gõ "mmsys.cpl" để chỉnh 48000 Hz / 24-bit',
+              );
             }
           }}
           onOpenDesktopBuilder={() => setActiveModal('mac')}
@@ -2111,6 +2216,7 @@ export default function App() {
         selectedChId={selectedChId}
         sendsOnFaderIdx={sendsOnFaderIdx}
         currentSceneSlot={currentSceneSlot}
+        savedSceneSlots={savedSceneSlots}
         muteGroups={muteGroups}
         onSelectBankLayer={setActiveBankLayer}
         onSelectChannel={setSelectedChId}
@@ -2125,6 +2231,10 @@ export default function App() {
           updateChannelWithLink(id, (c) => ({ mute: !c.mute }));
         }}
         onToggleSolo={(id) => updateChannelWithLink(id, (c) => ({ solo: !c.solo }))}
+        onClearSolo={() => {
+          setChannels((prev) => prev.map((c) => ({ ...c, solo: false })));
+          showToast('Đã tắt toàn bộ SOLO');
+        }}
         onToggleLink={handleToggleLink}
         onFaderChange={handleFaderChange}
         onToggleSof={(idx) => setSendsOnFaderIdx((cur) => (cur === idx ? null : idx))}
@@ -2158,10 +2268,17 @@ export default function App() {
         }}
         onToggleAutoHotplug={() => setAutoHotplug((v) => !v)}
         onOpenWinSoundSettings={() => {
-          if (window.htnproxDesktop?.openWinSoundSettings) {
+          const isMac = /mac/i.test(navigator.platform || navigator.userAgent || '');
+          if (isMac && window.htnproxDesktop?.openMacAudioMidiSetup) {
+            void window.htnproxDesktop.openMacAudioMidiSetup();
+          } else if (window.htnproxDesktop?.openWinSoundSettings) {
             void window.htnproxDesktop.openWinSoundSettings();
           } else {
-            showToast('Trên Windows: nhấn Win+R gõ "mmsys.cpl" để chỉnh 48000 Hz / 24-bit');
+            showToast(
+              isMac
+                ? 'Trên macOS: mở Spotlight gõ "Audio MIDI Setup" để cấu hình 48kHz'
+                : 'Trên Windows: nhấn Win+R gõ "mmsys.cpl" để chỉnh 48000 Hz / 24-bit',
+            );
           }
         }}
         onScanUsbDevices={() => void scanAudioDevices()}

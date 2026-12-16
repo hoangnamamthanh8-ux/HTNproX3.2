@@ -10,11 +10,13 @@ interface MasterDockProps {
   selectedChId: number;
   sendsOnFaderIdx: number | null;
   currentSceneSlot: number;
+  savedSceneSlots?: number[];
   muteGroups: boolean[];
   onSelectBankLayer: (layer: BankLayerId) => void;
   onSelectChannel: (chId: number) => void;
   onToggleMute: (chId: number) => void;
   onToggleSolo: (chId: number) => void;
+  onClearSolo?: () => void;
   onToggleLink: (chId: number) => void;
   onFaderChange: (chId: number, pct: number) => void;
   onToggleSof: (idx: number) => void;
@@ -31,11 +33,13 @@ export const MasterDock: React.FC<MasterDockProps> = ({
   selectedChId,
   sendsOnFaderIdx,
   currentSceneSlot,
+  savedSceneSlots = [],
   muteGroups,
   onSelectBankLayer,
   onSelectChannel,
   onToggleMute,
   onToggleSolo,
+  onClearSolo,
   onToggleLink,
   onFaderChange,
   onToggleSof,
@@ -49,6 +53,7 @@ export const MasterDock: React.FC<MasterDockProps> = ({
   const rightChannels = channels.filter((c) => c.id >= 33 && c.id <= 36);
   const masterChannel = channels.find((c) => c.isMaster) || channels[channels.length - 1];
   const is12Fx = activeBankLayer === '1-12fx';
+  const soloCount = channels.filter((c) => c.solo).length;
 
   const renderStrip = (ch: MixerChannel) => (
     <FaderStrip
@@ -97,20 +102,32 @@ export const MasterDock: React.FC<MasterDockProps> = ({
           })}
         </div>
 
-        {sendsOnFaderIdx !== null && (
-          <div className="flex items-center gap-2 bg-amber-500/20 border border-amber-400 rounded px-2 py-0.5 text-[8.5px] font-bold text-amber-200 shrink-0">
-            <span>
-              SENDS ON FADERS ACTIVE — ĐANG CHỈNH {SOF_LABELS[sendsOnFaderIdx]}
-            </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {soloCount > 0 && onClearSolo && (
             <button
               type="button"
-              onClick={onExitSof}
-              className="underline font-extrabold text-white whitespace-nowrap"
+              onClick={onClearSolo}
+              title="Tắt tất cả kênh đang SOLO"
+              className="hw-btn px-2 py-0.5 rounded text-[8px] font-extrabold active-yellow whitespace-nowrap"
             >
-              Thoát SOF
+              CLR SOLO ({soloCount})
             </button>
-          </div>
-        )}
+          )}
+          {sendsOnFaderIdx !== null && (
+            <div className="flex items-center gap-2 bg-amber-500/20 border border-amber-400 rounded px-2 py-0.5 text-[8.5px] font-bold text-amber-200 shrink-0">
+              <span>
+                SENDS ON FADERS ACTIVE — ĐANG CHỈNH {SOF_LABELS[sendsOnFaderIdx]}
+              </span>
+              <button
+                type="button"
+                onClick={onExitSof}
+                className="underline font-extrabold text-white whitespace-nowrap"
+              >
+                Thoát SOF
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Main Fader Chassis + Pinned Master / Scenes / Mute Groups */}
@@ -172,17 +189,29 @@ export const MasterDock: React.FC<MasterDockProps> = ({
                 SAVE SCN
               </button>
               <div className="grid grid-cols-2 gap-0.5">
-                {[1, 2, 3, 4].map((slot) => (
-                  <button
-                    key={slot}
-                    type="button"
-                    onClick={() => onLoadScene(slot)}
-                    aria-pressed={currentSceneSlot === slot}
-                    className={`hw-btn py-0.5 rounded text-[6.5px] font-bold ${currentSceneSlot === slot ? 'active-blue' : ''}`}
-                  >
-                    SC0{slot}
-                  </button>
-                ))}
+                {[1, 2, 3, 4].map((slot) => {
+                  const hasSaved = savedSceneSlots.includes(slot);
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      onClick={() => onLoadScene(slot)}
+                      aria-pressed={currentSceneSlot === slot}
+                      className={`hw-btn py-0.5 rounded text-[6.5px] font-bold flex items-center justify-center gap-0.5 ${
+                        currentSceneSlot === slot
+                          ? 'active-blue'
+                          : hasSaved
+                            ? 'text-emerald-300'
+                            : ''
+                      }`}
+                    >
+                      <span>SC0{slot}</span>
+                      {hasSaved && (
+                        <span className="inline-block w-1 h-1 rounded-full bg-emerald-400" aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

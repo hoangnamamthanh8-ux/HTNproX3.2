@@ -21,6 +21,7 @@ else
   npm install --legacy-peer-deps
 fi
 
+node scripts/ensure-build-assets.mjs
 node scripts/build-desktop.mjs --mac "$@"
 
 echo ""

@@ -37,12 +37,13 @@ jobs:
             npm install --legacy-peer-deps
           fi
 
-      - name: Verify desktop build resources
+      - name: Ensure & verify desktop build resources
         run: |
-          test -f build/icon.png
-          test -f build/icon.ico
-          test -f build/icon.icns
-          test -f build/entitlements.mac.plist
+          node scripts/ensure-build-assets.mjs
+          test -s build/icon.png
+          test -s build/icon.ico
+          test -s build/icon.icns
+          test -s build/entitlements.mac.plist
 
       - name: Run unit tests & TypeScript lint
         run: |
@@ -95,6 +96,9 @@ jobs:
             npm install --legacy-peer-deps
           }
 
+      - name: Ensure desktop build resources
+        run: node scripts/ensure-build-assets.mjs
+
       - name: Package Windows 7+ Setup & Portable (.exe x64 + ia32)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -135,8 +139,16 @@ jobs:
             electron-mac-22.3.27-
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
- 
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
+
+      - name: Ensure desktop build resources
+        run: node scripts/ensure-build-assets.mjs
+
       - name: Package macOS app (.dmg & .zip)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"

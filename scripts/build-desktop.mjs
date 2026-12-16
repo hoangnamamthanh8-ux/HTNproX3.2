@@ -8,6 +8,7 @@
 import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { ensureBuildAssets } from './ensure-build-assets.mjs';
 
 const args = new Set(process.argv.slice(2));
 const isWinTarget = args.has('--win');
@@ -20,6 +21,8 @@ if (!isWinTarget && !isMacTarget) {
 }
 
 const rootDir = process.cwd();
+ensureBuildAssets(rootDir);
+
 const requiredAssets = [
   'build/icon.png',
   'build/icon.ico',
@@ -29,9 +32,8 @@ const requiredAssets = [
 
 for (const rel of requiredAssets) {
   const full = path.join(rootDir, rel);
-  if (!fs.existsSync(full)) {
+  if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
     console.error(`[ERROR] Missing build resource: ${rel}`);
-    console.error('Run "python3 scripts/generate-icons.py" or restore the build/ directory.');
     process.exit(1);
   }
 }

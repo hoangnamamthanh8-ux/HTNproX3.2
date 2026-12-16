@@ -1086,6 +1086,16 @@ export default function App() {
         setUsbAudioActive(audioEngine.micStreams.size > 0);
         setUsbActiveLabel(labelHint || 'USB AUDIO');
         setAudioTelemetry(audioEngine.getAudioTelemetry());
+        setMultiInputRoutes((prev) =>
+          upsertMultiInputRoute(prev, resolvedDeviceId, {
+            label: labelHint || 'USB Soundcard',
+            chId,
+            enabled: true,
+            channelCount: routed.channelCount,
+            sampleRate: routed.sampleRate,
+            splitMode: effectiveSplit,
+          }),
+        );
         setChannels((prev) =>
           prev.map((c) =>
             routed.routedChannels.includes(c.id)
@@ -1243,6 +1253,98 @@ export default function App() {
     },
     [ensureAudio, multiOutputRoutes, pushPacketLog],
   );
+
+  const handleAutoConnectSoundcardPair = useCallback(async () => {
+    let inputs = audioDevices;
+    let outputs = outputDevices;
+    if (inputs.length === 0 && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const probe = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        });
+        probe.getTracks().forEach((t) => t.stop());
+      } catch {
+        // continue with enumerateDevices
+      }
+      const scanned = await scanAudioDevices({ silent: true });
+      if (scanned) inputs = scanned;
+      if (navigator.mediaDevices?.enumerateDevices) {
+        try {
+          const all = await navigator.mediaDevices.enumerateDevices();
+          outputs = all
+            .filter((d) => d.kind === 'audiooutput')
+            .map((d, idx) => {
+              const rawLabel =
+                d.label || (d.deviceId === 'default' ? 'System Default Output' : `Audio Output ${idx + 1}`);
+              return {
+                deviceId: d.deviceId || `out-${idx}`,
+                groupId: d.groupId,
+                label: rawLabel,
+                shortLabel: rawLabel.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*/gi, '').trim() || rawLabel,
+                isDefault: d.deviceId === 'default' || idx === 0,
+              };
+            });
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    const bestIn =
+      inputs.find((d) => d.isUsbOrInterface || d.isWinAsio) ||
+      inputs.find((d) => d.isMacLoopback) ||
+      inputs[0];
+    const targetCh = selectedChId <= 32 ? selectedChId : 1;
+
+    if (bestIn) {
+      setSelectedAudioDeviceId(bestIn.deviceId);
+      await handleToggleMultiInput(bestIn.deviceId, bestIn.shortLabel, targetCh, true);
+    } else {
+      await routeDeviceStreamToChannel(undefined, 'USB Soundcard', targetCh);
+    }
+
+    const bestOut =
+      (bestIn?.groupId && outputs.find((o) => o.groupId && o.groupId === bestIn.groupId)) ||
+      outputs.find((o) => !o.isDefault && /usb|asio|scarlett|behringer|focusrite|yamaha|audio/i.test(o.label)) ||
+      outputs[0];
+
+    if (bestOut) {
+      await handleToggleMultiOutput(bestOut.deviceId, bestOut.shortLabel, 'MAIN_LR', true);
+    }
+  }, [
+    audioDevices,
+    outputDevices,
+    scanAudioDevices,
+    selectedChId,
+    handleToggleMultiInput,
+    handleToggleMultiOutput,
+    routeDeviceStreamToChannel,
+  ]);
+
+  const handleDisconnectAllSoundcards = useCallback(() => {
+    multiInputRoutes.forEach((r) => {
+      if (r.enabled) audioEngine.stopInputDeviceByDeviceId(r.deviceId);
+    });
+    for (const devId of Array.from(audioEngine.splitInputRoutes.keys())) {
+      audioEngine.stopInputDeviceByDeviceId(devId);
+    }
+    for (const chId of Array.from(audioEngine.micStreams.keys())) {
+      audioEngine.stopInputOnChannel(chId);
+    }
+    multiOutputRoutes.forEach((r) => {
+      if (r.enabled) audioEngine.stopOutputSink(r.deviceId);
+    });
+    for (const devId of Array.from(audioEngine.outputSinks.keys())) {
+      audioEngine.stopOutputSink(devId);
+    }
+    setMultiInputRoutes((prev) => prev.map((r) => ({ ...r, enabled: false })));
+    setMultiOutputRoutes((prev) => prev.map((r) => ({ ...r, enabled: false })));
+    setUsbAudioActive(false);
+    setUsbActiveLabel('');
+    setAudioTelemetry(audioEngine.getAudioTelemetry());
+    pushPacketLog('TX', 'AUDIO-IO', 'Đã ngắt toàn bộ kết nối Soundcard Input & Output');
+    showToast('Đã ngắt toàn bộ Soundcard Input & Output');
+  }, [multiInputRoutes, multiOutputRoutes, pushPacketLog, showToast]);
 
   const handleToggleBandSynth = useCallback(() => {
     ensureAudio();
@@ -2186,6 +2288,14 @@ export default function App() {
             }
           }}
           onOpenDesktopBuilder={() => setActiveModal('mac')}
+          selectedAudioDeviceId={selectedAudioDeviceId}
+          onSelectAudioDeviceId={setSelectedAudioDeviceId}
+          onConnectSoundcardInput={(deviceId, label, chId) => {
+            setSelectedAudioDeviceId(deviceId);
+            void handleToggleMultiInput(deviceId, label, chId, true);
+          }}
+          onAutoConnectSoundcardPair={() => void handleAutoConnectSoundcardPair()}
+          onDisconnectAllSoundcards={handleDisconnectAllSoundcards}
           autoDucking={autoDucking}
           duckingActive={duckingActive}
           testSignalMode={testSignalMode}

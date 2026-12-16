@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { OUTPUT_BUS_TARGETS } from '../../data/consolePresets';
 import {
   HwConnectionState,
@@ -19,6 +19,8 @@ interface ConnectViewProps {
   multiInputRoutes: MultiInputRoute[];
   multiOutputRoutes: MultiOutputRoute[];
   channels: MixerChannel[];
+  selectedChId: number;
+  selectedAudioDeviceId: string;
   usbAudioActive: boolean;
   midiBindingCount: number;
   winAudioProfile: WinAudioProfile;
@@ -37,6 +39,10 @@ interface ConnectViewProps {
   onOpenDesktopBuilder: () => void;
   onScanUsbDevices: () => void;
   onUnlockAndScanDevices: () => void;
+  onSelectAudioDeviceId: (deviceId: string) => void;
+  onConnectSoundcardInput: (deviceId: string, label: string, chId: number) => void;
+  onAutoConnectSoundcardPair: () => void;
+  onDisconnectAllSoundcards: () => void;
   onScanMidi: () => void;
   onToggleMidiLearn: () => void;
   onToggleMultiInput: (deviceId: string, label: string, chId: number, enabled: boolean) => void;
@@ -57,6 +63,8 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
   multiInputRoutes,
   multiOutputRoutes,
   channels,
+  selectedChId,
+  selectedAudioDeviceId,
   usbAudioActive,
   midiBindingCount,
   winAudioProfile,
@@ -70,6 +78,10 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
   onOpenDesktopBuilder,
   onScanUsbDevices,
   onUnlockAndScanDevices,
+  onSelectAudioDeviceId,
+  onConnectSoundcardInput,
+  onAutoConnectSoundcardPair,
+  onDisconnectAllSoundcards,
   onScanMidi,
   onToggleMidiLearn,
   onToggleMultiInput,
@@ -86,24 +98,73 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
   const activeInCount = multiInputRoutes.filter((r) => r.enabled).length;
   const activeOutCount = multiOutputRoutes.filter((r) => r.enabled).length;
 
+  const [quickInChId, setQuickInChId] = useState<number>(selectedChId <= 32 ? selectedChId : 1);
+  const [selectedOutDeviceId, setSelectedOutDeviceId] = useState<string>('');
+  const [quickOutBus, setQuickOutBus] = useState<OutputBusTarget>('MAIN_LR');
+
+  useEffect(() => {
+    if (selectedChId >= 1 && selectedChId <= 32) {
+      setQuickInChId(selectedChId);
+    }
+  }, [selectedChId]);
+
+  useEffect(() => {
+    if (!selectedAudioDeviceId && audioDevices[0]?.deviceId) {
+      onSelectAudioDeviceId(audioDevices[0].deviceId);
+    }
+  }, [audioDevices, selectedAudioDeviceId, onSelectAudioDeviceId]);
+
+  useEffect(() => {
+    if (!selectedOutDeviceId && outputDevices[0]?.deviceId) {
+      setSelectedOutDeviceId(outputDevices[0].deviceId);
+    } else if (
+      selectedOutDeviceId &&
+      outputDevices.length > 0 &&
+      !outputDevices.some((d) => d.deviceId === selectedOutDeviceId)
+    ) {
+      setSelectedOutDeviceId(outputDevices[0].deviceId);
+    }
+  }, [outputDevices, selectedOutDeviceId]);
+
+  const effectiveInDev =
+    audioDevices.find((d) => d.deviceId === selectedAudioDeviceId) || audioDevices[0] || null;
+  const effectiveInRoute = effectiveInDev
+    ? multiInputRoutes.find((r) => r.deviceId === effectiveInDev.deviceId)
+    : undefined;
+  const isQuickInConnected = Boolean(effectiveInRoute?.enabled);
+
+  const effectiveOutDev =
+    outputDevices.find((d) => d.deviceId === selectedOutDeviceId) || outputDevices[0] || null;
+  const effectiveOutRoute = effectiveOutDev
+    ? multiOutputRoutes.find((r) => r.deviceId === effectiveOutDev.deviceId)
+    : undefined;
+  const isQuickOutConnected = Boolean(effectiveOutRoute?.enabled);
+
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-y-auto pr-1">
+      {/* Top Status + Quick Actions */}
       <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-800 pb-1">
         <div className="flex items-center gap-2">
           <span className="text-[10px] font-extrabold text-sky-300 uppercase">
-            Multi-Device Audio In/Out • Win USB • OSC • MIDI
+            Soundcard Audio In/Out • Win USB • OSC • MIDI
           </span>
-          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[7.5px] font-mono-tech font-extrabold">
-            IN: {activeInCount} • OUT: {activeOutCount} • {Math.round(audioTelemetry.sampleRate / 1000)}kHz / {audioTelemetry.baseLatencyMs}ms
+          <span
+            className={`px-1.5 py-0.5 rounded text-[7.5px] font-mono-tech font-extrabold ${
+              usbAudioActive || activeInCount > 0 || activeOutCount > 0
+                ? 'bg-emerald-500/20 text-emerald-300'
+                : 'bg-slate-800 text-slate-300'
+            }`}
+          >
+            IN:{activeInCount} • OUT:{activeOutCount} • {Math.round(audioTelemetry.sampleRate / 1000)}kHz / {audioTelemetry.baseLatencyMs}ms
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={onScanUsbDevices}
             className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold text-emerald-300"
           >
-            Quét In/Out
+            🔍 Quét Soundcard
           </button>
           <button
             type="button"
@@ -129,11 +190,158 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
         </div>
       </div>
 
+      {/* Dedicated Soundcard Quick Connect Panel */}
+      <div className="bg-[#080d17] border border-emerald-500/35 rounded p-1.5 flex flex-col gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-800/80 pb-1">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[8px] font-extrabold text-emerald-300 uppercase">
+              🔌 Kết Nối Soundcard Trực Tiếp
+            </span>
+            <span className="text-[7px] font-mono-tech text-slate-400">
+              ({audioDevices.length} In • {outputDevices.length} Out)
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onAutoConnectSoundcardPair}
+              className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold active-green"
+              title="Tự động chọn và kết nối Soundcard USB/ASIO tốt nhất cho cả Input & Output"
+            >
+              ⚡ Kết nối nhanh USB/ASIO
+            </button>
+            {(usbAudioActive || activeInCount > 0 || activeOutCount > 0) && (
+              <button
+                type="button"
+                onClick={onDisconnectAllSoundcards}
+                className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold active-red"
+                title="Ngắt toàn bộ kết nối Soundcard Input & Output"
+              >
+                ⏹ Ngắt tất cả
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-1.5">
+          {/* Quick Soundcard Input Selector + Connect Button */}
+          <div className="flex items-center gap-1 bg-slate-950/90 border border-slate-800 rounded px-1.5 py-1">
+            <span className="text-[7px] font-extrabold text-amber-300 shrink-0">IN:</span>
+            <select
+              aria-label="Chọn Soundcard Input"
+              value={effectiveInDev?.deviceId || ''}
+              onChange={(e) => onSelectAudioDeviceId(e.target.value)}
+              className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-mono-tech text-sky-200"
+            >
+              {audioDevices.length === 0 ? (
+                <option value="">-- Nhấn Kết nối hoặc Quét để tìm Soundcard --</option>
+              ) : (
+                audioDevices.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    [{d.driverKind}{d.usbVidPid ? ` ${d.usbVidPid}` : ''}] {d.shortLabel}
+                  </option>
+                ))
+              )}
+            </select>
+            <select
+              aria-label="Kênh Soundcard Input"
+              value={quickInChId}
+              onChange={(e) => setQuickInChId(Number(e.target.value))}
+              className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-mono-tech font-bold text-amber-300 shrink-0"
+            >
+              {inputChannelOptions.map((ch) => (
+                <option key={ch.id} value={ch.id}>
+                  {ch.code}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => {
+                if (!effectiveInDev) {
+                  onAutoConnectSoundcardPair();
+                  return;
+                }
+                if (isQuickInConnected) {
+                  onToggleMultiInput(
+                    effectiveInDev.deviceId,
+                    effectiveInDev.shortLabel,
+                    effectiveInRoute?.chId ?? quickInChId,
+                    false,
+                  );
+                } else {
+                  onConnectSoundcardInput(effectiveInDev.deviceId, effectiveInDev.shortLabel, quickInChId);
+                }
+              }}
+              className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold shrink-0 ${
+                isQuickInConnected ? 'active-red' : 'active-green'
+              }`}
+            >
+              {isQuickInConnected ? '⏹ Ngắt IN' : '🔌 Kết nối Soundcard'}
+            </button>
+          </div>
+
+          {/* Quick Soundcard Output Selector + Connect Button */}
+          <div className="flex items-center gap-1 bg-slate-950/90 border border-slate-800 rounded px-1.5 py-1">
+            <span className="text-[7px] font-extrabold text-emerald-300 shrink-0">OUT:</span>
+            <select
+              aria-label="Chọn Soundcard Output"
+              value={effectiveOutDev?.deviceId || ''}
+              onChange={(e) => setSelectedOutDeviceId(e.target.value)}
+              className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-mono-tech text-emerald-200"
+            >
+              {outputDevices.length === 0 ? (
+                <option value="">-- Nhấn Quét Soundcard để liệt kê loa/USB Out --</option>
+              ) : (
+                outputDevices.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.isDefault ? '[DEFAULT] ' : '[OUT] '}
+                    {d.shortLabel}
+                  </option>
+                ))
+              )}
+            </select>
+            <select
+              aria-label="Bus Soundcard Output"
+              value={quickOutBus}
+              onChange={(e) => setQuickOutBus(e.target.value as OutputBusTarget)}
+              className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-mono-tech font-bold text-sky-300 shrink-0"
+            >
+              {OUTPUT_BUS_TARGETS.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => {
+                if (!effectiveOutDev) {
+                  onUnlockAndScanDevices();
+                  return;
+                }
+                onToggleMultiOutput(
+                  effectiveOutDev.deviceId,
+                  effectiveOutDev.shortLabel,
+                  effectiveOutRoute?.bus ?? quickOutBus,
+                  !isQuickOutConnected,
+                );
+              }}
+              className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold shrink-0 ${
+                isQuickOutConnected ? 'active-red' : 'active-blue'
+              }`}
+            >
+              {isQuickOutConnected ? '⏹ Ngắt OUT' : '🔊 Kết nối OUT'}
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* Windows USB Soundcard Pro Control Bar */}
       <div className="bg-[#080c14] border border-sky-900/50 rounded px-2 py-1 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[7.5px] font-extrabold text-sky-300 uppercase">
-            Win USB Soundcard:
+            Audio Profile:
           </span>
           <select
             aria-label="Windows Audio Profile"
@@ -184,7 +392,7 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
         <div className="bg-[#080c14] border border-slate-800 rounded p-2 flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[8.5px] font-extrabold text-amber-300 uppercase">
-              Audio Input ({usbAudioActive ? 'USB LIVE' : 'Chọn nhiều thiết bị'})
+              Audio Input ({usbAudioActive ? 'USB LIVE' : 'Chọn & Kết nối'})
             </span>
             <div className="flex items-center gap-1">
               <button
@@ -207,7 +415,7 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
           <div className="space-y-1 max-h-[115px] overflow-y-auto pr-0.5">
             {audioDevices.length === 0 ? (
               <div className="text-[7.5px] font-mono-tech text-slate-400 bg-slate-950 border border-slate-800 rounded p-2">
-                Chưa thấy thiết bị Input. Nhấn <strong>Quét In/Out</strong> hoặc <strong>Cấp quyền Mic</strong> để liệt kê Soundcard USB.
+                Chưa thấy thiết bị Input. Nhấn <strong>🔌 Kết nối Soundcard</strong> hoặc <strong>Quét Soundcard</strong> để nhận diện USB Audio.
               </div>
             ) : (
               audioDevices.map((d, idx) => {
@@ -217,9 +425,9 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
                 return (
                   <div
                     key={d.deviceId || `in-${idx}`}
-                    className={`flex items-center justify-between gap-1.5 rounded border px-1.5 py-1 ${enabled ? 'bg-emerald-950/35 border-emerald-500/50' : 'bg-slate-950 border-slate-800'}`}
+                    className={`flex items-center justify-between gap-1 rounded border px-1.5 py-1 ${enabled ? 'bg-emerald-950/35 border-emerald-500/50' : 'bg-slate-950 border-slate-800'}`}
                   >
-                    <label className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer">
+                    <label className="flex items-center gap-1 min-w-0 flex-1 cursor-pointer">
                       <input
                         type="checkbox"
                         aria-label={`Bật Input ${d.shortLabel}`}
@@ -252,7 +460,7 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
                       onChange={(e) =>
                         onChangeMultiInputChannel(d.deviceId, d.shortLabel, Number(e.target.value))
                       }
-                      className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-mono-tech font-bold text-amber-300"
+                      className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-mono-tech font-bold text-amber-300 shrink-0"
                     >
                       {inputChannelOptions.map((ch) => (
                         <option key={ch.id} value={ch.id}>
@@ -260,6 +468,17 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
                         </option>
                       ))}
                     </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onToggleMultiInput(d.deviceId, d.shortLabel, targetChId, !enabled)
+                      }
+                      className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold shrink-0 ${
+                        enabled ? 'active-green' : 'text-emerald-300'
+                      }`}
+                    >
+                      {enabled ? '● LIVE' : 'Kết nối'}
+                    </button>
                   </div>
                 );
               })
@@ -271,17 +490,17 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
         <div className="bg-[#080c14] border border-slate-800 rounded p-2 flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[8.5px] font-extrabold text-emerald-300 uppercase">
-              Audio Output (Xuất nhiều thiết bị cùng lúc)
+              Audio Output (Xuất Soundcard / Loa)
             </span>
             <span className="text-[7px] font-mono-tech text-slate-400">
-              WASAPI Sink Multi-Out
+              WASAPI / CoreAudio Multi-Out
             </span>
           </div>
 
           <div className="space-y-1 max-h-[115px] overflow-y-auto pr-0.5">
             {outputDevices.length === 0 ? (
               <div className="text-[7.5px] font-mono-tech text-slate-400 bg-slate-950 border border-slate-800 rounded p-2">
-                Chưa thấy thiết bị Output. Nhấn <strong>Quét In/Out</strong> để quét loa / tai nghe / Soundcard Out.
+                Chưa thấy thiết bị Output. Nhấn <strong>Quét Soundcard</strong> để quét loa / tai nghe / Soundcard Out.
               </div>
             ) : (
               outputDevices.map((d, idx) => {
@@ -292,9 +511,9 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
                 return (
                   <div
                     key={d.deviceId || `out-${idx}`}
-                    className={`flex items-center justify-between gap-1.5 rounded border px-1.5 py-1 ${enabled ? 'bg-sky-950/40 border-sky-500/60' : 'bg-slate-950 border-slate-800'}`}
+                    className={`flex items-center justify-between gap-1 rounded border px-1.5 py-1 ${enabled ? 'bg-sky-950/40 border-sky-500/60' : 'bg-slate-950 border-slate-800'}`}
                   >
-                    <label className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer">
+                    <label className="flex items-center gap-1 min-w-0 flex-1 cursor-pointer">
                       <input
                         type="checkbox"
                         aria-label={`Bật Output ${d.shortLabel}`}
@@ -321,7 +540,7 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
                           e.target.value as OutputBusTarget,
                         )
                       }
-                      className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-mono-tech font-bold text-sky-300"
+                      className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-mono-tech font-bold text-sky-300 shrink-0"
                     >
                       {OUTPUT_BUS_TARGETS.map((b) => (
                         <option key={b.id} value={b.id}>
@@ -329,6 +548,17 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
                         </option>
                       ))}
                     </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onToggleMultiOutput(d.deviceId, d.shortLabel, targetBus, !enabled)
+                      }
+                      className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold shrink-0 ${
+                        enabled ? 'active-blue' : 'text-sky-300'
+                      }`}
+                    >
+                      {enabled ? '● ON' : 'Kết nối'}
+                    </button>
                   </div>
                 );
               })
@@ -417,7 +647,7 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
         </div>
         <div className="flex-1 overflow-y-auto space-y-0.5 font-mono-tech text-[7px]">
           {hwState.packetLogs.length === 0 ? (
-            <div className="text-slate-500">Nhấn Quét In/Out hoặc cắm USB Soundcard để tự động nhận diện thiết bị.</div>
+            <div className="text-slate-500">Nhấn Kết nối Soundcard hoặc Quét Soundcard để tự động nhận diện thiết bị USB.</div>
           ) : (
             hwState.packetLogs.slice(0, 10).map((p) => (
               <div key={p.id} className="flex items-center gap-2 text-slate-300">

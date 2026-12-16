@@ -6,8 +6,11 @@
 import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { ensureBuildAssets } from './ensure-build-assets.mjs';
 
 const rootDir = process.cwd();
+ensureBuildAssets(rootDir);
+
 const requiredFiles = [
   'build/icon.png',
   'build/icon.ico',
@@ -16,6 +19,7 @@ const requiredFiles = [
   'electron/main.cjs',
   'electron/preload.cjs',
   'electron-builder.yml',
+  'scripts/ensure-build-assets.mjs',
   'scripts/build-desktop.mjs',
   'scripts/build-win7.bat',
   'scripts/build-mac.sh',

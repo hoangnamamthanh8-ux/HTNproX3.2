@@ -14,7 +14,12 @@ if errorlevel 1 (
 )
 
 if not exist build\icon.ico (
-  echo [LOI] Thieu file build\icon.ico! Vui long kiem tra lai thu muc build\.
+  echo [INFO] Dang tao tu dong icon va tai nguyen desktop trong build\...
+  call node scripts/ensure-build-assets.mjs
+)
+
+if not exist build\icon.ico (
+  echo [LOI] Khong tao duoc build\icon.ico! Vui long kiem tra lai thu muc build\ va scripts\.
   pause
   exit /b 1
 )

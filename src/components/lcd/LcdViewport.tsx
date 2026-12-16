@@ -170,6 +170,11 @@ interface LcdViewportProps {
   onToggleAutoHotplug: () => void;
   onOpenWinSoundSettings: () => void;
   onOpenDesktopBuilder: () => void;
+  selectedAudioDeviceId: string;
+  onSelectAudioDeviceId: (deviceId: string) => void;
+  onConnectSoundcardInput: (deviceId: string, label: string, chId: number) => void;
+  onAutoConnectSoundcardPair: () => void;
+  onDisconnectAllSoundcards: () => void;
   autoDucking: boolean;
   duckingActive: boolean;
   testSignalMode: TestSignalMode | null;
@@ -463,6 +468,8 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             multiInputRoutes={props.multiInputRoutes}
             multiOutputRoutes={props.multiOutputRoutes}
             channels={props.channels}
+            selectedChId={selectedChannel.id}
+            selectedAudioDeviceId={props.selectedAudioDeviceId}
             usbAudioActive={usbAudioActive}
             winAudioProfile={props.winAudioProfile}
             winSplitMode={props.winSplitMode}
@@ -475,6 +482,10 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onOpenDesktopBuilder={props.onOpenDesktopBuilder}
             onScanUsbDevices={props.onScanUsbDevices}
             onUnlockAndScanDevices={props.onUnlockAndScanDevices}
+            onSelectAudioDeviceId={props.onSelectAudioDeviceId}
+            onConnectSoundcardInput={props.onConnectSoundcardInput}
+            onAutoConnectSoundcardPair={props.onAutoConnectSoundcardPair}
+            onDisconnectAllSoundcards={props.onDisconnectAllSoundcards}
             midiBindingCount={props.midiBindingCount}
             onScanMidi={props.onScanMidi}
             onToggleMidiLearn={props.onToggleMidiLearn}

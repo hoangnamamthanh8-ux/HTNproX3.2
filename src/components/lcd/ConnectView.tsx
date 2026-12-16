@@ -8,6 +8,8 @@ import {
   OutputBusTarget,
   ScannedAudioDevice,
   ScannedOutputDevice,
+  WinAudioProfile,
+  WinSoundcardMode,
 } from '../../types/mixer';
 
 interface ConnectViewProps {
@@ -19,6 +21,20 @@ interface ConnectViewProps {
   channels: MixerChannel[];
   usbAudioActive: boolean;
   midiBindingCount: number;
+  winAudioProfile: WinAudioProfile;
+  winSplitMode: WinSoundcardMode;
+  autoHotplug: boolean;
+  audioTelemetry: {
+    sampleRate: number;
+    baseLatencyMs: number;
+    activeInputCount: number;
+    activeOutputCount: number;
+  };
+  onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
+  onChangeWinSplitMode: (mode: WinSoundcardMode) => void;
+  onToggleAutoHotplug: () => void;
+  onOpenWinSoundSettings: () => void;
+  onOpenDesktopBuilder: () => void;
   onScanUsbDevices: () => void;
   onUnlockAndScanDevices: () => void;
   onScanMidi: () => void;
@@ -42,6 +58,15 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
   channels,
   usbAudioActive,
   midiBindingCount,
+  winAudioProfile,
+  winSplitMode,
+  autoHotplug,
+  audioTelemetry,
+  onChangeWinAudioProfile,
+  onChangeWinSplitMode,
+  onToggleAutoHotplug,
+  onOpenWinSoundSettings,
+  onOpenDesktopBuilder,
   onScanUsbDevices,
   onUnlockAndScanDevices,
   onScanMidi,
@@ -64,10 +89,10 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-800 pb-1">
         <div className="flex items-center gap-2">
           <span className="text-[10px] font-extrabold text-sky-300 uppercase">
-            Multi-Device Audio In/Out • OSC • MIDI
+            Multi-Device Audio In/Out • Win USB • OSC • MIDI
           </span>
           <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[7.5px] font-mono-tech font-extrabold">
-            IN: {activeInCount} ACTIVE • OUT: {activeOutCount} ACTIVE
+            IN: {activeInCount} • OUT: {activeOutCount} • {Math.round(audioTelemetry.sampleRate / 1000)}kHz / {audioTelemetry.baseLatencyMs}ms
           </span>
         </div>
         <div className="flex items-center gap-1">
@@ -87,10 +112,64 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
           </button>
           <button
             type="button"
+            onClick={onOpenDesktopBuilder}
+            className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold text-cyan-300"
+          >
+            ⊞ .EXE Win
+          </button>
+          <button
+            type="button"
             onClick={onOpenHwModal}
             className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold text-amber-300"
           >
-            Mở I/O Manager
+            I/O Manager
+          </button>
+        </div>
+      </div>
+
+      {/* Windows USB Soundcard Pro Control Bar */}
+      <div className="bg-[#080c14] border border-sky-900/50 rounded px-2 py-1 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[7.5px] font-extrabold text-sky-300 uppercase">
+            Win USB Soundcard:
+          </span>
+          <select
+            aria-label="Windows Audio Profile"
+            value={winAudioProfile}
+            onChange={(e) => onChangeWinAudioProfile(e.target.value as WinAudioProfile)}
+            className="bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[7px] font-mono-tech font-bold text-emerald-300"
+          >
+            <option value="WASAPI_48K">WASAPI Raw 48kHz</option>
+            <option value="LOW_LATENCY">Low-Latency 48kHz</option>
+            <option value="WASAPI_44K">Sync 44.1kHz (USB 1.1)</option>
+          </select>
+          <select
+            aria-label="USB Channel Split Mode"
+            value={winSplitMode}
+            onChange={(e) => onChangeWinSplitMode(e.target.value as WinSoundcardMode)}
+            className="bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[7px] font-mono-tech font-bold text-amber-300"
+          >
+            <option value="STEREO_SPLIT">Split L/R → 2CH</option>
+            <option value="MULTI_CH">Multi-CH (1..8)</option>
+            <option value="MONO">1→1 Mono</option>
+          </select>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onToggleAutoHotplug}
+            aria-pressed={autoHotplug}
+            className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold ${autoHotplug ? 'active-green' : 'text-slate-400'}`}
+          >
+            {autoHotplug ? '🔌 Hotplug ON' : '🔌 Hotplug OFF'}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenWinSoundSettings}
+            className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-bold text-sky-300"
+          >
+            Win Sound (mmsys)
           </button>
         </div>
       </div>
@@ -101,7 +180,7 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
         <div className="bg-[#080c14] border border-slate-800 rounded p-2 flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[8.5px] font-extrabold text-amber-300 uppercase">
-              Audio Input (Chọn nhiều thiết bị cùng lúc)
+              Audio Input ({usbAudioActive ? 'USB LIVE' : 'Chọn nhiều thiết bị'})
             </span>
             <div className="flex items-center gap-1">
               <button
@@ -114,17 +193,17 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
               <button
                 type="button"
                 onClick={() => onRoutePreferredKind('WIN_ASIO')}
-                className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-bold"
+                className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-bold text-emerald-300"
               >
-                ASIO
+                Win USB/ASIO
               </button>
             </div>
           </div>
 
-          <div className="space-y-1 max-h-[125px] overflow-y-auto pr-0.5">
+          <div className="space-y-1 max-h-[115px] overflow-y-auto pr-0.5">
             {audioDevices.length === 0 ? (
               <div className="text-[7.5px] font-mono-tech text-slate-400 bg-slate-950 border border-slate-800 rounded p-2">
-                Chưa thấy thiết bị Input. Nhấn <strong>Quét In/Out</strong> hoặc <strong>Cấp quyền Mic</strong> để liệt kê nhiều thiết bị.
+                Chưa thấy thiết bị Input. Nhấn <strong>Quét In/Out</strong> hoặc <strong>Cấp quyền Mic</strong> để liệt kê Soundcard USB.
               </div>
             ) : (
               audioDevices.map((d, idx) => {
@@ -149,6 +228,16 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
                       <span className="px-1 rounded bg-slate-800 text-[6.5px] font-mono-tech text-sky-300 shrink-0">
                         {d.driverKind}
                       </span>
+                      {d.usbVidPid && (
+                        <span className="px-1 rounded bg-amber-500/15 text-[6px] font-mono-tech text-amber-300 shrink-0">
+                          {d.usbVidPid}
+                        </span>
+                      )}
+                      {enabled && route?.channelCount && route.channelCount > 1 && (
+                        <span className="px-1 rounded bg-emerald-500/20 text-[6px] font-mono-tech text-emerald-300 shrink-0">
+                          {route.channelCount}CH
+                        </span>
+                      )}
                       <span className="text-[7.5px] font-bold text-slate-200 truncate">
                         {d.shortLabel}
                       </span>
@@ -181,11 +270,11 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
               Audio Output (Xuất nhiều thiết bị cùng lúc)
             </span>
             <span className="text-[7px] font-mono-tech text-slate-400">
-              Web Audio Sink Multi-Out
+              WASAPI Sink Multi-Out
             </span>
           </div>
 
-          <div className="space-y-1 max-h-[125px] overflow-y-auto pr-0.5">
+          <div className="space-y-1 max-h-[115px] overflow-y-auto pr-0.5">
             {outputDevices.length === 0 ? (
               <div className="text-[7.5px] font-mono-tech text-slate-400 bg-slate-950 border border-slate-800 rounded p-2">
                 Chưa thấy thiết bị Output. Nhấn <strong>Quét In/Out</strong> để quét loa / tai nghe / Soundcard Out.
@@ -307,13 +396,13 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
       </div>
 
       {/* Live Packet Log */}
-      <div className="bg-[#04060a] border border-slate-800 rounded p-1.5 flex-1 min-h-[54px] flex flex-col">
+      <div className="bg-[#04060a] border border-slate-800 rounded p-1.5 flex-1 min-h-[48px] flex flex-col">
         <div className="text-[7px] font-bold text-slate-400 uppercase mb-0.5">
           Live Audio I/O &amp; OSC Telemetry
         </div>
         <div className="flex-1 overflow-y-auto space-y-0.5 font-mono-tech text-[7px]">
           {hwState.packetLogs.length === 0 ? (
-            <div className="text-slate-500">Nhấn Quét In/Out hoặc Kết nối LAN/Wi-Fi để xem nhật ký định tuyến.</div>
+            <div className="text-slate-500">Nhấn Quét In/Out hoặc cắm USB Soundcard để tự động nhận diện thiết bị.</div>
           ) : (
             hwState.packetLogs.slice(0, 10).map((p) => (
               <div key={p.id} className="flex items-center gap-2 text-slate-300">

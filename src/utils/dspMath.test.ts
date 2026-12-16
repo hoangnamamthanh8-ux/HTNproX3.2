@@ -126,6 +126,14 @@ test('scoreAudioInputDevice ranks USB interfaces and OS loopbacks above built-in
   const lpb = scoreAudioInputDevice({ label: 'BlackHole 2ch', deviceId: 'bh1' }, { isMac: true });
   assert.ok(usb.score > builtIn.score);
   assert.ok(lpb.isMacLoopback && lpb.score > builtIn.score);
+
+  const winRealtek = scoreAudioInputDevice({ label: 'Microphone Array (Realtek(R) Audio)', deviceId: 'win-rtk' }, { isWin: true });
+  const winBluetooth = scoreAudioInputDevice({ label: 'Headset (Hands-Free AG Audio)', deviceId: 'win-bt' }, { isWin: true });
+  const winScarlett = scoreAudioInputDevice({ label: 'Analogue 1 + 2 (Focusrite Scarlett 2i2 USB) (1235:8210)', deviceId: 'win-sc' }, { isWin: true });
+  assert.equal(winScarlett.usbVidPid, '1235:8210');
+  assert.equal(winScarlett.driverKind, 'WIN_ASIO');
+  assert.ok(winScarlett.score > winRealtek.score);
+  assert.ok(winRealtek.score > winBluetooth.score);
 });
 
 test('color contrast and stereo PCM WAV encoding produce valid output', () => {

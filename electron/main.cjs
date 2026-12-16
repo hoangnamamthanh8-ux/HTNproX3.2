@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, Menu, session, shell, systemPreferences } = require('electron');
 const dgram = require('dgram');
 const os = require('os');
+const { exec } = require('child_process');
 const path = require('path');
 
 if (process.platform === 'win32') {
@@ -11,6 +12,8 @@ if (process.platform === 'win32') {
     app.commandLine.appendSwitch('ignore-gpu-blocklist');
   }
 }
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.commandLine.appendSwitch('enable-features', 'WebAudioAllowAutoplay');
 
 let udpSocket = null;
 function getUdpSocket() {
@@ -115,6 +118,10 @@ async function ensureMacAudioPermissions() {
     'mediaKeySystem',
     'audioCapture',
     'speaker-selection',
+    'midi',
+    'midiSysex',
+    'usb',
+    'hid',
     'clipboard-read',
     'clipboard-sanitized-write',
   ]);
@@ -197,6 +204,25 @@ if (!gotLock) {
         }
       });
     });
+
+    ipcMain.handle('win:openSoundSettings', () => {
+      return new Promise((resolve) => {
+        if (process.platform !== 'win32') {
+          resolve({ ok: false, error: 'Only available on Windows' });
+          return;
+        }
+        exec('control mmsys.cpl sounds', (err) => {
+          resolve(err ? { ok: false, error: err.message } : { ok: true });
+        });
+      });
+    });
+
+    ipcMain.handle('app:getSystemInfo', () => ({
+      platform: process.platform,
+      arch: process.arch,
+      release: os.release(),
+      electronVersion: process.versions.electron || '',
+    }));
 
     createAppMenu();
     await ensureMacAudioPermissions();

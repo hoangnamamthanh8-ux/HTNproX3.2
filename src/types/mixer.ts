@@ -212,6 +212,8 @@ export interface XtecState {
 export type FxProcMode = 'INDEPENDENT' | 'STEREO' | 'DUAL_MONO' | 'PARALLEL';
 export type FxRouteMode = 'SEND_RETURN' | 'INSERT_CH' | 'BUS_GROUP' | 'PARALLEL';
 export type OutputBusTarget = 'MAIN_LR' | 'MON1' | 'MON2' | 'IEM1' | 'MTX1';
+export type WinSoundcardMode = 'MONO' | 'STEREO_SPLIT' | 'MULTI_CH';
+export type WinAudioProfile = 'WASAPI_48K' | 'WASAPI_44K' | 'LOW_LATENCY';
 
 export interface EchoParams {
   levelPct: number;
@@ -304,6 +306,8 @@ export interface ScannedAudioDevice {
   isMacLoopback: boolean;
   isWinAsio: boolean;
   isBuiltIn: boolean;
+  isBluetooth?: boolean;
+  usbVidPid?: string;
   driverKind: 'MAC_LPB' | 'WIN_ASIO' | 'USB' | 'MIC' | 'AUDIO';
 }
 
@@ -320,6 +324,9 @@ export interface MultiInputRoute {
   label: string;
   chId: number;
   enabled: boolean;
+  channelCount?: number;
+  sampleRate?: number;
+  splitMode?: WinSoundcardMode;
 }
 
 export interface MultiOutputRoute {
@@ -399,6 +406,9 @@ export interface FullShowPayload {
   recallScope?: SceneRecallScope;
   usbAudioPrefs?: {
     preferredDeviceId: string;
+    preferredDeviceLabel?: string;
     autoHotplug: boolean;
+    winProfile?: WinAudioProfile;
+    splitMode?: WinSoundcardMode;
   };
 }

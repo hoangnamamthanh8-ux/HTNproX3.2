@@ -40,9 +40,24 @@ import {
   SceneRecallScope,
   ScribbleColor,
   StripIconKey,
+  WinAudioProfile,
+  WinSoundcardMode,
   XtecSideState,
   XtecState,
 } from './types/mixer';
+
+declare global {
+  interface Window {
+    htnproxDesktop?: {
+      isDesktop?: boolean;
+      platform?: string;
+      arch?: string;
+      sendOsc?: (ip: string, port: number, bytes: number[]) => Promise<{ ok: boolean; error?: string }>;
+      openWinSoundSettings?: () => Promise<{ ok: boolean; error?: string }>;
+      getSystemInfo?: () => Promise<{ platform: string; arch: string; release: string; electronVersion: string }>;
+    };
+  }
+}
 import {
   DEFAULT_RECALL_SCOPE,
   applySceneWithScope,
@@ -230,8 +245,18 @@ export default function App() {
   const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState<string>(
     savedShow?.usbAudioPrefs?.preferredDeviceId || '',
   );
+  const [winAudioProfile, setWinAudioProfile] = useState<WinAudioProfile>(
+    savedShow?.usbAudioPrefs?.winProfile || 'WASAPI_48K',
+  );
+  const [winSplitMode, setWinSplitMode] = useState<WinSoundcardMode>(
+    savedShow?.usbAudioPrefs?.splitMode || 'STEREO_SPLIT',
+  );
+  const [autoHotplug, setAutoHotplug] = useState<boolean>(
+    savedShow?.usbAudioPrefs?.autoHotplug ?? true,
+  );
   const [usbAudioActive, setUsbAudioActive] = useState(false);
   const [usbActiveLabel, setUsbActiveLabel] = useState('');
+  const [audioTelemetry, setAudioTelemetry] = useState(() => audioEngine.getAudioTelemetry());
 
   const [hwState, setHwState] = useState<HwConnectionState>({
     usbConnected: false,
@@ -346,7 +371,13 @@ export default function App() {
           activeBankLayer,
           selectedChId,
           recallScope,
-          usbAudioPrefs: { preferredDeviceId: selectedAudioDeviceId, autoHotplug: true },
+          usbAudioPrefs: {
+            preferredDeviceId: selectedAudioDeviceId,
+            preferredDeviceLabel: usbActiveLabel,
+            autoHotplug,
+            winProfile: winAudioProfile,
+            splitMode: winSplitMode,
+          },
         };
         localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(payload));
       } catch {
@@ -354,7 +385,7 @@ export default function App() {
       }
     }, 650);
     return () => clearTimeout(t);
-  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, autoFbeActive, activeBankLayer, selectedChId, recallScope, selectedAudioDeviceId]);
+  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, autoFbeActive, activeBankLayer, selectedChId, recallScope, selectedAudioDeviceId, usbActiveLabel, autoHotplug, winAudioProfile, winSplitMode]);
 
   // Clock & Uptime
   useEffect(() => {
@@ -848,14 +879,20 @@ export default function App() {
     showToast(`Đã quét MIDI: ${res.inputs.length} Input, ${res.outputs.length} Output`);
   }, [pushPacketLog, showToast, updateChannelWithLink]);
 
+  // Sync Windows audio driver profile to audioEngine
+  useEffect(() => {
+    audioEngine.setWinAudioProfile(winAudioProfile);
+    setAudioTelemetry(audioEngine.getAudioTelemetry());
+  }, [winAudioProfile]);
+
   // Audio Device Scanning (Inputs + Outputs) & Multi-Device Live Routing
-  const scanAudioDevices = useCallback(async () => {
+  const scanAudioDevices = useCallback(async (opts?: { silent?: boolean }) => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
     const isMac = /mac/i.test(navigator.platform || navigator.userAgent || '');
     const isWin = /win/i.test(navigator.platform || navigator.userAgent || '');
     try {
       const devs = await navigator.mediaDevices.enumerateDevices();
-      const inputs = devs
+      const inputs: ScannedAudioDevice[] = devs
         .filter((d) => d.kind === 'audioinput')
         .map((d, idx) => {
           const s = scoreAudioInputDevice(d, { isMac, isWin });
@@ -884,14 +921,44 @@ export default function App() {
           };
         });
 
+      const usbHardware = inputs
+        .filter((d) => d.isUsbOrInterface || d.isWinAsio)
+        .map((d) => {
+          const [vidHex = '0000', pidHex = '0000'] = (d.usbVidPid || '').split(':');
+          return {
+            name: d.shortLabel,
+            vendorId: parseInt(vidHex, 16) || 0,
+            productId: parseInt(pidHex, 16) || 0,
+          };
+        });
+
       setAudioDevices(inputs);
       setOutputDevices(outputs);
-      pushPacketLog('RX', 'AUDIO-IO', `Quét thấy ${inputs.length} Input • ${outputs.length} Output`);
-      showToast(`Đã quét ${inputs.length} Input & ${outputs.length} Output`);
+      setHwState((prev) => ({
+        ...prev,
+        usbConnected: usbHardware.length > 0 || prev.usbConnected,
+        usbDevices: usbHardware,
+      }));
+      if (!selectedAudioDeviceId && inputs[0]?.deviceId) {
+        setSelectedAudioDeviceId(inputs[0].deviceId);
+      }
+      setAudioTelemetry(audioEngine.getAudioTelemetry());
+      pushPacketLog(
+        'RX',
+        'AUDIO-IO',
+        `Quét thấy ${inputs.length} Input (${usbHardware.length} USB/ASIO) • ${outputs.length} Output`,
+      );
+      if (!opts?.silent) {
+        showToast(`Đã quét ${inputs.length} Input (${usbHardware.length} USB) & ${outputs.length} Output`);
+      }
+      return inputs;
     } catch {
-      showToast('Trình duyệt không cho phép liệt kê thiết bị audio');
+      if (!opts?.silent) {
+        showToast('Trình duyệt không cho phép liệt kê thiết bị audio');
+      }
+      return [];
     }
-  }, [pushPacketLog, showToast]);
+  }, [pushPacketLog, selectedAudioDeviceId, showToast]);
 
   const unlockAndScanDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -899,7 +966,13 @@ export default function App() {
       return;
     }
     try {
-      const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const probe = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
       probe.getTracks().forEach((t) => t.stop());
       await scanAudioDevices();
     } catch {
@@ -909,45 +982,137 @@ export default function App() {
   }, [scanAudioDevices, showToast]);
 
   const routeDeviceStreamToChannel = useCallback(
-    async (deviceId?: string, labelHint?: string, targetChId?: number): Promise<boolean> => {
+    async (
+      deviceId?: string,
+      labelHint?: string,
+      targetChId?: number,
+      overrideSplitMode?: WinSoundcardMode,
+    ): Promise<{ ok: boolean; routedChannels: number[]; channelCount: number; sampleRate: number }> => {
       const chId = targetChId ?? selectedChId;
       const targetCh = channels.find((c) => c.id === chId) || selectedChannel;
+      const effectiveSplit = overrideSplitMode ?? winSplitMode;
       if (!navigator.mediaDevices?.getUserMedia) {
         showToast('Trình duyệt không hỗ trợ ghi âm / USB Audio');
-        return false;
+        return { ok: false, routedChannels: [], channelCount: 1, sampleRate: 48000 };
       }
       try {
         const ctx = ensureAudio();
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            deviceId: deviceId ? { exact: deviceId } : undefined,
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-          },
-        });
-        const prev = audioEngine.micStreams.get(chId);
-        if (prev) {
-          prev.stream.getTracks().forEach((t) => t.stop());
-          prev.node.disconnect();
+        const idealCh = effectiveSplit === 'MULTI_CH' ? 8 : effectiveSplit === 'STEREO_SPLIT' ? 2 : 1;
+        const idealSr = winAudioProfile === 'WASAPI_44K' ? 44100 : 48000;
+        const idealLatency = winAudioProfile === 'LOW_LATENCY' ? 0.005 : 0.01;
+        const rawConstraints: MediaTrackConstraints & Record<string, unknown> = {
+          deviceId: deviceId ? { exact: deviceId } : undefined,
+          channelCount: { ideal: idealCh },
+          sampleRate: { ideal: idealSr },
+          sampleSize: { ideal: 24 },
+          latency: { ideal: idealLatency },
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          googEchoCancellation: false,
+          googAutoGainControl: false,
+          googNoiseSuppression: false,
+          googHighpassFilter: false,
+        };
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: rawConstraints });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: deviceId ? { exact: deviceId } : undefined,
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+            },
+          });
         }
-        const node = ctx.createMediaStreamSource(stream);
-        const chain = audioEngine.chains.get(chId);
-        if (chain) node.connect(chain.inputGain);
-        audioEngine.micStreams.set(chId, { stream, node, deviceId });
-        setUsbAudioActive(true);
-        setUsbActiveLabel(labelHint || 'LIVE MIC');
-        updateChannelWithLink(chId, () => ({ inputSource: 'MIC' }));
-        pushPacketLog('RX', 'AUDIO-IN', `Routed ${labelHint || 'Live Mic'} -> ${targetCh.code}`);
-        showToast(`Đã kết nối ${labelHint || 'Micro'} vào ${targetCh.code}`);
-        return true;
+
+        const resolvedDeviceId =
+          deviceId || stream.getAudioTracks()[0]?.getSettings?.().deviceId || `live-${chId}`;
+        const routed = audioEngine.routeUsbInputStream(stream, {
+          deviceId: resolvedDeviceId,
+          label: labelHint || 'USB Soundcard',
+          targetChId: chId,
+          splitMode: effectiveSplit,
+        });
+
+        setUsbAudioActive(audioEngine.micStreams.size > 0);
+        setUsbActiveLabel(labelHint || 'USB AUDIO');
+        setAudioTelemetry(audioEngine.getAudioTelemetry());
+        setChannels((prev) =>
+          prev.map((c) =>
+            routed.routedChannels.includes(c.id)
+              ? { ...c, inputSource: labelHint?.toLowerCase().includes('usb') || routed.channelCount >= 2 ? 'USB' : 'MIC' }
+              : c,
+          ),
+        );
+        const chSpanLabel =
+          routed.routedChannels.length > 1
+            ? `CH${String(routed.routedChannels[0]).padStart(2, '0')}-CH${String(routed.routedChannels[routed.routedChannels.length - 1]).padStart(2, '0')}`
+            : targetCh.code;
+        pushPacketLog(
+          'RX',
+          'WIN-USB',
+          `Routed ${labelHint || 'USB Audio'} (${Math.round(routed.sampleRate / 1000)}kHz • ${routed.channelCount}CH • ${routed.latencyMs}ms) -> ${chSpanLabel} [SR:${ctx.sampleRate}]`,
+        );
+        showToast(
+          `Đã kết nối ${labelHint || 'USB Audio'} (${Math.round(routed.sampleRate / 1000)}kHz • ${routed.channelCount}CH → ${chSpanLabel})`,
+        );
+        return {
+          ok: routed.routedChannels.length > 0,
+          routedChannels: routed.routedChannels,
+          channelCount: routed.channelCount,
+          sampleRate: routed.sampleRate,
+        };
       } catch {
-        showToast('Không thể mở Micro/Soundcard (kiểm tra quyền truy cập)');
-        return false;
+        showToast('Không thể mở USB Soundcard / Micro (kiểm tra quyền Windows Privacy & Sample Rate)');
+        return { ok: false, routedChannels: [], channelCount: 1, sampleRate: 48000 };
       }
     },
-    [channels, ensureAudio, selectedChId, selectedChannel, updateChannelWithLink, pushPacketLog, showToast],
+    [channels, ensureAudio, pushPacketLog, selectedChId, selectedChannel, showToast, winAudioProfile, winSplitMode],
   );
+
+  // Windows / macOS USB Soundcard Hotplug Auto-Detection
+  const prevUsbSignatureRef = useRef<string>('');
+  useEffect(() => {
+    if (!navigator.mediaDevices?.addEventListener) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onDeviceChange = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        void scanAudioDevices({ silent: true }).then((inputs) => {
+          if (!inputs) return;
+          const usbList = inputs.filter((d) => d.isUsbOrInterface || d.isWinAsio);
+          const sig = usbList.map((d) => `${d.deviceId}:${d.shortLabel}`).join('|');
+          if (sig !== prevUsbSignatureRef.current) {
+            prevUsbSignatureRef.current = sig;
+            if (usbList.length > 0) {
+              pushPacketLog('RX', 'HOTPLUG', `USB Soundcard phát hiện: ${usbList[0].shortLabel}`);
+              showToast(`🔌 Phát hiện USB Soundcard: ${usbList[0].shortLabel}`);
+              if (autoHotplug && usbAudioActive) {
+                const match =
+                  usbList.find((d) => d.deviceId === selectedAudioDeviceId) ||
+                  usbList.find((d) => usbActiveLabel && d.shortLabel === usbActiveLabel) ||
+                  usbList[0];
+                if (match && !audioEngine.splitInputRoutes.has(match.deviceId)) {
+                  setSelectedAudioDeviceId(match.deviceId);
+                  void routeDeviceStreamToChannel(match.deviceId, match.shortLabel);
+                }
+              }
+            } else {
+              pushPacketLog('RX', 'HOTPLUG', 'USB Soundcard đã được rút ra');
+            }
+          }
+        });
+      }, 450);
+    };
+    navigator.mediaDevices.addEventListener('devicechange', onDeviceChange);
+    return () => {
+      if (timer) clearTimeout(timer);
+      navigator.mediaDevices.removeEventListener('devicechange', onDeviceChange);
+    };
+  }, [autoHotplug, pushPacketLog, routeDeviceStreamToChannel, scanAudioDevices, selectedAudioDeviceId, showToast, usbActiveLabel, usbAudioActive]);
 
   const handleToggleMultiInput = useCallback(
     async (deviceId: string, label: string, chId: number, enabled: boolean) => {
@@ -955,16 +1120,28 @@ export default function App() {
         audioEngine.stopInputDeviceByDeviceId(deviceId);
         setMultiInputRoutes((prev) => upsertMultiInputRoute(prev, deviceId, { label, chId, enabled: false }));
         setUsbAudioActive(audioEngine.micStreams.size > 0);
+        setAudioTelemetry(audioEngine.getAudioTelemetry());
         pushPacketLog('TX', 'MULTI-IN', `Ngắt Input ${label}`);
         return;
       }
       setMultiInputRoutes((prev) => upsertMultiInputRoute(prev, deviceId, { label, chId, enabled: true }));
-      const ok = await routeDeviceStreamToChannel(deviceId, label, chId);
-      if (!ok) {
+      const res = await routeDeviceStreamToChannel(deviceId, label, chId);
+      if (!res.ok) {
         setMultiInputRoutes((prev) => upsertMultiInputRoute(prev, deviceId, { label, chId, enabled: false }));
+      } else {
+        setMultiInputRoutes((prev) =>
+          upsertMultiInputRoute(prev, deviceId, {
+            label,
+            chId,
+            enabled: true,
+            channelCount: res.channelCount,
+            sampleRate: res.sampleRate,
+            splitMode: winSplitMode,
+          }),
+        );
       }
     },
-    [pushPacketLog, routeDeviceStreamToChannel],
+    [pushPacketLog, routeDeviceStreamToChannel, winSplitMode],
   );
 
   const handleChangeMultiInputChannel = useCallback(
@@ -1669,11 +1846,17 @@ export default function App() {
               kind === 'MAC_LPB'
                 ? audioDevices.find((d) => d.isMacLoopback) || audioDevices[0]
                 : kind === 'WIN_ASIO'
-                  ? audioDevices.find((d) => d.isWinAsio) || audioDevices[0]
-                  : audioDevices[0];
+                  ? audioDevices.find((d) => d.isWinAsio || d.isUsbOrInterface) || audioDevices[0]
+                  : audioDevices.find((d) => d.isUsbOrInterface) || audioDevices[0];
             if (pick) {
               setSelectedAudioDeviceId(pick.deviceId);
-              void routeDeviceStreamToChannel(pick.deviceId, pick.shortLabel);
+              if (kind === 'USB18') setWinSplitMode('MULTI_CH');
+              void routeDeviceStreamToChannel(
+                pick.deviceId,
+                pick.shortLabel,
+                kind === 'USB18' ? 1 : undefined,
+                kind === 'USB18' ? 'MULTI_CH' : undefined,
+              );
             }
           }}
           onToggleLan={() => {
@@ -1767,6 +1950,36 @@ export default function App() {
             });
             showToast(`Đã áp dụng Trợ lý EQ giọng hát: ${preset.toUpperCase()}`);
           }}
+          winAudioProfile={winAudioProfile}
+          winSplitMode={winSplitMode}
+          autoHotplug={autoHotplug}
+          audioTelemetry={audioTelemetry}
+          onChangeWinAudioProfile={(profile) => {
+            setWinAudioProfile(profile);
+            showToast(`Windows Audio Profile: ${profile} (áp dụng cho kết nối kế tiếp)`);
+          }}
+          onChangeWinSplitMode={(mode) => {
+            setWinSplitMode(mode);
+            if (usbAudioActive && selectedAudioDeviceId) {
+              void routeDeviceStreamToChannel(selectedAudioDeviceId, usbActiveLabel || 'USB Audio', selectedChId, mode);
+            }
+          }}
+          onToggleAutoHotplug={() => {
+            setAutoHotplug((v) => {
+              showToast(!v ? 'Đã bật tự động kết nối khi cắm USB Soundcard' : 'Đã tắt Auto-Hotplug USB');
+              return !v;
+            });
+          }}
+          onOpenWinSoundSettings={() => {
+            if (window.htnproxDesktop?.openWinSoundSettings) {
+              void window.htnproxDesktop.openWinSoundSettings().then((r) => {
+                if (!r?.ok) showToast('Mở Windows Settings > Sound (hoặc nhấn Win+R gõ mmsys.cpl)');
+              });
+            } else {
+              showToast('Trên Windows: nhấn Win+R gõ "mmsys.cpl" để chỉnh 48000 Hz / 24-bit');
+            }
+          }}
+          onOpenDesktopBuilder={() => setActiveModal('mac')}
         />
       </div>
 
@@ -1808,6 +2021,28 @@ export default function App() {
         audioDevices={audioDevices}
         selectedAudioDeviceId={selectedAudioDeviceId}
         selectedChannel={selectedChannel}
+        winAudioProfile={winAudioProfile}
+        winSplitMode={winSplitMode}
+        autoHotplug={autoHotplug}
+        audioTelemetry={audioTelemetry}
+        onChangeWinAudioProfile={(profile) => {
+          setWinAudioProfile(profile);
+          showToast(`Windows Audio Profile: ${profile}`);
+        }}
+        onChangeWinSplitMode={(mode) => {
+          setWinSplitMode(mode);
+          if (usbAudioActive && selectedAudioDeviceId) {
+            void routeDeviceStreamToChannel(selectedAudioDeviceId, usbActiveLabel || 'USB Audio', selectedChId, mode);
+          }
+        }}
+        onToggleAutoHotplug={() => setAutoHotplug((v) => !v)}
+        onOpenWinSoundSettings={() => {
+          if (window.htnproxDesktop?.openWinSoundSettings) {
+            void window.htnproxDesktop.openWinSoundSettings();
+          } else {
+            showToast('Trên Windows: nhấn Win+R gõ "mmsys.cpl" để chỉnh 48000 Hz / 24-bit');
+          }
+        }}
         onScanUsbDevices={() => void scanAudioDevices()}
         onSelectAudioDevice={(id) => {
           setSelectedAudioDeviceId(id);
@@ -1845,6 +2080,12 @@ export default function App() {
           triggerTextDownload(
             'HTNproX_MacApp_Builder.command',
             `#!/bin/bash\necho "HTNproX X32 Console Desktop Launcher"\nopen "http://localhost:3000"\n`,
+          )
+        }
+        onDownloadWinExeBuilder={() =>
+          triggerTextDownload(
+            'HTNproX_Build_Win_EXE.bat',
+            `@echo off\r\nchcp 65001 >nul\r\necho ============================================================\r\necho  HTNproX X32 - Tao File Cai Dat .EXE cho Windows 7/8/10/11\r\necho ============================================================\r\ncd /d "%~dp0"\r\nif exist "HTNproX-X32-Source\\scripts\\build-win7.bat" (\r\n  call "HTNproX-X32-Source\\scripts\\build-win7.bat"\r\n  exit /b %errorlevel%\r\n)\r\nif exist "scripts\\build-win7.bat" (\r\n  call "scripts\\build-win7.bat"\r\n  exit /b %errorlevel%\r\n)\r\necho [HUONG DAN] Hay giai nen file HTNproX-X32-Offline.zip vao cung thu muc nay roi chay lai!\r\npause\r\n`,
           )
         }
         onDownloadOfflineHtml={() => {

@@ -3,7 +3,10 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('htnproxDesktop', {
   isDesktop: true,
   platform: process.platform,
+  arch: process.arch,
   sendOsc: (ip, port, bytes) => ipcRenderer.invoke('osc:send', { ip, port, bytes }),
+  openWinSoundSettings: () => ipcRenderer.invoke('win:openSoundSettings'),
+  getSystemInfo: () => ipcRenderer.invoke('app:getSystemInfo'),
   onOscRx: (cb) => {
     const handler = (_event, data) => cb(data);
     ipcRenderer.on('osc:rx', handler);

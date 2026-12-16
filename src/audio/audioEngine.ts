@@ -15,6 +15,8 @@ import {
   GlobalParams,
   MixerChannel,
   OutputBusTarget,
+  WinAudioProfile,
+  WinSoundcardMode,
   XtecState,
 } from '../types/mixer';
 import {
@@ -108,7 +110,29 @@ export class MixerAudioEngine {
   fxPlateConvolver: ConvolverNode | null = null;
 
   chains = new Map<number, ChannelDspChain>();
-  micStreams = new Map<number, { stream: MediaStream; node: MediaStreamAudioSourceNode; deviceId?: string }>();
+  micStreams = new Map<
+    number,
+    {
+      stream: MediaStream;
+      node: MediaStreamAudioSourceNode | GainNode;
+      deviceId?: string;
+    }
+  >();
+  splitInputRoutes = new Map<
+    string,
+    {
+      stream: MediaStream;
+      source: MediaStreamAudioSourceNode;
+      splitter: ChannelSplitterNode | null;
+      gains: GainNode[];
+      routedChannels: number[];
+      deviceId: string;
+      label: string;
+      sampleRate: number;
+      channelCount: number;
+      latencyMs: number;
+    }
+  >();
   outputSinks = new Map<string, { bus: OutputBusTarget; dest: MediaStreamAudioDestinationNode; audioEl: HTMLAudioElement; gainNode: GainNode }>();
   fileSources = new Map<number, AudioBufferSourceNode>();
   pinkNoiseNode: AudioBufferSourceNode | null = null;
@@ -116,6 +140,8 @@ export class MixerAudioEngine {
   usbAudioStream: MediaStream | null = null;
   usbAudioSourceNode: MediaStreamAudioSourceNode | null = null;
   usbAudioSplitter: ChannelSplitterNode | null = null;
+  preferredSampleRate: 44100 | 48000 = 48000;
+  preferredLatencyHint: 'interactive' | 'balanced' = 'interactive';
 
   isBandSynthPlaying = false;
   isRecordingWav = false;
@@ -162,9 +188,16 @@ export class MixerAudioEngine {
 
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     try {
-      this.ctx = new AC({ latencyHint: 'interactive' });
+      this.ctx = new AC({
+        latencyHint: this.preferredLatencyHint,
+        sampleRate: this.preferredSampleRate,
+      });
     } catch {
-      this.ctx = new AC();
+      try {
+        this.ctx = new AC({ latencyHint: this.preferredLatencyHint });
+      } catch {
+        this.ctx = new AC();
+      }
     }
 
     const ctx = this.ctx;
@@ -860,7 +893,185 @@ export class MixerAudioEngine {
     }
   }
 
+  setWinAudioProfile(profile: WinAudioProfile) {
+    if (profile === 'WASAPI_44K') {
+      this.preferredSampleRate = 44100;
+      this.preferredLatencyHint = 'interactive';
+    } else if (profile === 'LOW_LATENCY') {
+      this.preferredSampleRate = 48000;
+      this.preferredLatencyHint = 'interactive';
+    } else {
+      this.preferredSampleRate = 48000;
+      this.preferredLatencyHint = 'balanced';
+    }
+  }
+
+  getAudioTelemetry() {
+    const baseMs = this.ctx && typeof this.ctx.baseLatency === 'number' ? this.ctx.baseLatency * 1000 : 10.6;
+    const outMs =
+      this.ctx && typeof (this.ctx as AudioContext & { outputLatency?: number }).outputLatency === 'number'
+        ? ((this.ctx as AudioContext & { outputLatency?: number }).outputLatency || 0) * 1000
+        : 0;
+    const splitSummary = Array.from(this.splitInputRoutes.values()).map((r) => ({
+      deviceId: r.deviceId,
+      label: r.label,
+      channelCount: r.channelCount,
+      sampleRate: r.sampleRate,
+      routedChannels: r.routedChannels,
+    }));
+    return {
+      sampleRate: this.ctx ? this.ctx.sampleRate : this.preferredSampleRate,
+      baseLatencyMs: Number((baseMs + outMs).toFixed(1)),
+      state: this.ctx ? this.ctx.state : 'uninitialized',
+      activeInputCount: this.micStreams.size,
+      activeOutputCount: this.outputSinks.size,
+      splitSummary,
+    };
+  }
+
+  routeUsbInputStream(
+    stream: MediaStream,
+    opts: {
+      deviceId: string;
+      label: string;
+      targetChId: number;
+      splitMode: WinSoundcardMode;
+    },
+  ): { routedChannels: number[]; channelCount: number; sampleRate: number; latencyMs: number } {
+    if (!this.ctx) {
+      return { routedChannels: [], channelCount: 1, sampleRate: this.preferredSampleRate, latencyMs: 10 };
+    }
+    const track = stream.getAudioTracks()[0];
+    const settings = track?.getSettings ? track.getSettings() : {};
+    const detectedCh = Math.max(1, Math.min(32, Number(settings.channelCount) || 2));
+    const sampleRate = Number(settings.sampleRate) || this.ctx.sampleRate || 48000;
+    const latencyMs =
+      typeof (settings as MediaTrackSettings & { latency?: number }).latency === 'number'
+        ? Math.round(((settings as MediaTrackSettings & { latency?: number }).latency || 0.01) * 1000)
+        : 10;
+
+    this.stopInputDeviceByDeviceId(opts.deviceId);
+    const maxRouteCount =
+      opts.splitMode === 'MONO'
+        ? 1
+        : opts.splitMode === 'STEREO_SPLIT'
+          ? Math.min(2, detectedCh)
+          : Math.min(detectedCh, 32 - opts.targetChId + 1);
+
+    const routedChannels: number[] = [];
+    for (let i = 0; i < maxRouteCount; i++) {
+      const chId = opts.targetChId + i;
+      if (chId <= 32 && this.chains.has(chId)) {
+        this.stopInputOnChannel(chId);
+        routedChannels.push(chId);
+      }
+    }
+    if (routedChannels.length === 0) {
+      return { routedChannels: [], channelCount: detectedCh, sampleRate, latencyMs };
+    }
+
+    const source = this.ctx.createMediaStreamSource(stream);
+    const gains: GainNode[] = [];
+    let splitter: ChannelSplitterNode | null = null;
+
+    if (routedChannels.length === 1) {
+      const chId = routedChannels[0];
+      const chain = this.chains.get(chId)!;
+      const tapGain = this.ctx.createGain();
+      tapGain.gain.value = 1;
+      source.connect(tapGain);
+      tapGain.connect(chain.inputGain);
+      gains.push(tapGain);
+      this.micStreams.set(chId, { stream, node: tapGain, deviceId: opts.deviceId });
+    } else {
+      const splitterCount = Math.max(2, detectedCh);
+      splitter = this.ctx.createChannelSplitter(splitterCount);
+      source.connect(splitter);
+      this.usbAudioSplitter = splitter;
+      routedChannels.forEach((chId, idx) => {
+        const chain = this.chains.get(chId);
+        if (!chain) return;
+        const tapGain = this.ctx.createGain();
+        tapGain.gain.value = 1;
+        splitter!.connect(tapGain, idx);
+        tapGain.connect(chain.inputGain);
+        gains.push(tapGain);
+        this.micStreams.set(chId, { stream, node: tapGain, deviceId: opts.deviceId });
+      });
+    }
+
+    this.usbAudioStream = stream;
+    this.usbAudioSourceNode = source;
+    this.splitInputRoutes.set(opts.deviceId, {
+      stream,
+      source,
+      splitter,
+      gains,
+      routedChannels,
+      deviceId: opts.deviceId,
+      label: opts.label,
+      sampleRate,
+      channelCount: detectedCh,
+      latencyMs,
+    });
+
+    return { routedChannels, channelCount: detectedCh, sampleRate, latencyMs };
+  }
+
+  stopInputOnChannel(chId: number) {
+    const entry = this.micStreams.get(chId);
+    if (!entry) return;
+    try {
+      entry.node.disconnect();
+    } catch {
+      // ignore
+    }
+    this.micStreams.delete(chId);
+    // Stop track only if no other channel shares this stream
+    const stillUsed = Array.from(this.micStreams.values()).some((m) => m.stream === entry.stream);
+    if (!stillUsed) {
+      try {
+        entry.stream.getTracks().forEach((t) => t.stop());
+      } catch {
+        // ignore
+      }
+      for (const [devId, route] of this.splitInputRoutes.entries()) {
+        if (route.stream === entry.stream) {
+          try {
+            route.source.disconnect();
+            route.splitter?.disconnect();
+          } catch {
+            // ignore
+          }
+          this.splitInputRoutes.delete(devId);
+        }
+      }
+    }
+  }
+
   stopInputDeviceByDeviceId(deviceId: string) {
+    const splitRoute = this.splitInputRoutes.get(deviceId);
+    if (splitRoute) {
+      try {
+        splitRoute.gains.forEach((g) => g.disconnect());
+        splitRoute.splitter?.disconnect();
+        splitRoute.source.disconnect();
+        splitRoute.stream.getTracks().forEach((t) => t.stop());
+      } catch {
+        // ignore
+      }
+      splitRoute.routedChannels.forEach((chId) => {
+        if (this.micStreams.get(chId)?.deviceId === deviceId) {
+          this.micStreams.delete(chId);
+        }
+      });
+      this.splitInputRoutes.delete(deviceId);
+      if (this.usbAudioStream === splitRoute.stream) {
+        this.usbAudioStream = null;
+        this.usbAudioSourceNode = null;
+        this.usbAudioSplitter = null;
+      }
+    }
     for (const [chId, entry] of this.micStreams.entries()) {
       if (entry.deviceId === deviceId) {
         try {

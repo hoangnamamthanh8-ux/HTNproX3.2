@@ -4,6 +4,8 @@ import {
   LicenseState,
   MixerChannel,
   ScannedAudioDevice,
+  WinAudioProfile,
+  WinSoundcardMode,
 } from '../types/mixer';
 import {
   computeMachineFingerprint,
@@ -20,6 +22,19 @@ interface ConsoleModalsProps {
   audioDevices: ScannedAudioDevice[];
   selectedAudioDeviceId: string;
   selectedChannel: MixerChannel;
+  winAudioProfile: WinAudioProfile;
+  winSplitMode: WinSoundcardMode;
+  autoHotplug: boolean;
+  audioTelemetry: {
+    sampleRate: number;
+    baseLatencyMs: number;
+    activeInputCount: number;
+    activeOutputCount: number;
+  };
+  onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
+  onChangeWinSplitMode: (mode: WinSoundcardMode) => void;
+  onToggleAutoHotplug: () => void;
+  onOpenWinSoundSettings: () => void;
   onScanUsbDevices: () => void;
   onSelectAudioDevice: (id: string) => void;
   onUpdateHwState: (patch: Partial<HwConnectionState>) => void;
@@ -27,6 +42,7 @@ interface ConsoleModalsProps {
   onToggleWifi: () => void;
   onDownloadOscBridge: () => void;
   onDownloadMacCommand: () => void;
+  onDownloadWinExeBuilder: () => void;
   onDownloadOfflineHtml: () => void;
   licenseState: LicenseState;
   onActivateLicense: (serial: string, code: string) => { ok: boolean; msg: string };
@@ -40,6 +56,14 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
   audioDevices,
   selectedAudioDeviceId,
   selectedChannel,
+  winAudioProfile,
+  winSplitMode,
+  autoHotplug,
+  audioTelemetry,
+  onChangeWinAudioProfile,
+  onChangeWinSplitMode,
+  onToggleAutoHotplug,
+  onOpenWinSoundSettings,
   onScanUsbDevices,
   onSelectAudioDevice,
   onUpdateHwState,
@@ -47,6 +71,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
   onToggleWifi,
   onDownloadOscBridge,
   onDownloadMacCommand,
+  onDownloadWinExeBuilder,
   onDownloadOfflineHtml,
   licenseState,
   onActivateLicense,
@@ -120,9 +145,11 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
             <div className="flex flex-col gap-2 text-xs">
               <div className="flex items-center justify-between bg-[#080c14] border border-slate-800 rounded p-2.5">
                 <div>
-                  <div className="font-bold text-white">Thiết bị Audio Đầu vào ({selectedChannel.code})</div>
+                  <div className="font-bold text-white">
+                    Thiết bị Audio Đầu vào ({selectedChannel.code}) • {Math.round(audioTelemetry.sampleRate / 1000)}kHz / {audioTelemetry.baseLatencyMs}ms
+                  </div>
                   <div className="text-[11px] text-slate-400">
-                    Tìm thấy {audioDevices.length} thiết bị audio / loopback
+                    Tìm thấy {audioDevices.length} thiết bị audio / USB Soundcard ({hwState.usbDevices.length} USB/ASIO)
                   </div>
                 </div>
                 <button
@@ -142,12 +169,55 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                 <option value="">-- Chọn Soundcard / Micro / Loopback --</option>
                 {audioDevices.map((d) => (
                   <option key={d.deviceId} value={d.deviceId}>
-                    [{d.driverKind}] {d.shortLabel}
+                    [{d.driverKind}{d.usbVidPid ? ` ${d.usbVidPid}` : ''}] {d.shortLabel}
                   </option>
                 ))}
               </select>
-              <div className="bg-[#080c14] border border-slate-800 rounded p-2.5 flex items-center justify-between">
-                <span>MIDI Learn Fader/Mute:</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-[#080c14] border border-slate-800 rounded p-2.5">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-slate-400">Windows Audio Driver Profile:</span>
+                  <select
+                    aria-label="Modal Windows Audio Profile"
+                    value={winAudioProfile}
+                    onChange={(e) => onChangeWinAudioProfile(e.target.value as WinAudioProfile)}
+                    className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono-tech text-emerald-300"
+                  >
+                    <option value="WASAPI_48K">WASAPI Raw 48kHz (Khuyên dùng)</option>
+                    <option value="LOW_LATENCY">Low-Latency 48kHz Interactive</option>
+                    <option value="WASAPI_44K">Sync 44.1kHz (USB Audio 1.0/1.1)</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-slate-400">Phân kênh USB Soundcard (Split):</span>
+                  <select
+                    aria-label="Modal USB Split Mode"
+                    value={winSplitMode}
+                    onChange={(e) => onChangeWinSplitMode(e.target.value as WinSoundcardMode)}
+                    className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono-tech text-amber-300"
+                  >
+                    <option value="STEREO_SPLIT">Split L/R → 2 Kênh liền kề</option>
+                    <option value="MULTI_CH">Multi-CH (1..8 kênh Soundcard)</option>
+                    <option value="MONO">1→1 Mono Mix</option>
+                  </select>
+                </label>
+              </div>
+              <div className="bg-[#080c14] border border-slate-800 rounded p-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onToggleAutoHotplug}
+                    className={`hw-btn px-2.5 py-1 rounded text-xs font-bold ${autoHotplug ? 'active-green' : ''}`}
+                  >
+                    {autoHotplug ? '🔌 Auto-Hotplug ON' : '🔌 Auto-Hotplug OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenWinSoundSettings}
+                    className="hw-btn px-2.5 py-1 rounded text-xs font-bold text-sky-300"
+                  >
+                    🎛 Win Sound (mmsys.cpl)
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => onUpdateHwState({ midiLearnActive: !hwState.midiLearnActive })}
@@ -251,37 +321,64 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
       )}
 
       {activeModal === 'mac' && (
-        <div className="w-full max-w-lg mixer-module p-4 flex flex-col gap-3">
+        <div className="w-full max-w-xl mixer-module p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-            <h2 className="text-sm font-extrabold text-amber-300">
-              🍎 Build macOS .APP Launcher &amp; Offline Snapshot
+            <h2 className="text-sm font-extrabold text-cyan-300">
+              ⊞ Tạo File Cài Đặt Windows (.EXE) • macOS • Offline ZIP
             </h2>
             <button
               type="button"
               onClick={onClose}
-              aria-label="Đóng Build Mac"
+              aria-label="Đóng Desktop Installer"
               className="hw-btn px-2.5 py-1 rounded text-xs font-bold"
             >
               ✕ Đóng
             </button>
           </div>
-          <p className="text-xs text-slate-300 leading-relaxed">
-            Xuất file script <span className="font-mono-tech text-sky-300">HTNproX_MacApp_Builder.command</span> để đóng gói bàn mixer thành ứng dụng độc lập trên macOS Dock, hoặc xuất bản sao lưu Offline HTML.
-          </p>
+          <div className="bg-[#080c14] border border-slate-800 rounded p-3 text-xs text-slate-300 space-y-2 leading-relaxed">
+            <div>
+              <span className="font-extrabold text-emerald-300">1. Đóng gói file .EXE cài đặt cho Windows 7 / 8 / 10 / 11 (x64 &amp; 32-bit):</span>
+              <div className="text-[11px] text-slate-400 mt-0.5">
+                Tải <span className="font-mono-tech text-sky-300">HTNproX-X32-Offline.zip</span>, giải nén và chạy{' '}
+                <span className="font-mono-tech text-amber-300">HTNproX-X32-Source\scripts\build-win7.bat</span> (hoặc tải{' '}
+                <span className="font-mono-tech text-cyan-300">HTNproX_Build_Win_EXE.bat</span> đặt cạnh thư mục vừa giải nén). Script sẽ tự động tạo file cài đặt{' '}
+                <span className="font-mono-tech text-emerald-300">HTNproX X32-1.0.0-win7plus-x64-setup.exe</span> &amp; bản Portable <span className="font-mono-tech text-emerald-300">.exe</span> trong thư mục <span className="font-mono-tech text-white">release\</span>.
+              </div>
+            </div>
+            <div>
+              <span className="font-extrabold text-sky-300">2. Tự động build .EXE trên GitHub Actions:</span>
+              <div className="text-[11px] text-slate-400 mt-0.5">
+                Workflow <span className="font-mono-tech text-sky-300">.github/workflows/build-mac.yml</span> đã cấu hình sẵn Electron 22.3.27 LTS + <span className="font-mono-tech text-sky-300">build/icon.ico</span> để xuất file <span className="font-mono-tech text-white">.exe</span> tự động khi push lên GitHub.
+              </div>
+            </div>
+            <div>
+              <span className="font-extrabold text-amber-300">3. Chạy Offline ngay không cần cài đặt:</span>
+              <div className="text-[11px] text-slate-400 mt-0.5">
+                Mở trực tiếp file <span className="font-mono-tech text-white">HTNproX_X32_32CH_Offline.html</span> trong gói ZIP bằng Chrome/Edge trên Windows (hỗ trợ đầy đủ Soundcard USB 48kHz &amp; Multi-Out).
+              </div>
+            </div>
+          </div>
           <div className="flex flex-wrap gap-2 justify-end">
             <button
               type="button"
-              onClick={onDownloadOfflineHtml}
-              className="hw-btn px-3 py-1.5 rounded text-xs font-bold text-sky-300"
+              onClick={onDownloadMacCommand}
+              className="hw-btn px-3 py-1.5 rounded text-xs font-bold text-slate-300"
             >
-              ⬇ Tải HTML Gốc
+              🍎 Mac .command
             </button>
             <button
               type="button"
-              onClick={onDownloadMacCommand}
+              onClick={onDownloadWinExeBuilder}
+              className="hw-btn px-3 py-1.5 rounded text-xs font-extrabold text-cyan-300 border-cyan-500/50"
+            >
+              ⊞ Tải Script Build .EXE (.bat)
+            </button>
+            <button
+              type="button"
+              onClick={onDownloadOfflineHtml}
               className="hw-btn px-3 py-1.5 rounded text-xs font-extrabold active-green"
             >
-              🍎 Tải Mac .command Builder
+              ⬇ Tải Full Source + Offline (.ZIP)
             </button>
           </div>
         </div>

@@ -19,6 +19,8 @@ import {
   SceneRecallScope,
   ScribbleColor,
   StripIconKey,
+  WinAudioProfile,
+  WinSoundcardMode,
   XtecSideState,
   XtecState,
 } from '../../types/mixer';
@@ -152,6 +154,20 @@ interface LcdViewportProps {
   onTogglePinkNoise?: () => void;
   onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
   onApplyVocalEqPreset?: (chId: number, preset: 'clean' | 'warm' | 'bright' | 'antimud') => void;
+  winAudioProfile: WinAudioProfile;
+  winSplitMode: WinSoundcardMode;
+  autoHotplug: boolean;
+  audioTelemetry: {
+    sampleRate: number;
+    baseLatencyMs: number;
+    activeInputCount: number;
+    activeOutputCount: number;
+  };
+  onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
+  onChangeWinSplitMode: (mode: WinSoundcardMode) => void;
+  onToggleAutoHotplug: () => void;
+  onOpenWinSoundSettings: () => void;
+  onOpenDesktopBuilder: () => void;
 }
 
 const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
@@ -231,6 +247,14 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                 ↷
               </button>
             )}
+            <button
+              type="button"
+              onClick={props.onOpenDesktopBuilder}
+              title="Tải file cài đặt Windows (.EXE) / Offline"
+              className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-cyan-300 border-cyan-500/40"
+            >
+              ⊞ .EXE WIN
+            </button>
             <button
               type="button"
               onClick={props.onOpenLicenseModal}
@@ -412,6 +436,15 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             multiOutputRoutes={props.multiOutputRoutes}
             channels={props.channels}
             usbAudioActive={usbAudioActive}
+            winAudioProfile={props.winAudioProfile}
+            winSplitMode={props.winSplitMode}
+            autoHotplug={props.autoHotplug}
+            audioTelemetry={props.audioTelemetry}
+            onChangeWinAudioProfile={props.onChangeWinAudioProfile}
+            onChangeWinSplitMode={props.onChangeWinSplitMode}
+            onToggleAutoHotplug={props.onToggleAutoHotplug}
+            onOpenWinSoundSettings={props.onOpenWinSoundSettings}
+            onOpenDesktopBuilder={props.onOpenDesktopBuilder}
             onScanUsbDevices={props.onScanUsbDevices}
             onUnlockAndScanDevices={props.onUnlockAndScanDevices}
             midiBindingCount={props.midiBindingCount}

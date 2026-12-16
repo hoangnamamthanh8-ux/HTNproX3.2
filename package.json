@@ -16,8 +16,9 @@
     "test": "esbuild src/utils/dspMath.test.ts --bundle --platform=node --format=esm --outfile=/tmp/dspMath.test.mjs && node --test /tmp/dspMath.test.mjs"
   },
   "dependencies": {
-    "esbuild": "^0.28.0",
-  "vite": "^8.4.4"
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

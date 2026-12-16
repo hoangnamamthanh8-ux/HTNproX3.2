@@ -135,7 +135,7 @@ jobs:
             electron-mac-22.3.27-
 
       - name: Install dependencies
-       run: npm install --legacy-peer-deps
+        run: npm install --legacy-peer-deps
  
       - name: Package macOS app (.dmg & .zip)
         env:

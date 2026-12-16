@@ -5,6 +5,7 @@ import {
   STRIP_ICON_META,
 } from '../../data/consolePresets';
 import {
+  ChannelStripPresetId,
   MixerChannel,
   MultiOutputRoute,
   OutputBusTarget,
@@ -46,6 +47,7 @@ interface SetupViewProps {
   onToggleRecallScope: (key: keyof SceneRecallScope) => void;
   onLoadScene: (slot: number) => void;
   onSaveScene: () => void;
+  onApplyStripPreset: (presetId: ChannelStripPresetId) => void;
 }
 
 const PRESET_SWATCHES: { color: ScribbleColor; hex: string; label: string }[] = [
@@ -89,6 +91,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onToggleRecallScope,
   onLoadScene,
   onSaveScene,
+  onApplyStripPreset,
 }) => {
   const [bankPage, setBankPage] = useState<'1-16' | '17-32'>(ch.id >= 17 && ch.id <= 32 ? '17-32' : '1-16');
 
@@ -196,6 +199,38 @@ export const SetupView: React.FC<SetupViewProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            <div className="border-t border-slate-800/80 pt-1 flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[7px] font-extrabold text-cyan-300 uppercase">
+                <span>Preset Soundcheck Nhanh ({ch.code})</span>
+                <span className="text-[6.5px] font-mono-tech text-slate-400">HPF+EQ+Gate+Comp</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    ['vocal_male', 'Vox Nam'],
+                    ['vocal_female', 'Vox Nữ'],
+                    ['mc_speech', 'MC Talk'],
+                    ['kick', 'Kick'],
+                    ['snare', 'Snare'],
+                    ['acoustic', 'Guitar'],
+                    ['music_dj', 'Music'],
+                    ['flat', 'Flat'],
+                  ] as [ChannelStripPresetId, string][]
+                ).map(([pid, lbl]) => (
+                  <button
+                    key={pid}
+                    type="button"
+                    onClick={() => onApplyStripPreset(pid)}
+                    className={`hw-btn py-0.5 px-1 rounded text-[6.8px] font-extrabold ${
+                      pid === 'flat' ? 'text-rose-300' : 'text-sky-200'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="grid grid-cols-4 gap-1 border-t border-slate-800/80 pt-1">

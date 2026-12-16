@@ -301,5 +301,24 @@ test('ISO 226 contour, log RTA peak finder, and auto room calibration produce ph
   assert.ok(eq[7] < 0, `100Hz room mode should be cut, got ${eq[7]}`);
 });
 
+import { buildChannelStripPresetPatch, isMusicDuckTargetChannel } from './dspMath';
+
+test('channel strip presets and auto-ducking target classification work accurately', () => {
+  const vox = buildChannelStripPresetPatch('vocal_male');
+  assert.equal(vox.hpfOn, true);
+  assert.ok((vox.hpfFreq || 0) >= 85);
+  assert.equal(vox.compOn, true);
+
+  const flat = buildChannelStripPresetPatch('flat');
+  assert.equal(flat.hpfOn, false);
+  assert.equal(flat.compOn, false);
+  assert.equal(flat.eq15Gains?.every((g) => g === 0), true);
+
+  assert.equal(isMusicDuckTargetChannel({ id: 1, kind: 'input', name: 'VOX 1', inputSource: 'MIC' }), false);
+  assert.equal(isMusicDuckTargetChannel({ id: 11, kind: 'input', name: 'PC LPB', inputSource: 'USB' }), true);
+  assert.equal(isMusicDuckTargetChannel({ id: 5, kind: 'input', name: 'MUSIC', inputSource: 'LINE' }), true);
+});
+
+
 
 

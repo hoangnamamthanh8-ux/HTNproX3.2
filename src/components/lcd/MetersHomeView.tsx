@@ -95,6 +95,8 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const homeRmsRef = useRef<HTMLSpanElement | null>(null);
   const tpRef = useRef<HTMLSpanElement | null>(null);
   const lufsRef = useRef<HTMLSpanElement | null>(null);
+  const clipBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const clipLatchRef = useRef<boolean>(false);
 
   const proqCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const panel2Eq4CanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -846,6 +848,16 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     registerTick((info) => {
       if (tpRef.current) tpRef.current.textContent = info.tpDb;
       if (lufsRef.current) lufsRef.current.textContent = info.lufsStr;
+      if (info.isClip && !clipLatchRef.current) {
+        clipLatchRef.current = true;
+      }
+      if (clipBadgeRef.current) {
+        const latched = clipLatchRef.current;
+        clipBadgeRef.current.style.opacity = latched ? '1' : '0.28';
+        clipBadgeRef.current.style.backgroundColor = latched ? '#dc2626' : '#0f172a';
+        clipBadgeRef.current.style.color = latched ? '#ffffff' : '#64748b';
+        clipBadgeRef.current.style.borderColor = latched ? '#f87171' : '#334155';
+      }
       const mLvl = Math.max(4, Math.min(100, Math.round(info.masterLevelPct)));
       if (homeLevelLRef.current) homeLevelLRef.current.style.height = `${mLvl}%`;
       if (homeLevelRRef.current) homeLevelRRef.current.style.height = `${Math.max(4, mLvl - 2)}%`;
@@ -1063,9 +1075,34 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
               >
                 HOLD
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  peakHoldRef.current.fill(0.1);
+                  clipLatchRef.current = false;
+                  if (clipBadgeRef.current) {
+                    clipBadgeRef.current.style.opacity = '0.28';
+                    clipBadgeRef.current.style.backgroundColor = '#0f172a';
+                    clipBadgeRef.current.style.color = '#64748b';
+                    clipBadgeRef.current.style.borderColor = '#334155';
+                  }
+                  drawProQ();
+                }}
+                title="Xóa đỉnh Peak Hold & cảnh báo Clip"
+                className="hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold text-rose-300"
+              >
+                CLR PEAK
+              </button>
             </div>
 
             <div className="flex items-center gap-2 text-[7px] font-mono-tech shrink-0">
+              <span
+                ref={clipBadgeRef}
+                className="px-1 py-0.2 rounded border text-[6.5px] font-extrabold tracking-wider"
+                style={{ opacity: 0.28, backgroundColor: '#0f172a', color: '#64748b', borderColor: '#334155' }}
+              >
+                CLIP
+              </span>
               <span className="text-emerald-300">
                 TP: <span ref={tpRef}>-14.2 dBTP</span>
               </span>

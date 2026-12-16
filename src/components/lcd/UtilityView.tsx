@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CHANNEL_INPUT_SOURCES } from '../../data/consolePresets';
-import { BankLayerId, MixerChannel } from '../../types/mixer';
+import { BankLayerId, MixerChannel, TestSignalMode } from '../../types/mixer';
 import { MeterTickPayload } from './MetersHomeView';
 
 interface UtilityViewProps {
@@ -9,10 +9,16 @@ interface UtilityViewProps {
   activeBankLayer: BankLayerId;
   bpm: number;
   isRecordingWav: boolean;
+  autoDucking: boolean;
+  duckingActive: boolean;
+  testSignalMode: TestSignalMode | null;
   onSelectBankLayer: (layer: BankLayerId) => void;
   onSelectChannel: (chId: number) => void;
   onToggleWavRecord: () => void;
   onTapTempo: () => void;
+  onToggleAutoDucking: () => void;
+  onToggleTestSignal: (mode: TestSignalMode) => void;
+  onResetSelectedUnity: () => void;
   onCopyChannel: () => void;
   onPasteChannel: () => void;
   hasCopiedChannel: boolean;
@@ -30,10 +36,16 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
   activeBankLayer,
   bpm,
   isRecordingWav,
+  autoDucking,
+  duckingActive,
+  testSignalMode,
   onSelectBankLayer,
   onSelectChannel,
   onToggleWavRecord,
   onTapTempo,
+  onToggleAutoDucking,
+  onToggleTestSignal,
+  onResetSelectedUnity,
   onCopyChannel,
   onPasteChannel,
   hasCopiedChannel,
@@ -165,7 +177,7 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
 
       {/* Bottom Tools: WAV Recorder + Tap Tempo + Source Selector */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 bg-[#080c14] border border-slate-800 rounded p-1.5 shrink-0">
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={onToggleWavRecord}
@@ -181,6 +193,51 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
           >
             TAP {bpm} BPM
           </button>
+          <button
+            type="button"
+            onClick={onToggleAutoDucking}
+            aria-pressed={autoDucking}
+            title="Tự động giảm âm lượng nhạc nền khi MC/Ca sĩ nói hoặc hát"
+            className={`hw-btn px-1.5 py-1 rounded text-[7.5px] font-extrabold ${
+              duckingActive
+                ? 'active-yellow'
+                : autoDucking
+                  ? 'active-green'
+                  : 'text-emerald-300'
+            }`}
+          >
+            {duckingActive ? 'DUCKING' : autoDucking ? 'DUCK ON' : 'AUTO DUCK'}
+          </button>
+          <button
+            type="button"
+            onClick={onResetSelectedUnity}
+            title="Đưa fader kênh đang chọn về 0.0 dB (Unity)"
+            className="hw-btn px-1.5 py-1 rounded text-[7.5px] font-mono-tech font-extrabold text-cyan-300"
+          >
+            0dB UNITY
+          </button>
+          <div className="inline-flex items-center gap-0.5 bg-[#05080f] border border-slate-800 rounded p-0.5">
+            <span className="text-[6.5px] font-mono-tech text-slate-400 px-1">OSC:</span>
+            {(
+              [
+                ['pink', 'PINK'],
+                ['sine1k', '1kHz'],
+                ['sweep', 'SWEEP'],
+              ] as [TestSignalMode, string][]
+            ).map(([m, lbl]) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => onToggleTestSignal(m)}
+                aria-pressed={testSignalMode === m}
+                className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-mono-tech font-extrabold ${
+                  testSignalMode === m ? 'active-orange' : 'text-amber-200'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
           <button type="button" onClick={onCopyChannel} className="hw-btn px-1.5 py-1 rounded text-[7.5px]">
             COPY
           </button>

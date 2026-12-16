@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { INOUT_EDGES, INOUT_NODES } from '../../data/consolePresets';
-import { InOutNodeDef } from '../../types/mixer';
+import { InOutNodeDef, MixerChannel } from '../../types/mixer';
 
 interface InOutPatchbayViewProps {
+  channels?: MixerChannel[];
   muteGroups: boolean[];
   onToggleMuteGroup: (idx: number) => void;
   onAllMuteToggle: () => void;
   onClearSolo: () => void;
+  onSelectChannel?: (chId: number) => void;
 }
 
 interface WirePath {
@@ -19,10 +21,12 @@ interface WirePath {
 }
 
 export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
+  channels = [],
   muteGroups,
   onToggleMuteGroup,
   onAllMuteToggle,
   onClearSolo,
+  onSelectChannel,
 }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const nodeRefs = useRef<Map<string, HTMLElement>>(new Map());
@@ -121,26 +125,65 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
     );
   };
 
+  const resolveStageChannel = (nodeId: string): MixerChannel | undefined => {
+    if (nodeId === 'r21') return channels.find((c) => c.id === 11);
+    const m = /^r(\d+)$/.exec(nodeId);
+    if (!m) return undefined;
+    const num = Number(m[1]);
+    if (num >= 1 && num <= 15) return channels.find((c) => c.id === num);
+    return undefined;
+  };
+
   const renderRackNode = (node: InOutNodeDef, absPos = false) => {
     if (node.spacer) {
       return <div key={node.id} className="h-1.5" />;
     }
     const isSelected = selectedNodeId === node.id;
+    const liveCh = resolveStageChannel(node.id);
+    const isMuted = Boolean(liveCh?.mute);
+    const displayName = liveCh ? `${liveCh.code} ${liveCh.name}` : node.name;
     return (
       <button
         key={node.id}
         ref={regNode(node.id)}
         type="button"
-        onClick={() => setSelectedNodeId(node.id)}
+        onClick={() => {
+          setSelectedNodeId(node.id);
+          if (liveCh && onSelectChannel) onSelectChannel(liveCh.id);
+        }}
         style={absPos && node.topPct ? { position: 'absolute', left: 0, right: 0, top: `${node.topPct}%` } : undefined}
-        className={`inout-node inout-node-rack ${node.st ? 'is-stage-tall' : ''} ${isSelected ? 'is-selected' : ''}`}
+        className={`inout-node inout-node-rack ${node.st ? 'is-stage-tall' : ''} ${isSelected ? 'is-selected' : ''} ${
+          isMuted ? '!border-rose-500/70 !text-rose-300 opacity-75' : ''
+        }`}
       >
         <span className="inout-rack-prefix">{node.rack}</span>
-        <span className="truncate">{node.name}</span>
-        {node.st && <span className="inout-st-tag">ST</span>}
+        <span className="truncate">{displayName}</span>
+        {isMuted && <span className="ml-auto text-[6px] font-extrabold text-rose-400">M</span>}
+        {!isMuted && node.st && <span className="inout-st-tag">ST</span>}
       </button>
     );
   };
+
+  const allNodes = [
+    ...INOUT_NODES.inputs,
+    ...INOUT_NODES.stage1,
+    ...INOUT_NODES.stage2,
+    ...INOUT_NODES.stage3,
+    ...INOUT_NODES.stage4,
+    ...INOUT_NODES.outputs,
+  ];
+  const nodeLabelById = (id: string): string => {
+    const found = allNodes.find((n) => n.id === id);
+    const liveCh = resolveStageChannel(id);
+    if (liveCh) return `${liveCh.code} (${liveCh.name})`;
+    return found?.label || found?.name || id;
+  };
+  const incomingLinks = INOUT_EDGES.filter(([, toId]) => toId === selectedNodeId).map(
+    ([fromId, , lbl]) => `${nodeLabelById(fromId)}${lbl ? ` [${lbl}]` : ''}`,
+  );
+  const outgoingLinks = INOUT_EDGES.filter(([fromId]) => fromId === selectedNodeId).map(
+    ([, toId, lbl]) => `${nodeLabelById(toId)}${lbl ? ` [${lbl}]` : ''}`,
+  );
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-1.5">
@@ -255,6 +298,21 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
             <div className="inout-col-hdr">Outputs</div>
             <div className="inout-list">{INOUT_NODES.outputs.map((n) => renderIoButton(n, 'out'))}</div>
           </div>
+        </div>
+      </div>
+
+      {/* Signal Route Inspector Bar */}
+      <div className="bg-[#080c14] border border-slate-800 rounded px-2 py-1 flex flex-wrap items-center justify-between gap-2 text-[7.5px] font-mono-tech shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-extrabold">
+            ROUTE: {nodeLabelById(selectedNodeId)}
+          </span>
+          <span className="text-sky-300 truncate">
+            IN: {incomingLinks.length > 0 ? incomingLinks.slice(0, 4).join(', ') + (incomingLinks.length > 4 ? ` (+${incomingLinks.length - 4})` : '') : 'Direct'}
+          </span>
+        </div>
+        <div className="text-emerald-300 truncate">
+          OUT: {outgoingLinks.length > 0 ? outgoingLinks.slice(0, 4).join(', ') + (outgoingLinks.length > 4 ? ` (+${outgoingLinks.length - 4})` : '') : 'Hardware Out'}
         </div>
       </div>
     </div>

@@ -25,6 +25,9 @@ interface AutoFbeViewProps {
   onToggleNotch: (chId: number, idx: number) => void;
   onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
   onApplyVocalEqPreset?: (chId: number, preset: 'clean' | 'warm' | 'bright' | 'antimud') => void;
+  autoDucking?: boolean;
+  duckingActive?: boolean;
+  onToggleAutoDucking?: () => void;
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
@@ -46,6 +49,9 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
   onToggleNotch,
   onUpdateChannel,
   onApplyVocalEqPreset,
+  autoDucking,
+  duckingActive,
+  onToggleAutoDucking,
   registerTick,
 }) => {
   const [scanMode, setScanMode] = useState<'auto' | 'manual' | 'live'>('auto');
@@ -580,9 +586,27 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
             {feedbackAlert ||
               `Chưa phát hiện hú. Chỉ báo khi một tần số vượt ngưỡng ${sensThresholdDb} dB liên tục trên 0,75 giây.`}
           </span>
-          <span className={vocalActivityDetected ? 'text-emerald-300 font-bold' : 'text-slate-500'}>
-            {vocalActivityDetected ? 'VOCAL SAFE HOLD' : 'MONITOR READY'}
-          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onToggleAutoDucking && (
+              <button
+                type="button"
+                onClick={onToggleAutoDucking}
+                aria-pressed={Boolean(autoDucking)}
+                className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold ${
+                  duckingActive
+                    ? 'active-yellow'
+                    : autoDucking
+                      ? 'active-green'
+                      : 'text-cyan-300'
+                }`}
+              >
+                {duckingActive ? 'DUCKING MUSIC' : autoDucking ? 'AUTO DUCK ON' : 'MC AUTO DUCK'}
+              </button>
+            )}
+            <span className={vocalActivityDetected ? 'text-emerald-300 font-bold' : 'text-slate-500'}>
+              {vocalActivityDetected ? 'VOCAL SAFE HOLD' : 'MONITOR READY'}
+            </span>
+          </div>
         </div>
       </div>
 

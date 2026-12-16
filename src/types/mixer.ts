@@ -214,6 +214,16 @@ export type FxRouteMode = 'SEND_RETURN' | 'INSERT_CH' | 'BUS_GROUP' | 'PARALLEL'
 export type OutputBusTarget = 'MAIN_LR' | 'MON1' | 'MON2' | 'IEM1' | 'MTX1';
 export type WinSoundcardMode = 'MONO' | 'STEREO_SPLIT' | 'MULTI_CH';
 export type WinAudioProfile = 'WASAPI_48K' | 'WASAPI_44K' | 'LOW_LATENCY';
+export type TestSignalMode = 'pink' | 'sine1k' | 'sweep';
+export type ChannelStripPresetId =
+  | 'vocal_male'
+  | 'vocal_female'
+  | 'mc_speech'
+  | 'kick'
+  | 'snare'
+  | 'acoustic'
+  | 'music_dj'
+  | 'flat';
 
 export interface EchoParams {
   levelPct: number;

@@ -2,6 +2,7 @@ import React from 'react';
 import { HEATER_PRESETS_ORDER } from '../../data/consolePresets';
 import {
   BankLayerId,
+  ChannelStripPresetId,
   EqBandKey,
   FxRackState,
   FxSlotState,
@@ -19,6 +20,7 @@ import {
   SceneRecallScope,
   ScribbleColor,
   StripIconKey,
+  TestSignalMode,
   WinAudioProfile,
   WinSoundcardMode,
   XtecSideState,
@@ -168,6 +170,13 @@ interface LcdViewportProps {
   onToggleAutoHotplug: () => void;
   onOpenWinSoundSettings: () => void;
   onOpenDesktopBuilder: () => void;
+  autoDucking: boolean;
+  duckingActive: boolean;
+  testSignalMode: TestSignalMode | null;
+  onToggleAutoDucking: () => void;
+  onToggleTestSignal: (mode: TestSignalMode) => void;
+  onResetSelectedUnity: () => void;
+  onApplyStripPreset: (presetId: ChannelStripPresetId) => void;
 }
 
 const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
@@ -366,6 +375,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onToggleRecallScope={props.onToggleRecallScope}
             onLoadScene={props.onLoadScene}
             onSaveScene={props.onSaveScene}
+            onApplyStripPreset={props.onApplyStripPreset}
           />
         )}
 
@@ -423,6 +433,9 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onToggleNotch={props.onToggleFbeNotch}
             onUpdateChannel={props.onUpdateChannel}
             onApplyVocalEqPreset={props.onApplyVocalEqPreset}
+            autoDucking={props.autoDucking}
+            duckingActive={props.duckingActive}
+            onToggleAutoDucking={props.onToggleAutoDucking}
             registerTick={props.registerTick}
           />
         )}
@@ -463,10 +476,12 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
 
         {activeLcdPage === 'MUTEG' && (
           <InOutPatchbayView
+            channels={props.channels}
             muteGroups={props.muteGroups}
             onToggleMuteGroup={props.onToggleMuteGroup}
             onAllMuteToggle={props.onAllMuteToggle}
             onClearSolo={props.onClearSolo}
+            onSelectChannel={props.onSelectChannel}
           />
         )}
 
@@ -477,10 +492,16 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             activeBankLayer={props.activeBankLayer}
             bpm={props.bpm}
             isRecordingWav={isRecordingWav}
+            autoDucking={props.autoDucking}
+            duckingActive={props.duckingActive}
+            testSignalMode={props.testSignalMode}
             onSelectBankLayer={props.onSelectBankLayer}
             onSelectChannel={props.onSelectChannel}
             onToggleWavRecord={props.onToggleWavRecord}
             onTapTempo={props.onTapTempo}
+            onToggleAutoDucking={props.onToggleAutoDucking}
+            onToggleTestSignal={props.onToggleTestSignal}
+            onResetSelectedUnity={props.onResetSelectedUnity}
             onCopyChannel={props.onCopyChannel}
             onPasteChannel={props.onPasteChannel}
             hasCopiedChannel={props.hasCopiedChannel}

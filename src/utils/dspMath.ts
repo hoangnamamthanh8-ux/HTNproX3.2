@@ -1,6 +1,7 @@
 import {
   AutoFxModePreset,
   BankLayerId,
+  ChannelStripPresetId,
   EchoParams,
   EqBandKey,
   EqBandParam,
@@ -13,6 +14,8 @@ import {
   OutputBusTarget,
   ProQBand,
   SceneRecallScope,
+  ScribbleColor,
+  StripIconKey,
 } from '../types/mixer';
 
 export function faderPctToLinearGain(pct: number): number {
@@ -887,6 +890,223 @@ export function computeAutoRoomGeqBands(
     const clamped = rawDelta > 0 ? Math.min(2.5, rawDelta * 0.35) : Math.max(-12, rawDelta);
     return Math.round(clamped * 2) / 2;
   });
+}
+
+export function isMusicDuckTargetChannel(ch: Pick<MixerChannel, 'id' | 'kind' | 'name' | 'inputSource'>): boolean {
+  if (ch.kind !== 'input') return false;
+  const upperName = (ch.name || '').toUpperCase();
+  const upperSrc = (ch.inputSource || '').toUpperCase();
+  const musicNameKeywords = ['MUSIC', 'DJ', 'BEAT', 'PC', 'BT', 'MP3', 'TRACK', 'LPB', 'USB PLAY'];
+  if (musicNameKeywords.some((k) => upperName.includes(k))) return true;
+  if (upperSrc === 'FILE' || upperSrc === 'USB' || upperSrc === 'LINE') {
+    // Only auto-duck playback/music lines (CH9-32 or explicitly named music/PC)
+    return ch.id >= 9 || musicNameKeywords.some((k) => upperName.includes(k));
+  }
+  return false;
+}
+
+export function buildChannelStripPresetPatch(presetId: ChannelStripPresetId): Partial<MixerChannel> {
+  const flatBands: Record<EqBandKey, { freq: number; gain: number }> = {
+    low: { freq: 100, gain: 0 },
+    lomid: { freq: 380, gain: 0 },
+    himid: { freq: 2400, gain: 0 },
+    high: { freq: 9500, gain: 0 },
+  };
+  const map: Record<ChannelStripPresetId, { label: string; icon: StripIconKey; color: ScribbleColor; patch: Partial<MixerChannel> }> = {
+    vocal_male: {
+      label: 'VOX NAM',
+      icon: 'mic',
+      color: 'cyan',
+      patch: {
+        name: 'VOX NAM',
+        icon: 'mic',
+        color: 'cyan',
+        hpfOn: true,
+        hpfFreq: 95,
+        lpfOn: false,
+        eqOn: true,
+        eqBands: {
+          low: { freq: 115, gain: -2.5 },
+          lomid: { freq: 315, gain: -3.0 },
+          himid: { freq: 2800, gain: 2.5 },
+          high: { freq: 10500, gain: 3.0 },
+        },
+        gateOn: true,
+        gateThr: -52,
+        compOn: true,
+        compThr: -18,
+        fxSend: 38,
+      },
+    },
+    vocal_female: {
+      label: 'VOX NU',
+      icon: 'mic',
+      color: 'purple',
+      patch: {
+        name: 'VOX NU',
+        icon: 'mic',
+        color: 'purple',
+        hpfOn: true,
+        hpfFreq: 120,
+        lpfOn: false,
+        eqOn: true,
+        eqBands: {
+          low: { freq: 140, gain: -1.5 },
+          lomid: { freq: 420, gain: -2.5 },
+          himid: { freq: 3400, gain: 2.0 },
+          high: { freq: 12000, gain: 3.5 },
+        },
+        gateOn: true,
+        gateThr: -50,
+        compOn: true,
+        compThr: -20,
+        fxSend: 44,
+      },
+    },
+    mc_speech: {
+      label: 'MC TALK',
+      icon: 'mic',
+      color: 'amber',
+      patch: {
+        name: 'MC TALK',
+        icon: 'mic',
+        color: 'amber',
+        hpfOn: true,
+        hpfFreq: 110,
+        lpfOn: true,
+        lpfFreq: 14500,
+        eqOn: true,
+        eqBands: {
+          low: { freq: 130, gain: -3.5 },
+          lomid: { freq: 350, gain: -3.5 },
+          himid: { freq: 2600, gain: 3.0 },
+          high: { freq: 8500, gain: 1.5 },
+        },
+        gateOn: true,
+        gateThr: -48,
+        compOn: true,
+        compThr: -16,
+        fxSend: 8,
+      },
+    },
+    kick: {
+      label: 'KICK',
+      icon: 'kick',
+      color: 'red',
+      patch: {
+        name: 'KICK',
+        icon: 'kick',
+        color: 'red',
+        hpfOn: true,
+        hpfFreq: 35,
+        lpfOn: true,
+        lpfFreq: 7800,
+        eqOn: true,
+        eqBands: {
+          low: { freq: 62, gain: 4.5 },
+          lomid: { freq: 280, gain: -5.5 },
+          himid: { freq: 3200, gain: 3.5 },
+          high: { freq: 7500, gain: -1.5 },
+        },
+        gateOn: true,
+        gateThr: -42,
+        compOn: true,
+        compThr: -14,
+        fxSend: 0,
+      },
+    },
+    snare: {
+      label: 'SNARE',
+      icon: 'snare',
+      color: 'amber',
+      patch: {
+        name: 'SNARE',
+        icon: 'snare',
+        color: 'amber',
+        hpfOn: true,
+        hpfFreq: 115,
+        lpfOn: false,
+        eqOn: true,
+        eqBands: {
+          low: { freq: 195, gain: 2.5 },
+          lomid: { freq: 520, gain: -3.5 },
+          himid: { freq: 2900, gain: 2.5 },
+          high: { freq: 9200, gain: 3.0 },
+        },
+        gateOn: true,
+        gateThr: -44,
+        compOn: true,
+        compThr: -16,
+        fxSend: 24,
+      },
+    },
+    acoustic: {
+      label: 'GUITAR',
+      icon: 'guitar',
+      color: 'green',
+      patch: {
+        name: 'GUITAR',
+        icon: 'guitar',
+        color: 'green',
+        hpfOn: true,
+        hpfFreq: 90,
+        lpfOn: false,
+        eqOn: true,
+        eqBands: {
+          low: { freq: 120, gain: -2.0 },
+          lomid: { freq: 360, gain: -2.5 },
+          himid: { freq: 3000, gain: 2.0 },
+          high: { freq: 11000, gain: 3.5 },
+        },
+        gateOn: false,
+        compOn: true,
+        compThr: -19,
+        fxSend: 22,
+      },
+    },
+    music_dj: {
+      label: 'MUSIC',
+      icon: 'dj',
+      color: 'blue',
+      patch: {
+        name: 'MUSIC',
+        icon: 'dj',
+        color: 'blue',
+        hpfOn: true,
+        hpfFreq: 32,
+        lpfOn: false,
+        eqOn: true,
+        eqBands: {
+          low: { freq: 75, gain: 1.5 },
+          lomid: { freq: 320, gain: -1.5 },
+          himid: { freq: 2600, gain: 1.0 },
+          high: { freq: 10500, gain: 2.0 },
+        },
+        gateOn: false,
+        compOn: true,
+        compThr: -14,
+        fxSend: 0,
+      },
+    },
+    flat: {
+      label: 'FLAT',
+      icon: 'auto',
+      color: 'blue',
+      patch: {
+        hpfOn: false,
+        hpfFreq: 80,
+        lpfOn: false,
+        lpfFreq: 18000,
+        eqOn: true,
+        eqBands: flatBands,
+        eq15Gains: new Array(15).fill(0),
+        gateOn: false,
+        compOn: false,
+        fxSend: 0,
+      },
+    },
+  };
+  return map[presetId]?.patch || map.flat.patch;
 }
 
 

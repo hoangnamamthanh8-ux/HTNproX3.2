@@ -15,6 +15,7 @@ import {
   GlobalParams,
   MixerChannel,
   OutputBusTarget,
+  TestSignalMode,
   WinAudioProfile,
   WinSoundcardMode,
   XtecState,
@@ -24,6 +25,7 @@ import {
   encodeStereoWavBuffer,
   evaluateGateEnvelope,
   faderPctToLinearGain,
+  isMusicDuckTargetChannel,
   makeSaturationCurve,
 } from '../utils/dspMath';
 import { MASTER_DSP_WORKLET_CODE, MASTER_DSP_WORKLET_NAME } from './dspWorkletCode';
@@ -47,6 +49,7 @@ export interface ChannelDspChain {
   trimGain: GainNode;
   comp: DynamicsCompressorNode;
   panner: StereoPannerNode;
+  duckGain: GainNode;
   faderGain: GainNode;
   preAnalyser: AnalyserNode;
   analyser: AnalyserNode;
@@ -136,6 +139,10 @@ export class MixerAudioEngine {
   outputSinks = new Map<string, { bus: OutputBusTarget; dest: MediaStreamAudioDestinationNode; audioEl: HTMLAudioElement; gainNode: GainNode }>();
   fileSources = new Map<number, AudioBufferSourceNode>();
   pinkNoiseNode: AudioBufferSourceNode | null = null;
+  testSignalNode: AudioBufferSourceNode | OscillatorNode | null = null;
+  testSignalGain: GainNode | null = null;
+  testSignalMode: TestSignalMode | null = null;
+  private testSweepTimer: ReturnType<typeof setInterval> | null = null;
   loopbackStream: MediaStream | null = null;
   usbAudioStream: MediaStream | null = null;
   usbAudioSourceNode: MediaStreamAudioSourceNode | null = null;
@@ -158,7 +165,8 @@ export class MixerAudioEngine {
         this.fileSources.size > 0 ||
         this.loopbackStream ||
         this.usbAudioStream ||
-        this.pinkNoiseNode,
+        this.pinkNoiseNode ||
+        this.testSignalNode,
     );
   }
 
@@ -427,6 +435,8 @@ export class MixerAudioEngine {
         comp.release.value = 0.14;
 
         const panner = ctx.createStereoPanner();
+        const duckGain = ctx.createGain();
+        duckGain.gain.value = 1.0;
         const faderGain = ctx.createGain();
         const preAnalyser = ctx.createAnalyser();
         preAnalyser.fftSize = 2048;
@@ -469,7 +479,8 @@ export class MixerAudioEngine {
         shaper.connect(comp);
         comp.connect(trimGain);
         trimGain.connect(panner);
-        panner.connect(faderGain);
+        panner.connect(duckGain);
+        duckGain.connect(faderGain);
         faderGain.connect(analyser);
         analyser.connect(this.masterBusGain!);
 
@@ -511,6 +522,7 @@ export class MixerAudioEngine {
           trimGain,
           comp,
           panner,
+          duckGain,
           faderGain,
           preAnalyser,
           analyser,
@@ -1155,12 +1167,20 @@ export class MixerAudioEngine {
   processRealtimeDynamics(
     channels: MixerChannel[],
     nowMs: number,
-  ): { peakDb: number; rmsDb: number; gateClosedMap: Map<number, boolean> } {
+    opts?: { autoDucking?: boolean; duckDepthDb?: number },
+  ): { peakDb: number; rmsDb: number; gateClosedMap: Map<number, boolean>; duckingActive: boolean } {
     const gateClosedMap = new Map<number, boolean>();
     let peakDb = -48;
     let rmsDb = -52;
+    const autoDuckEnabled = Boolean(opts?.autoDucking);
     if (!this.ctx || !this.isAudioRunning) {
-      return { peakDb, rmsDb, gateClosedMap };
+      if (this.ctx) {
+        const nowIdle = this.ctx.currentTime;
+        this.chains.forEach((d) => {
+          d.duckGain.gain.setTargetAtTime(1.0, nowIdle, 0.12);
+        });
+      }
+      return { peakDb, rmsDb, gateClosedMap, duckingActive: false };
     }
     const now = this.ctx.currentTime;
     if (this.masterAnalyser) {
@@ -1169,10 +1189,29 @@ export class MixerAudioEngine {
       peakDb = stats.peakDb;
       rmsDb = stats.rmsDb;
     }
+
+    let vocalEnergyActive = false;
     channels.forEach((ch) => {
       if (ch.kind !== 'input') return;
       const d = this.chains.get(ch.id);
       if (!d) return;
+
+      const isPotentialVocal =
+        autoDuckEnabled &&
+        !ch.mute &&
+        !isMusicDuckTargetChannel(ch) &&
+        (ch.id <= 10 || ch.id === 13 || ch.inputSource === 'MIC' || /VOX|MIC|MC|LEAD|BGV/i.test(ch.name));
+
+      let st: { peakDb: number; rmsDb: number } | null = null;
+      if (ch.gateOn || isPotentialVocal) {
+        d.preAnalyser.getFloatTimeDomainData(d.preTimeData);
+        st = computeWaveformPeakRms(d.preTimeData);
+      }
+
+      if (isPotentialVocal && st && st.rmsDb > -42) {
+        vocalEnergyActive = true;
+      }
+
       if (!ch.gateOn) {
         if (d.gateClosed) {
           d.gateClosed = false;
@@ -1181,10 +1220,8 @@ export class MixerAudioEngine {
         gateClosedMap.set(ch.id, false);
         return;
       }
-      d.preAnalyser.getFloatTimeDomainData(d.preTimeData);
-      const st = computeWaveformPeakRms(d.preTimeData);
       const holdMs = Math.max(40, Math.min(400, ch.heater?.gateHold || 140));
-      const res = evaluateGateEnvelope(st.rmsDb, ch.gateThr, d.gateClosed, d.gateHoldUntilMs, nowMs, holdMs);
+      const res = evaluateGateEnvelope(st!.rmsDb, ch.gateThr, d.gateClosed, d.gateHoldUntilMs, nowMs, holdMs);
       d.gateHoldUntilMs = res.nextHoldUntilMs;
       if (res.closed !== d.gateClosed) {
         d.gateClosed = res.closed;
@@ -1192,7 +1229,18 @@ export class MixerAudioEngine {
       }
       gateClosedMap.set(ch.id, res.closed);
     });
-    return { peakDb, rmsDb, gateClosedMap };
+
+    const duckingActive = autoDuckEnabled && vocalEnergyActive;
+    const duckLinear = duckingActive ? Math.pow(10, -(opts?.duckDepthDb ?? 10) / 20) : 1.0;
+    channels.forEach((ch) => {
+      if (ch.kind !== 'input') return;
+      const d = this.chains.get(ch.id);
+      if (!d) return;
+      const shouldDuck = duckingActive && isMusicDuckTargetChannel(ch);
+      d.duckGain.gain.setTargetAtTime(shouldDuck ? duckLinear : 1.0, now, shouldDuck ? 0.045 : 0.25);
+    });
+
+    return { peakDb, rmsDb, gateClosedMap, duckingActive };
   }
 
   startBandSynth(bpm: number) {
@@ -1317,8 +1365,11 @@ export class MixerAudioEngine {
     osc.stop(t + 0.35);
   }
 
-  togglePinkNoise(selectedChId: number): boolean {
-    if (!this.ctx) return false;
+  stopTestSignal() {
+    if (this.testSweepTimer) {
+      clearInterval(this.testSweepTimer);
+      this.testSweepTimer = null;
+    }
     if (this.pinkNoiseNode) {
       try {
         this.pinkNoiseNode.stop();
@@ -1327,31 +1378,99 @@ export class MixerAudioEngine {
         // ignore
       }
       this.pinkNoiseNode = null;
-      return false;
     }
-    const bufSize = this.ctx.sampleRate * 2;
-    const buf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
-    const out = buf.getChannelData(0);
-    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-    for (let i = 0; i < bufSize; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.969 * b2 + white * 0.153852;
-      b3 = 0.8665 * b3 + white * 0.3104856;
-      b4 = 0.55 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.016898;
-      out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.03;
-      b6 = white * 0.115926;
+    if (this.testSignalNode) {
+      try {
+        this.testSignalNode.stop();
+        this.testSignalNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.testSignalNode = null;
     }
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    src.loop = true;
+    if (this.testSignalGain) {
+      try {
+        this.testSignalGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.testSignalGain = null;
+    }
+    this.testSignalMode = null;
+  }
+
+  toggleTestSignal(
+    mode: TestSignalMode,
+    selectedChId: number,
+  ): { active: boolean; mode: TestSignalMode | null } {
+    if (!this.ctx) return { active: false, mode: null };
+    if (this.testSignalMode === mode) {
+      this.stopTestSignal();
+      return { active: false, mode: null };
+    }
+    this.stopTestSignal();
+
     const chain = this.chains.get(selectedChId);
-    src.connect(chain ? chain.inputGain : this.masterBusGain!);
-    src.start();
-    this.pinkNoiseNode = src;
-    return true;
+    const dest = chain ? chain.inputGain : this.masterBusGain!;
+
+    if (mode === 'pink') {
+      const bufSize = this.ctx.sampleRate * 2;
+      const buf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
+      const out = buf.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < bufSize; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.969 * b2 + white * 0.153852;
+        b3 = 0.8665 * b3 + white * 0.3104856;
+        b4 = 0.55 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.016898;
+        out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.03;
+        b6 = white * 0.115926;
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(dest);
+      src.start();
+      this.pinkNoiseNode = src;
+      this.testSignalNode = src;
+      this.testSignalMode = 'pink';
+      return { active: true, mode: 'pink' };
+    }
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    g.gain.value = 0.126; // -18 dBFS calibration level
+    osc.connect(g);
+    g.connect(dest);
+
+    if (mode === 'sine1k') {
+      osc.frequency.value = 1000;
+      osc.start();
+    } else {
+      const scheduleSweep = () => {
+        if (!this.ctx) return;
+        const t0 = this.ctx.currentTime;
+        osc.frequency.cancelScheduledValues(t0);
+        osc.frequency.setValueAtTime(20, t0);
+        osc.frequency.exponentialRampToValueAtTime(20000, t0 + 4.0);
+      };
+      scheduleSweep();
+      osc.start();
+      this.testSweepTimer = setInterval(scheduleSweep, 4050);
+    }
+
+    this.testSignalNode = osc;
+    this.testSignalGain = g;
+    this.testSignalMode = mode;
+    return { active: true, mode };
+  }
+
+  togglePinkNoise(selectedChId: number): boolean {
+    return this.toggleTestSignal('pink', selectedChId).active;
   }
 
   async decodeAndPlayFile(chId: number, arrayBuf: ArrayBuffer): Promise<boolean> {

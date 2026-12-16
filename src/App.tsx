@@ -19,6 +19,7 @@ import {
 } from './data/consolePresets';
 import {
   BankLayerId,
+  ChannelStripPresetId,
   EqBandKey,
   FullShowPayload,
   FxRackState,
@@ -40,6 +41,7 @@ import {
   SceneRecallScope,
   ScribbleColor,
   StripIconKey,
+  TestSignalMode,
   WinAudioProfile,
   WinSoundcardMode,
   XtecSideState,
@@ -61,6 +63,7 @@ declare global {
 import {
   DEFAULT_RECALL_SCOPE,
   applySceneWithScope,
+  buildChannelStripPresetPatch,
   computeSubAlignCorrelation,
   decodeOscMessage,
   encodeOscMessage,
@@ -216,6 +219,10 @@ export default function App() {
   );
   const [talkbackActive, setTalkbackActive] = useState(false);
   const [pinkNoiseActive, setPinkNoiseActive] = useState(false);
+  const [testSignalMode, setTestSignalMode] = useState<TestSignalMode | null>(null);
+  const [autoDucking, setAutoDucking] = useState(false);
+  const [duckingActive, setDuckingActive] = useState(false);
+  const duckingActiveRef = useRef(false);
   const [monoSumActive, setMonoSumActive] = useState(false);
   const [autoFbeActive, setAutoFbeActive] = useState<boolean>(savedShow?.autoFbeActive ?? false);
   const [vocalActivityDetected, setVocalActivityDetected] = useState(false);
@@ -314,6 +321,7 @@ export default function App() {
     licenseState,
     bpm,
     autoFbeActive,
+    autoDucking,
     ecoCpuMode,
   });
   stateRef.current = {
@@ -328,6 +336,7 @@ export default function App() {
     licenseState,
     bpm,
     autoFbeActive,
+    autoDucking,
     ecoCpuMode,
   };
 
@@ -464,8 +473,16 @@ export default function App() {
       });
 
       const rtDyn = running
-        ? audioEngine.processRealtimeDynamics(s.channels, ts)
-        : { peakDb: -36, rmsDb: -38.4, gateClosedMap: new Map<number, boolean>() };
+        ? audioEngine.processRealtimeDynamics(s.channels, ts, {
+            autoDucking: s.autoDucking,
+            duckDepthDb: 10,
+          })
+        : { peakDb: -36, rmsDb: -38.4, gateClosedMap: new Map<number, boolean>(), duckingActive: false };
+
+      if (rtDyn.duckingActive !== duckingActiveRef.current) {
+        duckingActiveRef.current = rtDyn.duckingActive;
+        setDuckingActive(rtDyn.duckingActive);
+      }
 
       const selLvl = chLevels.get(s.selectedChId) ?? 8;
       const selGr = chGrs.get(s.selectedChId) ?? 0;
@@ -1213,18 +1230,56 @@ export default function App() {
   const handleStopBandSynth = useCallback(() => {
     audioEngine.stopBandSynth();
     setIsBandSynthPlaying(false);
-    if (pinkNoiseActive) {
-      audioEngine.togglePinkNoise(selectedChId);
-      setPinkNoiseActive(false);
-    }
-  }, [pinkNoiseActive, selectedChId]);
+    audioEngine.stopTestSignal();
+    setPinkNoiseActive(false);
+    setTestSignalMode(null);
+  }, []);
+
+  const handleToggleTestSignal = useCallback(
+    (mode: TestSignalMode) => {
+      ensureAudio();
+      const res = audioEngine.toggleTestSignal(mode, selectedChId);
+      setTestSignalMode(res.mode);
+      setPinkNoiseActive(res.mode === 'pink');
+      const labels: Record<TestSignalMode, string> = {
+        pink: 'Pink Noise',
+        sine1k: 'Sine 1kHz (-18 dBFS)',
+        sweep: 'Log Sweep 20Hz–20kHz',
+      };
+      showToast(res.active ? `${labels[mode]} -> ${selectedChannel.code}` : `Đã tắt ${labels[mode]}`);
+    },
+    [ensureAudio, selectedChId, selectedChannel.code, showToast],
+  );
 
   const handleTogglePinkNoise = useCallback(() => {
-    ensureAudio();
-    const active = audioEngine.togglePinkNoise(selectedChId);
-    setPinkNoiseActive(active);
-    showToast(active ? `Pink Noise -> ${selectedChannel.code}` : 'Đã tắt Pink Noise');
-  }, [ensureAudio, selectedChId, selectedChannel.code, showToast]);
+    handleToggleTestSignal('pink');
+  }, [handleToggleTestSignal]);
+
+  const handleApplyStripPreset = useCallback(
+    (presetId: ChannelStripPresetId) => {
+      const patch = buildChannelStripPresetPatch(presetId);
+      updateChannelWithLink(selectedChId, () => patch);
+      showToast(`Đã nạp Preset Soundcheck (${presetId.toUpperCase()}) cho ${selectedChannel.code}`);
+    },
+    [selectedChId, selectedChannel.code, showToast, updateChannelWithLink],
+  );
+
+  const handleResetSelectedUnity = useCallback(() => {
+    updateChannelWithLink(selectedChId, () => ({ fader: 82 }));
+    showToast(`Đã đưa fader ${selectedChannel.code} về 0.0 dB (Unity)`);
+  }, [selectedChId, selectedChannel.code, showToast, updateChannelWithLink]);
+
+  const handleToggleAutoDucking = useCallback(() => {
+    setAutoDucking((prev) => {
+      const next = !prev;
+      showToast(
+        next
+          ? 'Đã bật Auto-Ducking MC/Vocal (tự động giảm nhạc nền -10dB khi có tiếng mic)'
+          : 'Đã tắt Auto-Ducking',
+      );
+      return next;
+    });
+  }, [showToast]);
 
   const requireLicense = useCallback(
     (featureLabel: string): boolean => {
@@ -1681,8 +1736,9 @@ export default function App() {
             updateChannelWithLink(chId, () => ({ inputSource: src }));
             if (src === 'PINK') {
               ensureAudio();
-              const active = audioEngine.togglePinkNoise(chId);
-              setPinkNoiseActive(active);
+              const res = audioEngine.toggleTestSignal('pink', chId);
+              setTestSignalMode(res.mode);
+              setPinkNoiseActive(res.mode === 'pink');
             } else if (src === 'MIC') {
               void routeDeviceStreamToChannel(selectedAudioDeviceId || undefined, 'LIVE MIC', chId);
             }
@@ -1980,6 +2036,13 @@ export default function App() {
             }
           }}
           onOpenDesktopBuilder={() => setActiveModal('mac')}
+          autoDucking={autoDucking}
+          duckingActive={duckingActive}
+          testSignalMode={testSignalMode}
+          onToggleAutoDucking={handleToggleAutoDucking}
+          onToggleTestSignal={handleToggleTestSignal}
+          onResetSelectedUnity={handleResetSelectedUnity}
+          onApplyStripPreset={handleApplyStripPreset}
         />
       </div>
 

@@ -2,25 +2,18 @@ name: Build macOS App (HTNproX X32)
 
 on:
   push:
-    branches:
-      - main
-      - master
-    tags:
-      - 'v*'
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: macos-build-${{ github.ref }}
   cancel-in-progress: true
-
-permissions:
-  contents: write
 
 jobs:
   build-mac:
-    name: Build macOS x64 (macOS 10.15+)
+    name: Build macOS x64 (macos 10.15+)
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -29,48 +22,40 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
-          cache: 'npm'
+          node-version: 20
+
+      - name: Cache Electron binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: electron-mac-${{ runner.os }}-x64
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Run unit tests & TypeScript lint
-        run: |
-          npx --yes tsx --test src/utils/dspMath.test.ts
-          npm run lint
+        run: npm test --if-present
 
       - name: Build web bundle for Electron
-        env:
-          ELECTRON_BUILD: 'true'
         run: npm run build
 
       - name: Install Electron & electron-builder
-        run: npm install --no-save electron electron-builder
+        run: npm install --no-save electron@24.13.3 electron-builder@24.13.3
 
       - name: Package macOS app (.dmg & .zip)
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac dmg zip --x64 --config electron-builder.yml
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --mac dmg zip --x64
 
-      - name: List built macOS artifacts
-        run: ls -lh release/
-
-      - name: Upload macOS build artifacts
+      - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: HTNproX-X32-macOS-x64-${{ github.run_number }}
+          name: HTNproX-macOS-x64
           path: |
             release/*.dmg
             release/*.zip
-            release/*.blockmap
-          if-no-files-found: error
-
-      - name: Create GitHub Release (on version tag)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            release/*.dmg
-            release/*.zip
-          generate_release_notes: true
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: warn

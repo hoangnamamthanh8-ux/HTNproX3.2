@@ -1,186 +1,52 @@
-name: Build Desktop Apps (Windows 7+ & macOS) + Offline ZIP
 
-on:
-  push:
-    branches: [main]
-    tags:
-      - "v*"
-  workflow_dispatch:
+  name: Build macOS DMG & ZIP (${{ matrix.arch }})
+  needs: verify
+  strategy:
+    fail-fast: false
+    matrix:
+      include:
+        - arch: arm64
+          runner: macos-15
+          flag: --arm64
+        - arch: x64
+          runner: macos-15-large
+          flag: --x64
 
-concurrency:
-  group: desktop-build-${{ github.ref }}
-  cancel-in-progress: true
+  runs-on: ${{ matrix.runner }}
+  timeout-minutes: 35
 
-permissions:
-  contents: write
+  steps:
+    - name: Checkout
+      uses: actions/checkout@v4
 
-jobs:
-  verify:
-    name: Test, Lint & Offline ZIP
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+    - name: Install dependencies
+      run: npm ci --legacy-peer-deps
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
+    - name: Prepare build assets
+      run: node scripts/ensure-build-assets.mjs
 
-      - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps || npm install --legacy-peer-deps
-          else
-            npm install --legacy-peer-deps
-          fi
+    - name: Build macOS
+      env:
+        CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      run: npm run build:mac -- ${{ matrix.flag }}
 
-      - name: Ensure & verify desktop build resources
-        run: |
-          node scripts/ensure-build-assets.mjs
-          test -s build/icon.png
-          test -s build/icon.ico
-          test -s build/icon.icns
-          test -s build/entitlements.mac.plist
+    - name: Verify artifacts
+      run: |
+        test -n "$(find release -maxdepth 1 -name '*.dmg' -print -quit)"
+        test -n "$(find release -maxdepth 1 -name '*.zip' -print -quit)"
+        ls -lh release/
 
-      - name: Run unit tests & TypeScript lint
-        run: |
-          npm test
-          npm run lint
-
-      - name: Build Offline HTML & ZIP bundle
-        run: npm run build:offline
-
-      - name: Upload Offline ZIP artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: HTNproX-X32-Offline-Bundle
-          path: |
-            public/downloads/HTNproX-X32-Offline.zip
-            public/downloads/HTNproX_X32_32CH_Offline.html
-
-  build-win7:
-    name: Build Windows 7+ EXE (x64 & x86 Setup + Portable)
-    needs: verify
-    runs-on: windows-latest
-    timeout-minutes: 25
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Cache Electron 22 binaries (Win7+ compatible)
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~\AppData\Local\electron\Cache
-            ~\AppData\Local\electron-builder\Cache
-          key: electron-win7-22.3.27-${{ hashFiles('electron-builder.yml', 'package.json') }}
-          restore-keys: |
-            electron-win7-22.3.27-
-
-      - name: Install dependencies
-        shell: pwsh
-        run: |
-          if (Test-Path package-lock.json) {
-            npm ci --legacy-peer-deps
-            if ($LASTEXITCODE -ne 0) { npm install --legacy-peer-deps }
-          } else {
-            npm install --legacy-peer-deps
-          }
-
-      - name: Ensure desktop build resources
-        run: node scripts/ensure-build-assets.mjs
-
-      - name: Package Windows 7+ Setup & Portable (.exe x64 + ia32)
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npm run build:win
-
-      - name: Upload Windows 7+ artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: HTNproX-Win7-Plus-EXE
-          path: |
-            release/*.exe
-            release/*.blockmap
-          if-no-files-found: error
-
-  build-mac:
-    name: Build macOS DMG & ZIP (arm64 + x64)
-    needs: verify
-    runs-on: macos-14
-    timeout-minutes: 25
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Cache Electron 22 binaries
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/electron
-            ~/.cache/electron-builder
-          key: electron-mac-22.3.27-${{ hashFiles('electron-builder.yml', 'package.json') }}
-          restore-keys: |
-            electron-mac-22.3.27-
-
-      - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps || npm install --legacy-peer-deps
-          else
-            npm install --legacy-peer-deps
-          fi
-
-      - name: Ensure desktop build resources
-        run: node scripts/ensure-build-assets.mjs
-
-      - name: Package macOS app (.dmg & .zip)
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npm run build:mac
-
-      - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: HTNproX-macOS-Universal
-          path: |
-            release/*.dmg
-            release/*.zip
-          if-no-files-found: error
-
-  release:
-    name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [verify, build-win7, build-mac]
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Download all build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            artifacts/HTNproX-Win7-Plus-EXE/*.exe
-            artifacts/HTNproX-macOS-Universal/*.dmg
-            artifacts/HTNproX-macOS-Universal/*.zip
-            artifacts/HTNproX-X32-Offline-Bundle/*.zip
-          generate_release_notes: true
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: HTNproX-macOS-${{ matrix.arch }}
+        path: |
+          release/*.dmg
+          release/*.zip
+        if-no-files-found: error

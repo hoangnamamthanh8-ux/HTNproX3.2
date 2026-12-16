@@ -455,6 +455,9 @@ export function ensureBuildAssets(rootDir = process.cwd(), { force = false } = {
 
     if (force || !hasNonEmpty(iconIcnsPath)) {
       const icnsBytes = buildIcns([
+        ['icp4', pngBySize[16]],
+        ['icp5', pngBySize[32]],
+        ['icp6', pngBySize[64]],
         ['ic07', pngBySize[128]],
         ['ic08', pngBySize[256]],
         ['ic09', pngBySize[512]],

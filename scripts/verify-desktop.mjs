@@ -21,6 +21,7 @@ const requiredFiles = [
   'electron-builder.yml',
   'scripts/ensure-build-assets.mjs',
   'scripts/build-desktop.mjs',
+  'scripts/mac-after-pack.cjs',
   'scripts/build-win7.bat',
   'scripts/build-mac.sh',
   '.github/workflows/build-mac.yml',
@@ -39,6 +40,7 @@ if (missing > 0) process.exit(1);
 execSync('node --check electron/main.cjs', { stdio: 'inherit', cwd: rootDir });
 execSync('node --check electron/preload.cjs', { stdio: 'inherit', cwd: rootDir });
 execSync('node --check scripts/build-desktop.mjs', { stdio: 'inherit', cwd: rootDir });
+execSync('node --check scripts/mac-after-pack.cjs', { stdio: 'inherit', cwd: rootDir });
 
 execSync('npm run build', {
   stdio: 'inherit',

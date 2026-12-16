@@ -50,14 +50,75 @@ execSync('npm run build', { stdio: 'inherit', cwd: rootDir, env });
 const hasElectron = fs.existsSync(path.join(rootDir, 'node_modules', 'electron'));
 const hasBuilder = fs.existsSync(path.join(rootDir, 'node_modules', 'electron-builder'));
 if (!hasElectron || !hasBuilder) {
-  console.log('[2/3] Installing Electron 22.3.27 LTS & electron-builder 24.13.3 (--no-save)...');
-  execSync('npm install --no-save electron@22.3.27 electron-builder@24.13.3', {
+  console.log('[2/3] Installing Electron 22.3.27 LTS & electron-builder 24.13.3 (--no-save --legacy-peer-deps)...');
+  execSync('npm install --no-save --legacy-peer-deps --no-audit --no-fund electron@22.3.27 electron-builder@24.13.3', {
     stdio: 'inherit',
     cwd: rootDir,
     env,
   });
 } else {
   console.log('[2/3] Electron & electron-builder already installed.');
+}
+
+function detachStaleMacVolumes() {
+  if (process.platform !== 'darwin') return;
+  try {
+    const vols = fs.readdirSync('/Volumes').filter((v) => v.startsWith('HTNproX'));
+    for (const v of vols) {
+      const mountPath = `/Volumes/${v}`;
+      console.log(`[macOS] Detaching stale DMG mount: ${mountPath}`);
+      try {
+        execSync(`hdiutil detach "${mountPath}" -force`, { stdio: 'ignore' });
+      } catch {
+        // ignore if already detached
+      }
+    }
+  } catch {
+    // ignore /Volumes read errors
+  }
+}
+
+function packageMacFallbackDmgAndZip(arch, version) {
+  const releaseDir = path.join(rootDir, 'release');
+  const macDirCandidates = [
+    path.join(releaseDir, `mac-${arch}`),
+    path.join(releaseDir, 'mac'),
+  ];
+  const appSourceDir = macDirCandidates.find((d) => fs.existsSync(path.join(d, 'HTNproX X32.app')));
+  if (!appSourceDir) {
+    throw new Error(`Could not locate HTNproX X32.app for ${arch} in release/`);
+  }
+
+  const appPath = path.join(appSourceDir, 'HTNproX X32.app');
+  try {
+    execSync(`codesign --force --deep --sign - "${appPath}"`, { stdio: 'inherit' });
+  } catch {
+    console.warn(`[WARN] Ad-hoc codesign skipped for ${arch}`);
+  }
+
+  const dmgName = `HTNproX X32-${version}-mac-${arch}.dmg`;
+  const zipName = `HTNproX X32-${version}-mac-${arch}.zip`;
+  const dmgOut = path.join(releaseDir, dmgName);
+  const zipOut = path.join(releaseDir, zipName);
+
+  if (!fs.existsSync(zipOut)) {
+    console.log(`[fallback] Creating ${zipName} via ditto...`);
+    execSync(`ditto -c -k --sequesterRsrc --keepParent "${appPath}" "${zipOut}"`, { stdio: 'inherit' });
+  }
+
+  if (!fs.existsSync(dmgOut)) {
+    const stageDir = path.join(releaseDir, `_dmg_stage_${arch}`);
+    fs.rmSync(stageDir, { recursive: true, force: true });
+    fs.mkdirSync(stageDir, { recursive: true });
+    execSync(`ditto "${appPath}" "${path.join(stageDir, 'HTNproX X32.app')}"`, { stdio: 'inherit' });
+    fs.symlinkSync('/Applications', path.join(stageDir, 'Applications'));
+    console.log(`[fallback] Creating ${dmgName} via hdiutil...`);
+    execSync(
+      `hdiutil create -volname "HTNproX X32 ${version}" -srcfolder "${stageDir}" -ov -format UDZO "${dmgOut}"`,
+      { stdio: 'inherit' },
+    );
+    fs.rmSync(stageDir, { recursive: true, force: true });
+  }
 }
 
 if (isWinTarget) {
@@ -75,13 +136,37 @@ if (isMacTarget) {
     console.error('[ERROR] macOS .dmg packaging must be run on macOS (or via GitHub Actions macos-14 runner).');
     process.exit(1);
   }
-  const archFlags = currentArchOnly ? '' : '--arm64 --x64';
-  console.log('[3/3] Packaging macOS Universal App (.dmg & .zip)...');
-  execSync(`npx electron-builder --mac dmg zip ${archFlags} --config electron-builder.yml`, {
-    stdio: 'inherit',
-    cwd: rootDir,
-    env,
-  });
+  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  const version = pkg.version || '1.0.0';
+  const targetArches = currentArchOnly ? [process.arch === 'arm64' ? 'arm64' : 'x64'] : ['arm64', 'x64'];
+
+  for (const arch of targetArches) {
+    detachStaleMacVolumes();
+    console.log(`[3/3] Packaging macOS (${arch}) App (.dmg & .zip)...`);
+    try {
+      execSync(`npx electron-builder --mac dmg zip --${arch} --config electron-builder.yml`, {
+        stdio: 'inherit',
+        cwd: rootDir,
+        env,
+      });
+    } catch (err) {
+      console.warn(`[WARN] electron-builder DMG failed for ${arch}, attempting native --dir + hdiutil fallback...`);
+      detachStaleMacVolumes();
+      const macDirCandidates = [
+        path.join(rootDir, 'release', `mac-${arch}`, 'HTNproX X32.app'),
+        path.join(rootDir, 'release', 'mac', 'HTNproX X32.app'),
+      ];
+      if (!macDirCandidates.some((p) => fs.existsSync(p))) {
+        execSync(`npx electron-builder --mac dir --${arch} --config electron-builder.yml`, {
+          stdio: 'inherit',
+          cwd: rootDir,
+          env,
+        });
+      }
+      packageMacFallbackDmgAndZip(arch, version);
+    }
+    detachStaleMacVolumes();
+  }
 }
 
 const releaseDir = path.join(rootDir, 'release');

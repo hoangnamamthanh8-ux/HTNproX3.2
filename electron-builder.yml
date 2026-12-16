@@ -3,6 +3,8 @@ productName: HTNproX X32
 copyright: Copyright © 2026 HTNproX Audio
 electronVersion: 22.3.27
 asar: true
+npmRebuild: false
+afterPack: scripts/mac-after-pack.cjs
 
 directories:
   output: release
@@ -23,10 +25,9 @@ mac:
   category: public.app-category.music
   icon: build/icon.icns
   minimumSystemVersion: "10.13.0"
+  identity: null
   hardenedRuntime: false
   gatekeeperAssess: false
-  entitlements: build/entitlements.mac.plist
-  entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
     NSMicrophoneUsageDescription: HTNproX X32 Console cần quyền truy cập micro và giao diện âm thanh USB/Loopback để xử lý tín hiệu trực tiếp.
     NSAudioCaptureUsageDescription: HTNproX X32 Console cần quyền thu âm thanh hệ thống và Soundcard USB cho bàn mixer DSP.
@@ -74,9 +75,10 @@ portable:
   artifactName: ${productName}-${version}-win7plus-${arch}-portable.${ext}
 
 dmg:
-  title: HTNproX X32 Vintage Console 32CH
-  icon: build/icon.icns
+  title: ${productName} ${version}
   format: UDZO
+  filesystem: HFS+
+  writeUpdateInfo: false
   window:
     width: 540
     height: 380

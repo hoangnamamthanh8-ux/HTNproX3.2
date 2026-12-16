@@ -58,6 +58,8 @@ interface LcdViewportProps {
   vocalActivityDetected: boolean;
   bpm: number;
   licenseActivated: boolean;
+  licenseSerial: string;
+  onOpenLicenseModal: () => void;
   canUndoHeater: boolean;
   hasCopiedChannel: boolean;
   onSelectLcdPage: (page: LcdPageId) => void;
@@ -141,6 +143,15 @@ interface LcdViewportProps {
   midiBindingCount: number;
   onScanMidi: () => void;
   onToggleMidiLearn: () => void;
+  canUndoConsole?: boolean;
+  canRedoConsole?: boolean;
+  onUndoConsole?: () => void;
+  onRedoConsole?: () => void;
+  usbActiveLabel?: string;
+  pinkNoiseActive?: boolean;
+  onTogglePinkNoise?: () => void;
+  onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
+  onApplyVocalEqPreset?: (chId: number, preset: 'clean' | 'warm' | 'bright' | 'antimud') => void;
 }
 
 const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
@@ -195,7 +206,43 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {props.onUndoConsole && (
+              <button
+                type="button"
+                disabled={!props.canUndoConsole}
+                onClick={props.onUndoConsole}
+                title="Hoàn tác (Ctrl+Z)"
+                aria-label="Hoàn tác thao tác mixer"
+                className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold ${props.canUndoConsole ? 'text-amber-300' : 'opacity-40 cursor-not-allowed'}`}
+              >
+                ↶
+              </button>
+            )}
+            {props.onRedoConsole && (
+              <button
+                type="button"
+                disabled={!props.canRedoConsole}
+                onClick={props.onRedoConsole}
+                title="Làm lại (Ctrl+Shift+Z)"
+                aria-label="Làm lại thao tác mixer"
+                className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold ${props.canRedoConsole ? 'text-sky-300' : 'opacity-40 cursor-not-allowed'}`}
+              >
+                ↷
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={props.onOpenLicenseModal}
+              data-testid="license-status-btn"
+              className={`hw-btn px-2 py-0.5 rounded text-[7px] font-extrabold cursor-pointer ${
+                props.licenseActivated
+                  ? 'border-emerald-500/50 text-emerald-300 bg-emerald-950/40'
+                  : 'border-amber-400 text-amber-300 bg-amber-950/50'
+              }`}
+            >
+              {props.licenseActivated ? '🔓 PRO KEY OK' : '🔒 NHẬP KEY OFFLINE'}
+            </button>
             <span className="text-slate-300">{clockText}</span>
             <button
               type="button"
@@ -218,9 +265,11 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onSelectProQBand={props.onSelectProQBand}
             onUpdateProQBand={props.onUpdateProQBand}
             onSelectChannel={props.onSelectChannel}
+            onUpdateEqBand={props.onUpdateEqBand}
             onUpdateCh15Band={props.onUpdateCh15Band}
             onResetCh15Flat={props.onResetCh15Flat}
             onUpdateGeqBand={props.onUpdateGeqBand}
+            onUpdateChannel={props.onUpdateChannel}
             geqBands={geq.abSlot === 'B' ? geq.bandsB : geq.bandsA}
             geqActive={geq.active}
             onSelectGeqBand={(idx) => props.onUpdateGeq((p) => ({ ...p, selectedBand: idx }))}
@@ -246,11 +295,18 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
         {activeLcdPage === 'ROUTING' && (
           <EqRtaView
             channels={props.channels}
+            selectedChannel={selectedChannel}
             geq={geq}
+            pinkNoiseActive={props.pinkNoiseActive}
+            licenseActivated={props.licenseActivated}
+            licenseSerial={props.licenseSerial}
+            onOpenLicenseModal={props.onOpenLicenseModal}
             onUpdateGeq={props.onUpdateGeq}
             onApplyGeqPreset={props.onApplyGeqPreset}
             onCopyAB={props.onCopyAB}
             onAutoAlignSub={props.onAutoAlignSub}
+            onUpdateChannel={props.onUpdateChannel}
+            onTogglePinkNoise={props.onTogglePinkNoise}
             registerTick={props.registerTick}
           />
         )}
@@ -311,6 +367,9 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             bpm={props.bpm}
             fxRack={props.fxRack}
             xtec={props.xtec}
+            licenseActivated={props.licenseActivated}
+            licenseSerial={props.licenseSerial}
+            onOpenLicenseModal={props.onOpenLicenseModal}
             onSelectSlot={props.onSelectFxSlot}
             onToggleSlotPower={props.onToggleFxSlotPower}
             onUpdateSlot={props.onUpdateFxSlot}
@@ -329,11 +388,17 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             channel={selectedChannel}
             autoFbeActive={props.autoFbeActive}
             vocalActivityDetected={props.vocalActivityDetected}
+            usbActiveLabel={props.usbActiveLabel}
+            licenseActivated={props.licenseActivated}
+            licenseSerial={props.licenseSerial}
+            onOpenLicenseModal={props.onOpenLicenseModal}
             onToggleAutoFbe={props.onToggleAutoFbe}
             onScanChannel={props.onScanFbeChannel}
             onScanVocalBank={props.onScanFbeVocalBank}
             onClearNotches={props.onClearFbeNotches}
             onToggleNotch={props.onToggleFbeNotch}
+            onUpdateChannel={props.onUpdateChannel}
+            onApplyVocalEqPreset={props.onApplyVocalEqPreset}
             registerTick={props.registerTick}
           />
         )}
@@ -401,15 +466,19 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
       >
         {BEZEL_TABS.map((t) => {
           const isAct = activeLcdPage === t.page;
+          const isLocked =
+            !props.licenseActivated &&
+            (t.page === 'ROUTING' || t.page === 'EFFECTS' || t.page === 'AUTOFBE');
           return (
             <button
               key={t.page}
               type="button"
               onClick={() => onSelectLcdPage(t.page)}
               aria-pressed={isAct}
-              className={`bezel-btn hw-btn flex-1 rounded text-[7.5px] font-extrabold px-1 ${isAct ? 'active-blue' : ''}`}
+              className={`bezel-btn hw-btn flex-1 rounded text-[7.5px] font-extrabold px-1 flex items-center justify-center gap-0.5 ${isAct ? 'active-blue' : ''}`}
             >
-              {t.label}
+              <span>{t.label}</span>
+              {isLocked && <span className="text-[7px] text-amber-300" aria-hidden="true">🔒</span>}
             </button>
           );
         })}

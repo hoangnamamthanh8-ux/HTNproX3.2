@@ -1,7 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CH_15_EQ_FREQS, CH_15_NODE_COLORS } from '../../data/consolePresets';
-import { MixerChannel, ProQBand } from '../../types/mixer';
-import { evalProQBandDb, formatHzCompact } from '../../utils/dspMath';
+import { EqBandKey, MixerChannel, ProQBand } from '../../types/mixer';
+import {
+  RoomTargetCurve,
+  computeLogRtaSpectrum,
+  computeRoomTargetDb,
+  evalProQBandDb,
+  formatHzCompact,
+} from '../../utils/dspMath';
 import { audioEngine } from '../../audio/audioEngine';
 
 export interface MeterTickPayload {
@@ -24,9 +30,11 @@ interface MetersHomeViewProps {
   onSelectProQBand: (idx: number) => void;
   onUpdateProQBand: (idx: number, patch: Partial<ProQBand>) => void;
   onSelectChannel: (chId: number) => void;
+  onUpdateEqBand: (band: EqBandKey, freq: number, gain: number) => void;
   onUpdateCh15Band: (chId: number, bandIdx: number, gainDb: number) => void;
   onResetCh15Flat: (chId: number) => void;
   onUpdateGeqBand: (idx: number, db: number) => void;
+  onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
   geqBands: number[];
   geqActive: boolean;
   onSelectGeqBand: (idx: number) => void;
@@ -41,6 +49,14 @@ const GEQ_RAINBOW_COLORS = [
   '#f97316', '#f59e0b', '#eab308', '#a3e635', '#4ade80', '#22c55e', '#14b8a6', '#2dd4bf', '#38bdf8', '#60a5fa',
   '#818cf8', '#a855f7', '#d946ef', '#ec4899', '#f43f5e',
 ];
+const ROOM_SPOTS = [
+  { id: 'P1', color: '#f59e0b', freq: 63.8 },
+  { id: 'P2', color: '#a855f7', freq: 145 },
+  { id: 'P3', color: '#3b82f6', freq: 480 },
+  { id: 'P4', color: '#22c55e', freq: 2100 },
+  { id: 'P5', color: '#ef4444', freq: 8400 },
+] as const;
+const EQ4_KEYS: EqBandKey[] = ['low', 'lomid', 'himid', 'high'];
 
 export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   channels,
@@ -50,25 +66,47 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   onSelectProQBand,
   onUpdateProQBand,
   onSelectChannel,
+  onUpdateEqBand,
   onUpdateCh15Band,
   onResetCh15Flat,
   onUpdateGeqBand,
+  onUpdateChannel,
   geqBands,
   geqActive,
   onSelectGeqBand,
   registerTick,
 }) => {
-  const [topRightMode, setTopRightMode] = useState<'ir_phase' | 'proq_rta'>('ir_phase');
-  const [bottomEqMode, setBottomEqMode] = useState<'ch15' | 'geq31'>('ch15');
+  const [topRightMode, setTopRightMode] = useState<'room_rta' | 'ir_phase'>('room_rta');
+  const [rtaSource, setRtaSource] = useState<'post' | 'pre' | 'ch'>('post');
+  const [targetCurve, setTargetCurve] = useState<RoomTargetCurve>('live');
+  const [showProblems, setShowProblems] = useState<boolean>(true);
+  const [showBandsOverlay, setShowBandsOverlay] = useState<boolean>(true);
+  const [activeSpotIdx, setActiveSpotIdx] = useState<number>(0);
+  const [spotFreqHz, setSpotFreqHz] = useState<number>(63.8);
+  const [rtaHoldOn, setRtaHoldOn] = useState<boolean>(true);
+  const [showBottomRta, setShowBottomRta] = useState<boolean>(true);
+  const [bottomRightMode, setBottomRightMode] = useState<'ch15' | 'geq31'>('ch15');
+  const [selected4Idx, setSelected4Idx] = useState<number>(1);
   const [selected15Idx, setSelected15Idx] = useState<number>(5);
 
-  const bridgeBarRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const homeLevelLRef = useRef<HTMLDivElement | null>(null);
+  const homeLevelRRef = useRef<HTMLDivElement | null>(null);
+  const homePeakRef = useRef<HTMLSpanElement | null>(null);
+  const homeRmsRef = useRef<HTMLSpanElement | null>(null);
   const tpRef = useRef<HTMLSpanElement | null>(null);
   const lufsRef = useRef<HTMLSpanElement | null>(null);
+
   const proqCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const bottomCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const peakHoldRef = useRef<number[]>(new Array(31).fill(0));
+  const panel2Eq4CanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const bottom15CanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const peakHoldRef = useRef<number[]>(new Array(72).fill(0.24));
+  const smoothRtaRef = useRef<number[]>(new Array(72).fill(0.2));
+  const preRtaRef = useRef<number[]>(new Array(72).fill(0.24));
+  const bottomRtaRef = useRef<number[]>(new Array(64).fill(0.14));
+
   const dragProQRef = useRef(false);
+  const drag4IdxRef = useRef<number | null>(null);
   const drag15IdxRef = useRef<number | null>(null);
   const dragGeqRef = useRef(false);
 
@@ -79,7 +117,16 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     geqBands,
     geqActive,
     topRightMode,
-    bottomEqMode,
+    rtaSource,
+    targetCurve,
+    showProblems,
+    showBandsOverlay,
+    activeSpotIdx,
+    spotFreqHz,
+    rtaHoldOn,
+    showBottomRta,
+    bottomRightMode,
+    selected4Idx,
     selected15Idx,
   });
   propsRef.current = {
@@ -89,7 +136,16 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     geqBands,
     geqActive,
     topRightMode,
-    bottomEqMode,
+    rtaSource,
+    targetCurve,
+    showProblems,
+    showBandsOverlay,
+    activeSpotIdx,
+    spotFreqHz,
+    rtaHoldOn,
+    showBottomRta,
+    bottomRightMode,
+    selected4Idx,
     selected15Idx,
   };
 
@@ -97,7 +153,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     ctx.fillStyle = '#070b11';
     ctx.fillRect(0, 0, cw, ch);
 
-    const splitY = Math.floor(ch * 0.38);
+    const splitY = Math.floor(ch * 0.42);
     const irH = splitY - 4;
     const phaTop = splitY + 4;
     const phaH = ch - phaTop - 12;
@@ -108,142 +164,59 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       audioEngine.masterAnalyser.getFloatTimeDomainData(waveData);
     }
 
-    // --- TOP PANE: IMPULSE RESPONSE (LIN) ---
-    ctx.save();
-    ctx.strokeStyle = 'rgba(148,163,184,0.12)';
-    ctx.lineWidth = 1;
     const irZeroY = irH * 0.5;
-    [-100, -50, 0, 50, 100].forEach((pct) => {
-      const y = irZeroY - (pct / 100) * (irH * 0.44);
-      ctx.beginPath();
-      ctx.moveTo(26, y);
-      ctx.lineTo(cw - 6, y);
-      ctx.stroke();
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '700 6.5px monospace';
-      ctx.fillText(`${pct}%`, 2, y + 2.5);
-    });
-
     const irPlotLeft = 26;
     const irPlotW = cw - 32;
-    for (let ms = -40; ms <= 40; ms += 5) {
-      const x = irPlotLeft + ((ms + 40) / 80) * irPlotW;
-      ctx.strokeStyle = ms === 0 ? 'rgba(239,68,68,0.85)' : 'rgba(148,163,184,0.1)';
-      ctx.lineWidth = ms === 0 ? 1.4 : 1;
-      ctx.beginPath();
-      ctx.moveTo(x, 2);
-      ctx.lineTo(x, irH);
-      ctx.stroke();
-      ctx.fillStyle = ms === 0 ? '#ef4444' : '#94a3b8';
-      ctx.font = ms === 0 ? '800 7px monospace' : '700 6.5px monospace';
-      ctx.fillText(ms === 0 ? '0.00' : String(ms), x - 6, irH + 2);
-    }
-
-    // Green Impulse Response trace
     ctx.beginPath();
-    const peakOffsetMs = 0;
-    const energy = isRunning
-      ? Math.min(1.0, 0.72 + Math.abs(waveData[0] || 0) * 1.4)
-      : 0.96;
+    const energy = isRunning ? Math.min(1.0, 0.72 + Math.abs(waveData[0] || 0) * 1.4) : 0.96;
     for (let px = 0; px <= irPlotW; px++) {
-      const ms = -40 + (px / irPlotW) * 80;
-      const dist = ms - peakOffsetMs;
-      let amp = 0;
-      if (Math.abs(dist) < 1.2) {
-        amp = Math.exp(-dist * dist * 18) * Math.cos(dist * 12) * energy;
-      } else if (isRunning) {
-        const sIdx = Math.min(waveData.length - 1, Math.floor((px / irPlotW) * waveData.length));
-        amp = waveData[sIdx] * 0.18 * Math.exp(-Math.abs(dist) * 0.08);
-      }
+      const dist = -40 + (px / irPlotW) * 80;
+      const amp = Math.abs(dist) < 1.2 ? Math.exp(-dist * dist * 18) * Math.cos(dist * 12) * energy : 0;
       const x = irPlotLeft + px;
-      const y = irZeroY - amp * (irH * 0.45);
+      const y = irZeroY - amp * (irH * 0.44);
       if (px === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
     ctx.strokeStyle = '#4ade80';
     ctx.lineWidth = 1.4;
     ctx.stroke();
-
     ctx.fillStyle = '#f8fafc';
-    ctx.font = '800 8px monospace';
+    ctx.font = '800 7.5px monospace';
     ctx.fillText('IMPULSE RESPONSE (LIN)  Đỉnh: 0.00 ms', 30, 11);
-    ctx.restore();
 
-    // Divider line
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 1;
+    const phaZeroY = phaTop + phaH * 0.5;
+    ctx.strokeStyle = 'rgba(148,163,184,0.22)';
     ctx.beginPath();
-    ctx.moveTo(0, splitY + 2);
-    ctx.lineTo(cw, splitY + 2);
+    ctx.moveTo(irPlotLeft, phaZeroY);
+    ctx.lineTo(cw - 6, phaZeroY);
     ctx.stroke();
 
-    // --- BOTTOM PANE: PHA (Phase) ---
-    ctx.save();
-    const phaZeroY = phaTop + phaH * 0.5;
-    for (let deg = -180; deg <= 180; deg += 30) {
-      const y = phaZeroY - (deg / 180) * (phaH * 0.46);
-      ctx.strokeStyle = deg === 0 ? 'rgba(148,163,184,0.28)' : 'rgba(148,163,184,0.09)';
-      ctx.beginPath();
-      ctx.moveTo(26, y);
-      ctx.lineTo(cw - 6, y);
-      ctx.stroke();
-      if (deg % 60 === 0 || deg === 30 || deg === -30) {
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '700 6.5px monospace';
-        ctx.fillText(String(deg), 3, y + 2.5);
-      }
-    }
-
-    const phaFreqs = [31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-    phaFreqs.forEach((f) => {
-      const x = irPlotLeft + ((Math.log10(f) - Math.log10(20)) / 3) * irPlotW;
-      ctx.strokeStyle = 'rgba(148,163,184,0.09)';
-      ctx.beginPath();
-      ctx.moveTo(x, phaTop);
-      ctx.lineTo(x, phaTop + phaH);
-      ctx.stroke();
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '700 6.5px monospace';
-      ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x - 6, ch - 2);
-    });
-
     const sel = propsRef.current.selectedChannel;
-    const eq15 = sel.eq15Gains || [];
     ctx.beginPath();
     for (let px = 0; px <= irPlotW; px += 2) {
       const f = 20 * Math.pow(10, (px / irPlotW) * 3);
       let phaseDeg = 0;
       if (sel.eqOn) {
-        eq15.forEach((g, idx) => {
+        (sel.eq15Gains || []).forEach((g, idx) => {
           if (Math.abs(g) < 0.05) return;
-          const fc = CH_15_EQ_FREQS[idx];
-          const oct = Math.log2(f / fc);
+          const oct = Math.log2(f / CH_15_EQ_FREQS[idx]);
           phaseDeg += -g * 5.2 * (oct / (1 + oct * oct * 1.4));
         });
       }
-      if (sel.hpfOn && f < sel.hpfFreq * 2) {
-        phaseDeg += Math.min(75, Math.max(0, (1 - f / (sel.hpfFreq * 2)) * 55));
-      }
-      if (isRunning) {
-        const wIdx = Math.min(waveData.length - 1, Math.floor((px / irPlotW) * waveData.length));
-        phaseDeg += waveData[wIdx] * 6;
-      }
-      phaseDeg = Math.max(-175, Math.min(175, phaseDeg));
       const x = irPlotLeft + px;
-      const y = phaZeroY - (phaseDeg / 180) * (phaH * 0.46);
+      const y = phaZeroY - (Math.max(-175, Math.min(175, phaseDeg)) / 180) * (phaH * 0.45);
       if (px === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
-    ctx.strokeStyle = '#4ade80';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = '#2dd4bf';
+    ctx.lineWidth = 1.6;
     ctx.stroke();
-
     ctx.fillStyle = '#f8fafc';
-    ctx.font = '800 8px monospace';
+    ctx.font = '800 7.5px monospace';
     ctx.fillText('PHA (Phase)', 30, phaTop + 10);
-    ctx.restore();
   };
 
+  // Top-Right Hero Panel: Room EQ / Real-Time RTA Spectrum (Image 3 Centerpiece)
   const drawProQ = () => {
     const cvs = proqCanvasRef.current;
     if (!cvs) return;
@@ -268,139 +241,409 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     }
 
     const bg = ctx.createLinearGradient(0, 0, 0, ch);
-    bg.addColorStop(0, '#070a10');
-    bg.addColorStop(1, '#0c111b');
+    bg.addColorStop(0, '#091119');
+    bg.addColorStop(1, '#060a10');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, cw, ch);
 
-    const { proQBands: bands, selectedProQIdx: selIdx } = propsRef.current;
-    const xFromFreq = (f: number) => ((Math.log10(Math.max(20, Math.min(20000, f))) - Math.log10(20)) / 3) * cw;
-    const yFromDb = (db: number) => ch * 0.5 - (db / 18) * (ch * 0.42);
+    const padL = 34;
+    const padR = 8;
+    const padT = 13;
+    const padB = 13;
+    const plotW = cw - padL - padR;
+    const plotH = ch - padT - padB;
+    const minDb = -90;
+    const maxDb = 6;
 
-    ctx.strokeStyle = 'rgba(148,163,184,0.1)';
-    ctx.lineWidth = 1;
-    [30, 50, 100, 200, 500, 1000, 2000, 5000, 10000].forEach((f) => {
-      const x = xFromFreq(f);
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, ch - 12);
-      ctx.stroke();
-      ctx.fillStyle = '#64748b';
-      ctx.font = '700 8px monospace';
-      ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x + 2, ch - 3);
-    });
-    [-12, -6, 0, 6, 12].forEach((db) => {
+    const xFromFreq = (f: number) =>
+      padL + ((Math.log10(Math.max(20, Math.min(24000, f))) - Math.log10(20)) / Math.log10(24000 / 20)) * plotW;
+    const yFromDb = (db: number) =>
+      padT + ((maxDb - Math.max(minDb, Math.min(maxDb, db))) / (maxDb - minDb)) * plotH;
+
+    // Horizontal dBFS grid
+    [0, -15, -30, -45, -60, -75].forEach((db) => {
       const y = yFromDb(db);
-      ctx.strokeStyle = db === 0 ? 'rgba(148,163,184,0.3)' : 'rgba(148,163,184,0.08)';
+      ctx.strokeStyle = db === -30 ? 'rgba(148,163,184,0.22)' : 'rgba(148,163,184,0.08)';
       ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(cw, y);
+      ctx.moveTo(padL, y);
+      ctx.lineTo(cw - padR, y);
       ctx.stroke();
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 6.5px monospace';
+      ctx.fillText(`${db}`, 4, y + 2);
     });
 
-    const barW = cw / 31;
-    const fft = audioEngine.masterFft;
-    if (audioEngine.masterAnalyser && audioEngine.isAudioRunning) {
-      audioEngine.masterAnalyser.getByteFrequencyData(fft);
-    }
-    const sr = audioEngine.sampleRate;
-    for (let i = 0; i < 31; i++) {
-      const freq = 20 * Math.pow(1000, i / 30);
-      let norm = 0.08;
-      if (audioEngine.isAudioRunning && audioEngine.masterAnalyser) {
-        const bin = Math.min(fft.length - 1, Math.max(1, Math.round((freq / (sr / 2)) * fft.length)));
-        norm = fft[bin] / 255;
+    // Zone labels across top
+    const zones: [string, number, number][] = [
+      ['SUB-BASS', 20, 50],
+      ['BASS', 50, 250],
+      ['LOW MIDS', 250, 500],
+      ['MIDS', 500, 2000],
+      ['PRESENCE', 2000, 5000],
+      ['HIGHS', 5000, 24000],
+    ];
+    zones.forEach(([lbl, f1, f2], zi) => {
+      const x1 = xFromFreq(f1);
+      const x2 = xFromFreq(f2);
+      if (zi > 0) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(148,163,184,0.12)';
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x1, padT);
+        ctx.lineTo(x1, ch - padB);
+        ctx.stroke();
+        ctx.restore();
       }
-      peakHoldRef.current[i] = Math.max(norm, (peakHoldRef.current[i] || 0) * 0.988);
-      const bh = Math.max(2, norm * (ch - 14) * 0.86);
-      const bx = i * barW + 1;
-      const bw = Math.max(2, barW - 2.2);
-      ctx.fillStyle = 'rgba(56,189,248,0.28)';
-      ctx.fillRect(bx, ch - 12 - bh, bw, bh);
-
-      const py = ch - 12 - peakHoldRef.current[i] * (ch - 14) * 0.86;
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(bx, py, bw, 1.5);
-    }
-
-    const zeroY = yFromDb(0);
-    bands.forEach((b) => {
-      ctx.beginPath();
-      ctx.moveTo(0, zeroY);
-      for (let px = 0; px <= cw; px += 4) {
-        const f = 20 * Math.pow(10, (px / cw) * 3);
-        const y = yFromDb(evalProQBandDb(b, f));
-        ctx.lineTo(px, y);
-      }
-      ctx.lineTo(cw, zeroY);
-      ctx.closePath();
-      ctx.fillStyle = b.fill;
-      ctx.fill();
+      ctx.fillStyle = 'rgba(148,163,184,0.72)';
+      ctx.font = '700 6px monospace';
+      const tw = ctx.measureText(lbl).width;
+      if (x2 - x1 > tw + 6) ctx.fillText(lbl, (x1 + x2) / 2 - tw / 2, 8.5);
     });
 
-    ctx.beginPath();
-    for (let px = 0; px <= cw; px += 3) {
-      const f = 20 * Math.pow(10, (px / cw) * 3);
-      let totalDb = 0;
-      bands.forEach((b) => {
-        totalDb += evalProQBandDb(b, f);
-      });
-      const y = yFromDb(totalDb);
-      if (px === 0) ctx.moveTo(px, y);
-      else ctx.lineTo(px, y);
-    }
-    ctx.strokeStyle = '#fbbf24';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    [20, 50, 100, 250, 500, 1000, 2000, 5000, 10000, 24000].forEach((f) => {
+      const x = xFromFreq(f);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 6.5px monospace';
+      ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), Math.min(cw - 18, x - 5), ch - 2.5);
+    });
 
-    const waveData = audioEngine.masterTimeData;
+    const N_RTA = 72;
     const isRunning = Boolean(audioEngine.masterAnalyser && audioEngine.isAudioRunning);
-    if (isRunning && audioEngine.masterAnalyser) {
-      audioEngine.masterAnalyser.getFloatTimeDomainData(waveData);
+    const sr = audioEngine.sampleRate;
+    const srcMode = propsRef.current.rtaSource;
+    const selChain = audioEngine.chains.get(propsRef.current.selectedChannel.id);
+
+    let activeSpec: number[] | null = null;
+    let preSpec: number[] | null = null;
+
+    if (isRunning) {
+      if (srcMode === 'ch' && selChain) {
+        selChain.analyser.getFloatFrequencyData(selChain.postFloatFft);
+        activeSpec = computeLogRtaSpectrum(selChain.postFloatFft, sr, selChain.analyser.fftSize, N_RTA, 20, 24000, minDb, maxDb);
+        selChain.preAnalyser.getFloatFrequencyData(selChain.preFftData);
+        preSpec = computeLogRtaSpectrum(selChain.preFftData, sr, selChain.preAnalyser.fftSize, N_RTA, 20, 24000, minDb, maxDb);
+      } else if (srcMode === 'pre' && audioEngine.masterPreAnalyser) {
+        audioEngine.masterPreAnalyser.getFloatFrequencyData(audioEngine.masterPreFloatFft);
+        activeSpec = computeLogRtaSpectrum(audioEngine.masterPreFloatFft, sr, audioEngine.masterPreAnalyser.fftSize, N_RTA, 20, 24000, minDb, maxDb);
+      } else if (audioEngine.masterAnalyser) {
+        audioEngine.masterAnalyser.getFloatFrequencyData(audioEngine.masterFloatFft);
+        activeSpec = computeLogRtaSpectrum(audioEngine.masterFloatFft, sr, audioEngine.masterAnalyser.fftSize, N_RTA, 20, 24000, minDb, maxDb);
+        if (audioEngine.masterPreAnalyser) {
+          audioEngine.masterPreAnalyser.getFloatFrequencyData(audioEngine.masterPreFloatFft);
+          preSpec = computeLogRtaSpectrum(audioEngine.masterPreFloatFft, sr, audioEngine.masterPreAnalyser.fftSize, N_RTA, 20, 24000, minDb, maxDb);
+        }
+      }
     }
+
+    for (let i = 0; i < N_RTA; i++) {
+      const target = activeSpec ? activeSpec[i] : 0.14 + 0.22 * Math.exp(-Math.pow((i - 22) / 18, 2));
+      const prev = smoothRtaRef.current[i] || 0;
+      const sm = target > prev ? prev + (target - prev) * 0.56 : prev * 0.85;
+      smoothRtaRef.current[i] = sm;
+
+      const tPre = preSpec ? preSpec[i] : Math.min(0.95, sm * 1.14);
+      const pPre = preRtaRef.current[i] || 0;
+      preRtaRef.current[i] = tPre > pPre ? pPre + (tPre - pPre) * 0.56 : pPre * 0.87;
+
+      if (propsRef.current.rtaHoldOn) {
+        peakHoldRef.current[i] = Math.max(sm, (peakHoldRef.current[i] || 0) * 0.993);
+      } else {
+        peakHoldRef.current[i] = sm;
+      }
+    }
+
+    const botY = padT + plotH;
+
+    // 1) Teal-Cyan Filled Real-Time Spectrum Wave (Image 3 Hero)
     ctx.save();
     ctx.beginPath();
-    const stepSamples = Math.max(1, Math.floor(waveData.length / Math.max(64, cw)));
-    let firstPt = true;
-    for (let px = 0; px <= cw; px += 2) {
-      const sIdx = Math.min(waveData.length - 1, Math.floor((px / cw) * (waveData.length - stepSamples)));
-      const sample = isRunning ? waveData[sIdx] : 0;
-      const wy = zeroY - Math.max(-1, Math.min(1, sample * 1.45)) * (ch * 0.44);
-      if (firstPt) {
-        ctx.moveTo(px, wy);
-        firstPt = false;
-      } else {
-        ctx.lineTo(px, wy);
-      }
+    ctx.moveTo(padL, botY);
+    for (let i = 0; i < N_RTA; i++) {
+      const x = padL + (i / (N_RTA - 1)) * plotW;
+      const y = botY - smoothRtaRef.current[i] * plotH;
+      ctx.lineTo(x, y);
     }
-    ctx.strokeStyle = isRunning ? '#34d399' : 'rgba(52, 211, 153, 0.35)';
-    ctx.lineWidth = isRunning ? 1.5 : 1;
+    ctx.lineTo(padL + plotW, botY);
+    ctx.closePath();
+    const specGrad = ctx.createLinearGradient(0, padT, 0, botY);
+    specGrad.addColorStop(0, 'rgba(45, 212, 191, 0.44)');
+    specGrad.addColorStop(0.55, 'rgba(20, 184, 166, 0.16)');
+    specGrad.addColorStop(1, 'rgba(6, 10, 16, 0.04)');
+    ctx.fillStyle = specGrad;
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let i = 0; i < N_RTA; i++) {
+      const x = padL + (i / (N_RTA - 1)) * plotW;
+      const y = botY - smoothRtaRef.current[i] * plotH;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = '#2dd4bf';
+    ctx.lineWidth = 1.45;
+    ctx.stroke();
+
+    // 2) Amber Peak/Pre Wave
+    ctx.beginPath();
+    for (let i = 0; i < N_RTA; i++) {
+      const x = padL + (i / (N_RTA - 1)) * plotW;
+      const y = botY - (propsRef.current.rtaHoldOn ? preRtaRef.current[i] : smoothRtaRef.current[i]) * plotH;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 1.25;
     ctx.stroke();
     ctx.restore();
 
-    bands.forEach((b, idx) => {
-      const x = xFromFreq(b.freq);
-      const y = yFromDb(b.gain);
-      const active = idx === selIdx;
-      if (b.halo || active) {
+    // 3) P1..P5 Room EQ Overlay Bell Curves
+    const { geqBands: gBands, geqActive: gActive, targetCurve: tCurve } = propsRef.current;
+    if (propsRef.current.showBandsOverlay) {
+      ROOM_SPOTS.forEach((sp, sIdx) => {
+        const eqIdx = Math.min(30, Math.max(0, Math.round((Math.log10(sp.freq / 20) / 3) * 30)));
+        const bandGain = gBands[eqIdx] || 0;
+        ctx.save();
         ctx.beginPath();
-        ctx.arc(x, y, active ? 10 : 7.5, 0, Math.PI * 2);
-        ctx.strokeStyle = b.color;
-        ctx.lineWidth = 1.4;
+        for (let px = 0; px <= plotW; px += 4) {
+          const f = 20 * Math.pow(24000 / 20, px / plotW);
+          const oct = Math.log2(f / sp.freq);
+          const db = computeRoomTargetDb(f, tCurve) + bandGain * Math.exp(-oct * oct * 2.2);
+          const y = yFromDb(db);
+          if (px === 0) ctx.moveTo(padL + px, y);
+          else ctx.lineTo(padL + px, y);
+        }
+        ctx.strokeStyle = sp.color;
+        ctx.globalAlpha = sIdx === propsRef.current.activeSpotIdx ? 0.9 : 0.45;
+        ctx.lineWidth = sIdx === propsRef.current.activeSpotIdx ? 1.8 : 1;
         ctx.stroke();
+        ctx.restore();
+      });
+    }
+
+    // 4) Glowing White/Cyan ROOM AVG / TARGET curve
+    ctx.save();
+    ctx.beginPath();
+    for (let px = 0; px <= plotW; px += 3) {
+      const f = 20 * Math.pow(24000 / 20, px / plotW);
+      let eqSum = 0;
+      if (gActive) {
+        const pos = (Math.log10(Math.max(20, Math.min(20000, f))) / 3) * 30;
+        const i0 = Math.max(0, Math.min(30, Math.floor(pos)));
+        const i1 = Math.max(0, Math.min(30, Math.ceil(pos)));
+        const frac = pos - i0;
+        eqSum = (gBands[i0] || 0) * (1 - frac) + (gBands[i1] || 0) * frac;
       }
-      ctx.beginPath();
-      ctx.arc(x, y, active ? 5 : 4, 0, Math.PI * 2);
-      ctx.fillStyle = b.color;
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-    });
+      const y = yFromDb(computeRoomTargetDb(f, tCurve) + eqSum * 0.45);
+      if (px === 0) ctx.moveTo(padL + px, y);
+      else ctx.lineTo(padL + px, y);
+    }
+    ctx.strokeStyle = '#f8fafc';
+    ctx.shadowColor = '#38bdf8';
+    ctx.shadowBlur = 7;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
+    ctx.font = '700 6px monospace';
+    ctx.fillText('ROOM AVG / TARGET', padL + 4, yFromDb(-30) - 3);
+
+    // 5) Spot Cursor Crosshair + Pill Tag
+    const sFreq = propsRef.current.spotFreqHz;
+    const sx = xFromFreq(sFreq);
+    const sIdx = Math.max(0, Math.min(N_RTA - 1, Math.round(((Math.log10(Math.max(20, Math.min(24000, sFreq))) - Math.log10(20)) / Math.log10(24000 / 20)) * (N_RTA - 1))));
+    const sNorm = smoothRtaRef.current[sIdx] || 0.28;
+    const sDb = minDb + sNorm * (maxDb - minDb);
+    const sy = botY - sNorm * plotH;
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.65)';
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(sx, padT);
+    ctx.lineTo(sx, botY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.beginPath();
+    ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#2dd4bf';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    const lbl = `${sFreq >= 1000 ? `${(sFreq / 1000).toFixed(1)} kHz` : `${sFreq.toFixed(1)} Hz`} / ${sDb.toFixed(1)} dBFS`;
+    ctx.font = '800 7.5px monospace';
+    const bw = ctx.measureText(lbl).width + 10;
+    const bx = Math.min(cw - padR - bw, sx + 6);
+    const by = Math.max(padT + 2, sy - 18);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = '#475569';
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, 13, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(lbl, bx + 5, by + 9);
+    ctx.restore();
   };
 
-  const drawBottomEq = () => {
-    const cvs = bottomCanvasRef.current;
+  // PANEL 2: 4-BAND INPUT CHANNEL EQ (Image 3 Bottom-Center)
+  const drawPanel2Eq4 = () => {
+    const cvs = panel2Eq4CanvasRef.current;
+    if (!cvs) return;
+    const rect = cvs.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.floor(rect.width * dpr);
+    const h = Math.floor(rect.height * dpr);
+    if (cvs.width !== w || cvs.height !== h) {
+      cvs.width = w;
+      cvs.height = h;
+    }
+    const ctx = cvs.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const cw = rect.width;
+    const ch = rect.height;
+
+    ctx.fillStyle = '#060a10';
+    ctx.fillRect(0, 0, cw, ch);
+
+    const padL = 24;
+    const padR = 8;
+    const padT = 8;
+    const padB = 13;
+    const plotW = cw - padL - padR;
+    const plotH = ch - padT - padB;
+    const xFromFreq = (f: number) =>
+      padL + ((Math.log10(Math.max(20, Math.min(20000, f))) - Math.log10(20)) / 3) * plotW;
+    const yFromDb = (db: number) => padT + ((15 - Math.max(-15, Math.min(15, db))) / 30) * plotH;
+
+    // dB & freq grid
+    [10, 5, 0, -5, -10].forEach((db) => {
+      const y = yFromDb(db);
+      ctx.strokeStyle = db === 0 ? 'rgba(148,163,184,0.3)' : 'rgba(148,163,184,0.08)';
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(cw - padR, y);
+      ctx.stroke();
+      if (db !== 5 && db !== -5) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '600 6.5px monospace';
+        ctx.fillText(`${db > 0 ? '+' : ''}${db}`, 2, y + 2);
+      }
+    });
+
+    [30, 100, 500, 2000, 5000, 10000].forEach((f) => {
+      const x = xFromFreq(f);
+      ctx.strokeStyle = 'rgba(148,163,184,0.08)';
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, ch - padB);
+      ctx.stroke();
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 6.5px monospace';
+      ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x - 6, ch - 2);
+    });
+
+    // Live RTA BG spectrum behind 4-Band Channel EQ
+    const { showBottomRta: showRta, selectedChannel: selCh, selected4Idx: sel4 } = propsRef.current;
+    if (showRta && audioEngine.isAudioRunning) {
+      const selChain = audioEngine.chains.get(selCh.id);
+      const N = 48;
+      if (selChain) {
+        selChain.analyser.getFloatFrequencyData(selChain.postFloatFft);
+        const spec = computeLogRtaSpectrum(selChain.postFloatFft, audioEngine.sampleRate, selChain.analyser.fftSize, N);
+        const botY = ch - padB;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(padL, botY);
+        for (let i = 0; i < N; i++) {
+          const x = padL + (i / (N - 1)) * plotW;
+          const y = botY - (spec[i] || 0) * plotH * 0.85;
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(padL + plotW, botY);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Smooth translucent cyan 4-band response curve
+    const bArr = EQ4_KEYS.map((k) => selCh.eqBands[k]);
+    const zeroY = yFromDb(0);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(padL, zeroY);
+    for (let px = 0; px <= plotW; px += 2) {
+      const f = 20 * Math.pow(10, (px / plotW) * 3);
+      let db = 0;
+      if (selCh.hpfOn && f < selCh.hpfFreq) {
+        db -= Math.min(14, Math.log2(selCh.hpfFreq / Math.max(20, f)) * 7);
+      }
+      bArr.forEach((b) => {
+        const oct = Math.log2(f / Math.max(20, b.freq));
+        db += b.gain * Math.exp(-oct * oct * 1.45);
+      });
+      ctx.lineTo(padL + px, yFromDb(db));
+    }
+    ctx.lineTo(padL + plotW, zeroY);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let px = 0; px <= plotW; px += 2) {
+      const f = 20 * Math.pow(10, (px / plotW) * 3);
+      let db = 0;
+      if (selCh.hpfOn && f < selCh.hpfFreq) {
+        db -= Math.min(14, Math.log2(selCh.hpfFreq / Math.max(20, f)) * 7);
+      }
+      bArr.forEach((b) => {
+        const oct = Math.log2(f / Math.max(20, b.freq));
+        db += b.gain * Math.exp(-oct * oct * 1.45);
+      });
+      const y = yFromDb(db);
+      if (px === 0) ctx.moveTo(padL + px, y);
+      else ctx.lineTo(padL + px, y);
+    }
+    ctx.strokeStyle = selCh.eqOn ? '#38bdf8' : '#64748b';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // 4 Numbered Circular Nodes (1..4) matching Image 3 Panel 2
+    const nodeColors = ['#38bdf8', '#fb923c', '#facc15', '#38bdf8'];
+    bArr.forEach((b, idx) => {
+      const x = xFromFreq(b.freq);
+      const y = yFromDb(b.gain);
+      const isSel = idx === sel4;
+      ctx.beginPath();
+      ctx.arc(x, y, isSel ? 9 : 7.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#090f18';
+      ctx.fill();
+      ctx.lineWidth = isSel ? 2.2 : 1.6;
+      ctx.strokeStyle = nodeColors[idx];
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '800 7.5px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(idx + 1), x, y + 0.5);
+    });
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+  };
+
+  // PANEL 3: 15-BAND MASTER MATRIX EQ (Image 3 Bottom-Right)
+  const drawBottom15Or31Eq = () => {
+    const cvs = bottom15CanvasRef.current;
     if (!cvs) return;
     const rect = cvs.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
@@ -420,7 +663,46 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     ctx.fillStyle = '#06080d';
     ctx.fillRect(0, 0, cw, ch);
 
-    if (propsRef.current.bottomEqMode === 'geq31') {
+    const { showBottomRta: showRta, bottomRightMode: eqMode, selectedChannel: curSelCh } = propsRef.current;
+    if (showRta && audioEngine.isAudioRunning) {
+      const N_BOT = 64;
+      const sr = audioEngine.sampleRate;
+      const selChain = audioEngine.chains.get(curSelCh.id);
+      let rawSpec: number[] | null = null;
+      if (eqMode === 'ch15' && selChain) {
+        selChain.analyser.getFloatFrequencyData(selChain.postFloatFft);
+        rawSpec = computeLogRtaSpectrum(selChain.postFloatFft, sr, selChain.analyser.fftSize, N_BOT);
+      } else if (audioEngine.masterAnalyser) {
+        audioEngine.masterAnalyser.getFloatFrequencyData(audioEngine.masterFloatFft);
+        rawSpec = computeLogRtaSpectrum(audioEngine.masterFloatFft, sr, audioEngine.masterAnalyser.fftSize, N_BOT);
+      }
+      if (rawSpec) {
+        const botY = ch - 13;
+        const maxH = (ch - 18) * 0.88;
+        const pts: { x: number; y: number }[] = [];
+        for (let i = 0; i < N_BOT; i++) {
+          const t = rawSpec[i] || 0;
+          const p = bottomRtaRef.current[i] || 0;
+          const sm = t > p ? p + (t - p) * 0.55 : p * 0.84;
+          bottomRtaRef.current[i] = sm;
+          pts.push({ x: ((i + 0.5) / N_BOT) * cw, y: botY - sm * maxH });
+        }
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(0, botY);
+        for (let i = 0; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.lineTo(cw, botY);
+        ctx.closePath();
+        const rtaBgGrad = ctx.createLinearGradient(0, botY - maxH, 0, botY);
+        rtaBgGrad.addColorStop(0, 'rgba(56, 189, 248, 0.3)');
+        rtaBgGrad.addColorStop(1, 'rgba(56, 189, 248, 0.03)');
+        ctx.fillStyle = rtaBgGrad;
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    if (eqMode === 'geq31') {
       const { geqBands: bands, geqActive: active } = propsRef.current;
       const midY = ch * 0.48;
       ctx.strokeStyle = 'rgba(148,163,184,0.28)';
@@ -428,7 +710,6 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       ctx.moveTo(0, midY);
       ctx.lineTo(cw, midY);
       ctx.stroke();
-
       const stepX = cw / 31;
       const pts: { x: number; y: number }[] = [];
       for (let i = 0; i < 31; i++) {
@@ -436,64 +717,50 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
         const x = i * stepX + stepX / 2;
         const y = midY - (db / 15) * (ch * 0.36);
         pts.push({ x, y });
-        ctx.fillStyle = active
-          ? GEQ_RAINBOW_COLORS[Math.min(GEQ_RAINBOW_COLORS.length - 1, Math.floor((i / 31) * GEQ_RAINBOW_COLORS.length))]
-          : '#475569';
-        if (db !== 0) {
-          const top = Math.min(midY, y);
-          const barH = Math.max(2, Math.abs(y - midY));
-          ctx.globalAlpha = 0.35;
-          ctx.fillRect(x - stepX * 0.28, top, stepX * 0.56, barH);
-          ctx.globalAlpha = 1;
-        }
-        if (i % 2 === 0) {
+        if (i % 3 === 0) {
           ctx.fillStyle = '#94a3b8';
-          ctx.font = '700 7px monospace';
-          ctx.fillText(GEQ_31_LABELS[i], x - 6, ch - 3);
+          ctx.font = '700 6.5px monospace';
+          ctx.fillText(GEQ_31_LABELS[i], x - 5, ch - 2);
         }
       }
       ctx.beginPath();
       pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
       ctx.strokeStyle = active ? '#38bdf8' : '#64748b';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.8;
       ctx.stroke();
       pts.forEach((p, i) => {
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 2.8, 0, Math.PI * 2);
         ctx.fillStyle = GEQ_RAINBOW_COLORS[Math.min(GEQ_RAINBOW_COLORS.length - 1, Math.floor((i / 31) * GEQ_RAINBOW_COLORS.length))];
         ctx.fill();
       });
       return;
     }
 
-    // Image 1 Style: Full-Width 15-Node Rainbow Per-Channel Parametric EQ
-    const { selectedChannel: selCh, selected15Idx: selNodeIdx } = propsRef.current;
-    const gains = selCh.eq15Gains && selCh.eq15Gains.length === 15 ? selCh.eq15Gains : new Array(15).fill(0);
-    const padLeft = 32;
-    const padRight = 14;
-    const padTop = 10;
-    const padBot = 14;
+    // 15-Node Rainbow Matrix / Channel EQ
+    const { selected15Idx: selNodeIdx } = propsRef.current;
+    const gains = curSelCh.eq15Gains && curSelCh.eq15Gains.length === 15 ? curSelCh.eq15Gains : new Array(15).fill(0);
+    const padLeft = 26;
+    const padRight = 10;
+    const padTop = 8;
+    const padBot = 13;
     const plotW = cw - padLeft - padRight;
     const plotH = ch - padTop - padBot;
-
-    const yFromDb = (db: number) => padTop + ((8 - db) / 28) * plotH; // +8dB top to -20dB bottom
+    const yFromDb = (db: number) => padTop + ((8 - db) / 28) * plotH;
     const xForNode = (i: number) => padLeft + ((i + 0.35) / 15.2) * plotW;
 
-    // dB Grid (6dB, 0dB, -6dB, -12dB, -18dB)
     [6, 0, -6, -12, -18].forEach((db) => {
       const y = yFromDb(db);
-      ctx.strokeStyle = db === 0 ? 'rgba(148,163,184,0.28)' : 'rgba(148,163,184,0.1)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = db === 0 ? 'rgba(148,163,184,0.3)' : 'rgba(148,163,184,0.09)';
       ctx.beginPath();
       ctx.moveTo(padLeft, y);
       ctx.lineTo(cw - padRight, y);
       ctx.stroke();
       ctx.fillStyle = '#94a3b8';
-      ctx.font = '700 7.5px monospace';
-      ctx.fillText(`${db}dB`, 3, y + 2.5);
+      ctx.font = '600 6.5px monospace';
+      ctx.fillText(`${db}`, 2, y + 2);
     });
 
-    // Vertical grid lines & freq labels
     CH_15_EQ_FREQS.forEach((f, idx) => {
       const x = xForNode(idx);
       ctx.strokeStyle = 'rgba(148,163,184,0.08)';
@@ -501,15 +768,13 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       ctx.moveTo(x, padTop);
       ctx.lineTo(x, ch - padBot);
       ctx.stroke();
-      if (idx % 2 === 0 || f >= 5000) {
+      if (idx % 2 === 0 || idx === 14) {
         ctx.fillStyle = '#94a3b8';
-        ctx.font = '700 7px monospace';
-        const lbl = f >= 1000 ? `${f / 1000}kHz` : `${f}`;
-        ctx.fillText(lbl, x - 9, ch - 3);
+        ctx.font = '600 6.5px monospace';
+        ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x - 6, ch - 2);
       }
     });
 
-    // Bright green smooth spline curve (Image 1)
     const pts = gains.map((g, idx) => ({ x: xForNode(idx), y: yFromDb(g) }));
     ctx.save();
     ctx.beginPath();
@@ -523,33 +788,28 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     const last = pts[pts.length - 1];
     ctx.lineTo(last.x, last.y);
     ctx.lineTo(cw - padRight, yFromDb(gains[14]));
-    ctx.strokeStyle = selCh.eqOn ? '#4ade80' : '#64748b';
-    ctx.lineWidth = 2.2;
-    if (selCh.eqOn) {
-      ctx.shadowColor = '#22c55e';
-      ctx.shadowBlur = 7;
-    }
+    ctx.strokeStyle = curSelCh.eqOn ? '#2dd4bf' : '#64748b';
+    ctx.lineWidth = 1.8;
     ctx.stroke();
     ctx.restore();
 
-    // 15 Glowing Rainbow Circular Numbered Nodes (1..15)
     pts.forEach((p, idx) => {
       const col = CH_15_NODE_COLORS[idx];
       const isSel = idx === selNodeIdx;
       ctx.save();
       ctx.beginPath();
-      ctx.arc(p.x, p.y, isSel ? 8.5 : 7, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, isSel ? 8 : 6.8, 0, Math.PI * 2);
       ctx.fillStyle = '#090d14';
       ctx.fill();
-      ctx.lineWidth = isSel ? 2.4 : 1.8;
+      ctx.lineWidth = isSel ? 2.2 : 1.7;
       ctx.strokeStyle = col;
       ctx.shadowColor = col;
-      ctx.shadowBlur = isSel ? 10 : 5;
+      ctx.shadowBlur = isSel ? 8 : 4;
       ctx.stroke();
       ctx.restore();
 
       ctx.fillStyle = '#f8fafc';
-      ctx.font = '800 7.5px monospace';
+      ctx.font = '800 7px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(idx + 1), p.x, p.y + 0.5);
@@ -560,63 +820,125 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
 
   useEffect(() => {
     drawProQ();
-    drawBottomEq();
-  }, [proQBands, selectedProQIdx, selectedChannel, geqBands, geqActive, topRightMode, bottomEqMode, selected15Idx]);
+    drawPanel2Eq4();
+    drawBottom15Or31Eq();
+  }, [
+    proQBands,
+    selectedProQIdx,
+    selectedChannel,
+    geqBands,
+    geqActive,
+    topRightMode,
+    rtaSource,
+    targetCurve,
+    showProblems,
+    showBandsOverlay,
+    activeSpotIdx,
+    spotFreqHz,
+    rtaHoldOn,
+    showBottomRta,
+    bottomRightMode,
+    selected4Idx,
+    selected15Idx,
+  ]);
 
   useEffect(() => {
     registerTick((info) => {
       if (tpRef.current) tpRef.current.textContent = info.tpDb;
       if (lufsRef.current) lufsRef.current.textContent = info.lufsStr;
-      bridgeBarRefs.current.forEach((el, chId) => {
-        const lvl = info.chLevels.get(chId) ?? 0;
-        el.style.height = `${Math.max(4, Math.min(100, Math.round(lvl)))}%`;
-      });
+      const mLvl = Math.max(4, Math.min(100, Math.round(info.masterLevelPct)));
+      if (homeLevelLRef.current) homeLevelLRef.current.style.height = `${mLvl}%`;
+      if (homeLevelRRef.current) homeLevelRRef.current.style.height = `${Math.max(4, mLvl - 2)}%`;
+      if (homePeakRef.current) homePeakRef.current.textContent = info.tpDb.replace(' dBTP', '');
+      if (homeRmsRef.current) homeRmsRef.current.textContent = info.lufsStr;
       drawProQ();
-      drawBottomEq();
+      drawPanel2Eq4();
+      drawBottom15Or31Eq();
     });
     return () => registerTick(null);
   }, [registerTick]);
 
-  const bridgeChannels = channels.filter((c) => (c.id >= 1 && c.id <= 16) || (c.id >= 33 && c.id <= 36) || c.isMaster);
-
   const handleProQPointer = (e: React.PointerEvent<HTMLCanvasElement>, isDown: boolean) => {
-    if (topRightMode !== 'proq_rta') return;
+    if (topRightMode !== 'room_rta') return;
     const cvs = proqCanvasRef.current;
     if (!cvs) return;
     const rect = cvs.getBoundingClientRect();
-    const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-    const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
-    const freq = Math.max(20, Math.min(20000, 20 * Math.pow(10, (x / rect.width) * 3)));
-    const gain = Math.max(-15, Math.min(15, ((rect.height * 0.5 - y) / (rect.height * 0.42)) * 18));
-
+    const padL = 34;
+    const padR = 8;
+    const padT = 13;
+    const padB = 13;
+    const plotW = Math.max(20, rect.width - padL - padR);
+    const plotH = Math.max(20, rect.height - padT - padB);
+    const px = Math.max(0, Math.min(plotW, e.clientX - rect.left - padL));
+    const py = Math.max(0, Math.min(plotH, e.clientY - rect.top - padT));
+    const freq = Math.max(20, Math.min(20000, 20 * Math.pow(24000 / 20, px / plotW)));
+    const gain = Math.max(-15, Math.min(15, (0.5 - py / plotH) * 24));
     if (isDown) {
+      dragProQRef.current = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
       let closestIdx = selectedProQIdx;
       let bestDist = 1e9;
       proQBands.forEach((b, idx) => {
-        const bx = ((Math.log10(b.freq) - Math.log10(20)) / 3) * rect.width;
-        const by = rect.height * 0.5 - (b.gain / 18) * (rect.height * 0.42);
-        const d = Math.hypot(bx - x, by - y);
+        const bx = ((Math.log10(b.freq) - Math.log10(20)) / 3) * plotW;
+        const d = Math.abs(bx - px);
         if (d < bestDist) {
           bestDist = d;
           closestIdx = idx;
         }
       });
       onSelectProQBand(closestIdx);
-      dragProQRef.current = true;
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } else if (dragProQRef.current) {
+    }
+    if (isDown || dragProQRef.current) {
+      setSpotFreqHz(Number(freq.toFixed(1)));
       onUpdateProQBand(selectedProQIdx, { freq, gain });
     }
   };
 
+  const handlePanel2Pointer = (e: React.PointerEvent<HTMLCanvasElement>, isDown: boolean) => {
+    const cvs = panel2Eq4CanvasRef.current;
+    if (!cvs) return;
+    const rect = cvs.getBoundingClientRect();
+    const padL = 24;
+    const padR = 8;
+    const padT = 8;
+    const padB = 13;
+    const plotW = Math.max(20, rect.width - padL - padR);
+    const plotH = Math.max(20, rect.height - padT - padB);
+    const px = Math.max(0, Math.min(plotW, e.clientX - rect.left - padL));
+    const py = Math.max(0, Math.min(plotH, e.clientY - rect.top - padT));
+    const freq = Math.max(25, Math.min(18000, Math.round(20 * Math.pow(10, (px / plotW) * 3))));
+    const gain = Math.max(-15, Math.min(15, Math.round((15 - (py / plotH) * 30) * 2) / 2));
+
+    if (isDown) {
+      let bestIdx = 0;
+      let bestDist = 1e9;
+      EQ4_KEYS.forEach((k, idx) => {
+        const b = selectedChannel.eqBands[k];
+        const bx = ((Math.log10(Math.max(20, b.freq)) - Math.log10(20)) / 3) * plotW;
+        const by = ((15 - b.gain) / 30) * plotH;
+        const d = Math.hypot(bx - px, by - py);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = idx;
+        }
+      });
+      drag4IdxRef.current = bestIdx;
+      setSelected4Idx(bestIdx);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      onUpdateEqBand(EQ4_KEYS[bestIdx], freq, gain);
+    } else if (drag4IdxRef.current !== null) {
+      onUpdateEqBand(EQ4_KEYS[drag4IdxRef.current], freq, gain);
+    }
+  };
+
   const handleBottomPointer = (e: React.PointerEvent<HTMLCanvasElement>, isDown: boolean) => {
-    const cvs = bottomCanvasRef.current;
+    const cvs = bottom15CanvasRef.current;
     if (!cvs) return;
     const rect = cvs.getBoundingClientRect();
     const x = Math.max(0, Math.min(rect.width - 1, e.clientX - rect.left));
     const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
 
-    if (bottomEqMode === 'geq31') {
+    if (bottomRightMode === 'geq31') {
       if (isDown) {
         dragGeqRef.current = true;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -631,14 +953,12 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       return;
     }
 
-    // 15-node Per-Channel EQ interaction
-    const padLeft = 32;
-    const padRight = 14;
-    const padTop = 10;
-    const padBot = 14;
+    const padLeft = 26;
+    const padRight = 10;
+    const padTop = 8;
+    const padBot = 13;
     const plotW = Math.max(20, rect.width - padLeft - padRight);
     const plotH = Math.max(20, rect.height - padTop - padBot);
-
     const dbRaw = 8 - ((y - padTop) / plotH) * 28;
     const db = Math.max(-18, Math.min(6, Math.round(dbRaw * 2) / 2));
 
@@ -665,71 +985,87 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const cur15Gain = (selectedChannel.eq15Gains && selectedChannel.eq15Gains[selected15Idx]) ?? 0;
 
   return (
-    <div className="meters-dash-grid">
-      <div className="meters-dash-row-top">
-        {/* Top-Left: Channel & Bus Meter Bridge */}
-        <div className="studio-lcd-panel">
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[8.5px] font-extrabold text-amber-300 uppercase">
-              Meter Bridge
-            </span>
-            <span className="text-[7.5px] font-mono-tech text-slate-400">
-              CH01-16 • FX • LR
-            </span>
-          </div>
-          <div className="flex-1 min-h-0 flex items-end gap-[2px] bg-[#04060a] border border-slate-800/80 rounded p-1">
-            {bridgeChannels.map((c) => (
+    <div className="meters-home-shell">
+      {/* FULL-WIDTH MAIN LCD: Hero Room EQ / Live RTA (Top) + Split Panel 2 & Panel 3 (Bottom) */}
+      <div className="meters-home-right-col">
+        {/* Top Hero Room EQ / Real-Time RTA + Right Mini Level & Gain Rail */}
+        <div className="studio-lcd-panel flex-1 min-h-0">
+          <div className="flex items-center justify-between gap-1 mb-0.5 flex-wrap">
+            <div className="flex items-center gap-1 flex-wrap">
               <button
-                key={c.id}
                 type="button"
-                onClick={() => onSelectChannel(c.id)}
-                title={`${c.code} ${c.name}`}
-                aria-label={`Select meter ${c.code} ${c.name}`}
-                className={`flex-1 h-full flex flex-col justify-end items-center rounded-sm p-0.5 cursor-pointer ${c.id === selectedChannel.id ? 'bg-sky-900/40 ring-1 ring-sky-400/60' : 'hover:bg-slate-800/40'}`}
+                onClick={() => setShowProblems((v) => !v)}
+                aria-pressed={showProblems}
+                className={`px-1.5 py-0.5 rounded border text-[6.5px] font-bold ${
+                  showProblems ? 'bg-[#172230] border-amber-400/70 text-amber-300' : 'bg-[#0b1018] border-slate-800 text-slate-400'
+                }`}
               >
-                <div className="w-full flex-1 bg-black/80 rounded-sm overflow-hidden flex flex-col justify-end">
-                  <div
-                    ref={(el) => {
-                      if (el) bridgeBarRefs.current.set(c.id, el);
-                      else bridgeBarRefs.current.delete(c.id);
-                    }}
-                    className="w-full bg-gradient-to-t from-emerald-500 via-yellow-400 to-red-500"
-                    style={{ height: '8%' }}
-                  />
-                </div>
-                <span className="text-[5.5px] font-mono-tech text-slate-400 mt-0.5 leading-none">
-                  {c.isMaster ? 'LR' : c.id <= 16 ? c.id : c.code.replace('FX', 'F')}
-                </span>
+                Problems
               </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Top-Right: Upgraded Pro-Q RTA -> Impulse Response (LIN) & Phase (Ảnh 3) + Pro-Q RTA toggle */}
-        <div className="studio-lcd-panel">
-          <div className="flex items-center justify-between mb-1 gap-1">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-[8.5px] font-extrabold text-emerald-300 uppercase truncate">
-                {topRightMode === 'ir_phase' ? 'PRO-Q RTA • IR & PHA' : 'Pro-Q RTA • Master Wave'}
-              </span>
               <button
                 type="button"
-                onClick={() => setTopRightMode('ir_phase')}
-                aria-pressed={topRightMode === 'ir_phase'}
+                onClick={() => setShowBandsOverlay((v) => !v)}
+                aria-pressed={showBandsOverlay}
+                className={`px-1.5 py-0.5 rounded border text-[6.5px] font-bold ${
+                  showBandsOverlay ? 'bg-[#172230] border-teal-400/70 text-teal-300' : 'bg-[#0b1018] border-slate-800 text-slate-400'
+                }`}
+              >
+                Band
+              </button>
+              <select
+                aria-label="Home Target Curve"
+                value={targetCurve}
+                onChange={(e) => setTargetCurve(e.target.value as RoomTargetCurve)}
+                className="bg-[#0e1722] border border-teal-500/40 rounded px-1.5 py-0.5 text-[6.5px] font-extrabold text-teal-300"
+              >
+                <option value="live">TARGET | Live</option>
+                <option value="harman">TARGET | Harman</option>
+                <option value="warm">TARGET | Warm</option>
+                <option value="flat">TARGET | Flat</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => setRtaSource((s) => (s === 'post' ? 'pre' : s === 'pre' ? 'ch' : 'post'))}
+                className="hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold text-sky-300"
+              >
+                {rtaSource === 'ch' ? `CH:${selectedChannel.code}` : `LR:${rtaSource.toUpperCase()}`}
+              </button>
+              <div className="hidden md:flex items-center gap-0.5">
+                {ROOM_SPOTS.map((sp, idx) => (
+                  <button
+                    key={sp.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveSpotIdx(idx);
+                      setSpotFreqHz(sp.freq);
+                    }}
+                    className={`flex items-center gap-0.5 px-1 py-0.5 rounded text-[6px] font-extrabold ${
+                      activeSpotIdx === idx ? 'bg-slate-800 text-white' : 'text-slate-400'
+                    }`}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-sm inline-block" style={{ backgroundColor: sp.color }} />
+                    <span>{sp.id}</span>
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setTopRightMode((m) => (m === 'room_rta' ? 'ir_phase' : 'room_rta'))}
                 className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold ${topRightMode === 'ir_phase' ? 'active-green' : ''}`}
               >
-                IR / PHASE
+                {topRightMode === 'ir_phase' ? 'RTA' : 'IR/PHA'}
               </button>
               <button
                 type="button"
-                onClick={() => setTopRightMode('proq_rta')}
-                aria-pressed={topRightMode === 'proq_rta'}
-                className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold ${topRightMode === 'proq_rta' ? 'active-blue' : ''}`}
+                onClick={() => setRtaHoldOn((v) => !v)}
+                aria-pressed={rtaHoldOn}
+                className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold ${rtaHoldOn ? 'active-yellow' : ''}`}
               >
-                RTA WAVE
+                HOLD
               </button>
             </div>
-            <div className="flex items-center gap-2 text-[7.5px] font-mono-tech shrink-0">
+
+            <div className="flex items-center gap-2 text-[7px] font-mono-tech shrink-0">
               <span className="text-emerald-300">
                 TP: <span ref={tpRef}>-14.2 dBTP</span>
               </span>
@@ -738,88 +1074,167 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
               </span>
             </div>
           </div>
-          <canvas
-            ref={proqCanvasRef}
-            data-testid="proq-canvas"
-            className="w-full flex-1 min-h-0 rounded border border-slate-800 cursor-crosshair"
-            onPointerDown={(e) => handleProQPointer(e, true)}
-            onPointerMove={(e) => handleProQPointer(e, false)}
-            onPointerUp={() => {
-              dragProQRef.current = false;
-            }}
-            onWheel={(e) => {
-              if (topRightMode !== 'proq_rta') return;
-              e.preventDefault();
-              const cur = proQBands[selectedProQIdx];
-              if (!cur) return;
-              const nextQ = Math.max(0.4, Math.min(12, cur.q + (e.deltaY < 0 ? 0.25 : -0.25)));
-              onUpdateProQBand(selectedProQIdx, { q: nextQ });
-            }}
-          />
-        </div>
-      </div>
 
-      {/* Bottom Full-Width Row: Stretched Per-Channel 15-Node EQ (Ảnh 1) / 31-Band Master GEQ */}
-      <div className="meters-dash-row-bot">
-        <div className="studio-lcd-panel">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-            <div className="flex items-center gap-2">
-              <span className="text-[8.5px] font-extrabold text-emerald-300 uppercase">
-                {bottomEqMode === 'ch15'
-                  ? `EQ 15-BAND • ${selectedChannel.code} (${selectedChannel.name})`
-                  : '31-Band Master GEQ'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setBottomEqMode('ch15')}
-                aria-pressed={bottomEqMode === 'ch15'}
-                className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold ${bottomEqMode === 'ch15' ? 'active-green' : ''}`}
-              >
-                CH EQ (15-NODE)
-              </button>
-              <button
-                type="button"
-                onClick={() => setBottomEqMode('geq31')}
-                aria-pressed={bottomEqMode === 'geq31'}
-                className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold ${bottomEqMode === 'geq31' ? 'active-blue' : ''}`}
-              >
-                31-BAND MASTER GEQ
-              </button>
-            </div>
+          <div className="flex-1 min-h-0 flex gap-1.5">
+            <canvas
+              ref={proqCanvasRef}
+              data-testid="proq-canvas"
+              className="flex-1 min-w-0 h-full rounded border border-slate-800 cursor-crosshair"
+              onPointerDown={(e) => handleProQPointer(e, true)}
+              onPointerMove={(e) => handleProQPointer(e, false)}
+              onPointerUp={() => {
+                dragProQRef.current = false;
+              }}
+              onWheel={(e) => {
+                if (topRightMode !== 'room_rta') return;
+                e.preventDefault();
+                const cur = proQBands[selectedProQIdx];
+                if (!cur) return;
+                onUpdateProQBand(selectedProQIdx, { q: Math.max(0.4, Math.min(12, cur.q + (e.deltaY < 0 ? 0.25 : -0.25))) });
+              }}
+            />
 
-            <div className="flex items-center gap-2 text-[7px] font-mono-tech">
-              {bottomEqMode === 'ch15' ? (
-                <>
-                  <span className="text-amber-300 font-bold">
-                    NODE {selected15Idx + 1}: {formatHzCompact(CH_15_EQ_FREQS[selected15Idx])}Hz ({cur15Gain >= 0 ? '+' : ''}
-                    {cur15Gain.toFixed(1)}dB)
-                  </span>
+            {/* Right-edge Compact LEVEL L/R + Mic Gain Strip matching Image 3 */}
+            <div className="w-[96px] shrink-0 bg-[#060a10] border border-slate-800 rounded p-1 flex flex-col justify-between">
+              <div className="text-[6.5px] font-extrabold text-slate-300 text-center tracking-wider">
+                LEVEL L / R
+              </div>
+              <div className="flex items-center justify-around flex-1 my-0.5 px-1">
+                <div className="flex items-center gap-1 h-full">
+                  <div className="w-2 h-full bg-black border border-slate-800 rounded-sm overflow-hidden flex flex-col justify-end">
+                    <div ref={homeLevelLRef} className="w-full bg-gradient-to-t from-teal-500 via-cyan-300 to-amber-400" style={{ height: '30%' }} />
+                  </div>
+                  <div className="w-2 h-full bg-black border border-slate-800 rounded-sm overflow-hidden flex flex-col justify-end">
+                    <div ref={homeLevelRRef} className="w-full bg-gradient-to-t from-teal-500 via-cyan-300 to-amber-400" style={{ height: '28%' }} />
+                  </div>
+                </div>
+                <div className="flex flex-col items-center h-full justify-between">
                   <button
                     type="button"
-                    onClick={() => onResetCh15Flat(selectedChannel.id)}
-                    className="hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold text-rose-300"
+                    onClick={() =>
+                      onUpdateChannel &&
+                      onUpdateChannel(selectedChannel.id, { phantom48v: !selectedChannel.phantom48v })
+                    }
+                    className={`px-1 rounded text-[5.5px] font-extrabold border ${
+                      selectedChannel.phantom48v
+                        ? 'bg-rose-600 border-rose-400 text-white'
+                        : 'bg-slate-800 border-slate-700 text-slate-400'
+                    }`}
                   >
-                    FLAT {selectedChannel.code}
+                    48V
                   </button>
-                </>
-              ) : (
+                  <input
+                    type="range"
+                    aria-label="Home Mic Gain"
+                    min={-12}
+                    max={40}
+                    value={selectedChannel.gain}
+                    onChange={(e) =>
+                      onUpdateChannel &&
+                      onUpdateChannel(selectedChannel.id, { gain: Number(e.target.value) })
+                    }
+                    className="h-14 w-2 accent-teal-400"
+                    style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
+                  />
+                  <span className="text-[6px] font-mono-tech text-teal-300">
+                    +{Math.round(selectedChannel.gain)}dB
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center justify-between text-[6px] font-mono-tech border-t border-slate-800 pt-0.5">
                 <span className="text-slate-400">
-                  Kéo trực tiếp để chỉnh • {geqActive ? 'ON' : 'BYPASS'}
+                  PK:<span ref={homePeakRef} className="text-slate-100 font-bold">-14.7</span>
                 </span>
-              )}
+                <span className="text-teal-300">
+                  RM:<span ref={homeRmsRef} className="font-bold">-43.8</span>
+                </span>
+              </div>
             </div>
           </div>
-          <canvas
-            ref={bottomCanvasRef}
-            data-testid="home-geq-canvas"
-            className="w-full flex-1 min-h-0 rounded border border-slate-800 cursor-crosshair"
-            onPointerDown={(e) => handleBottomPointer(e, true)}
-            onPointerMove={(e) => handleBottomPointer(e, false)}
-            onPointerUp={() => {
-              drag15IdxRef.current = null;
-              dragGeqRef.current = false;
-            }}
-          />
+        </div>
+
+        {/* Bottom Split Row: Panel 2 (4-Band Input CH EQ) + Panel 3 (15-Band Matrix/CH EQ) */}
+        <div className="meters-home-bottom-split">
+          {/* PANEL 2: 4-BAND INPUT CHANNEL EQ (Image 3 Bottom-Center) */}
+          <div className="studio-lcd-panel">
+            <div className="flex items-center justify-between gap-1 mb-0.5">
+              <span className="text-[7.5px] font-extrabold text-sky-300 uppercase truncate">
+                PANEL 2: 4-BAND INPUT CHANNEL EQ ({selectedChannel.code})
+              </span>
+              <span className="text-[6.5px] font-mono-tech text-slate-400 shrink-0">
+                Nodes 1–4 · {formatHzCompact(selectedChannel.eqBands[EQ4_KEYS[selected4Idx]].freq)}Hz{' '}
+                {selectedChannel.eqBands[EQ4_KEYS[selected4Idx]].gain >= 0 ? '+' : ''}
+                {selectedChannel.eqBands[EQ4_KEYS[selected4Idx]].gain.toFixed(1)}dB
+              </span>
+            </div>
+            <canvas
+              ref={panel2Eq4CanvasRef}
+              className="w-full flex-1 min-h-0 rounded border border-slate-800 cursor-crosshair"
+              onPointerDown={(e) => handlePanel2Pointer(e, true)}
+              onPointerMove={(e) => handlePanel2Pointer(e, false)}
+              onPointerUp={() => {
+                drag4IdxRef.current = null;
+              }}
+            />
+          </div>
+
+          {/* PANEL 3: 15-BAND MASTER MATRIX EQ (Image 3 Bottom-Right) */}
+          <div className="studio-lcd-panel">
+            <div className="flex flex-wrap items-center justify-between gap-1 mb-0.5">
+              <div className="flex items-center gap-1 min-w-0">
+                <span className="text-[7.5px] font-extrabold text-teal-300 uppercase truncate">
+                  {bottomRightMode === 'ch15'
+                    ? 'PANEL 3: 15-BAND MASTER MATRIX EQ'
+                    : '31-BAND MASTER GEQ'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setBottomRightMode((m) => (m === 'ch15' ? 'geq31' : 'ch15'))}
+                  className="hw-btn px-1 py-0.5 rounded text-[6px] font-extrabold text-sky-300"
+                >
+                  {bottomRightMode === 'ch15' ? '31-GEQ' : '15-NODE'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowBottomRta((v) => !v)}
+                  aria-pressed={showBottomRta}
+                  className={`hw-btn px-1 py-0.5 rounded text-[6px] font-extrabold ${showBottomRta ? 'active-blue' : ''}`}
+                >
+                  RTA BG
+                </button>
+              </div>
+              <div className="flex items-center gap-1 text-[6.5px] font-mono-tech">
+                {bottomRightMode === 'ch15' ? (
+                  <>
+                    <span className="text-amber-300">
+                      N{selected15Idx + 1}:{formatHzCompact(CH_15_EQ_FREQS[selected15Idx])}({cur15Gain >= 0 ? '+' : ''}
+                      {cur15Gain.toFixed(1)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onResetCh15Flat(selectedChannel.id)}
+                      className="hw-btn px-1 py-0.5 rounded text-[6px] font-extrabold text-rose-300"
+                    >
+                      FLAT
+                    </button>
+                  </>
+                ) : (
+                  <span className="text-slate-400">{geqActive ? 'ON' : 'BYPASS'}</span>
+                )}
+              </div>
+            </div>
+            <canvas
+              ref={bottom15CanvasRef}
+              data-testid="home-geq-canvas"
+              className="w-full flex-1 min-h-0 rounded border border-slate-800 cursor-crosshair"
+              onPointerDown={(e) => handleBottomPointer(e, true)}
+              onPointerMove={(e) => handleBottomPointer(e, false)}
+              onPointerUp={() => {
+                drag15IdxRef.current = null;
+                dragGeqRef.current = false;
+              }}
+            />
+          </div>
         </div>
       </div>
     </div>

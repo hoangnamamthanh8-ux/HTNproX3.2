@@ -12,6 +12,7 @@ import {
   generateSerialFromDevice,
   normalizeSerialInput,
   computeExpectedCodeForSerial,
+  verifyOfflineLicenseKey,
   getLinkPartner,
   getActiveBankLayout,
   getMuteGroupChannelIds,
@@ -23,6 +24,10 @@ import {
   applySceneWithScope,
   parseMidiCcMessage,
   encodeOscMessage,
+  decodeOscMessage,
+  computeLogRtaSpectrum,
+  computeWaveformPeakRms,
+  evaluateGateEnvelope,
 } from './dspMath';
 import { createInitialChannels } from '../data/consolePresets';
 
@@ -85,6 +90,10 @@ test('KeyGen fingerprint and license verification algorithms stay deterministic'
   const code = computeExpectedCodeForSerial(serial);
   assert.match(code, /^HTN12-2026-\d{4}-\d{4}$/);
   assert.equal(code, computeExpectedCodeForSerial(serial));
+
+  assert.equal(verifyOfflineLicenseKey(serial, '').valid, false);
+  assert.equal(verifyOfflineLicenseKey(serial, 'HTN12-2026-0000-0000').valid, false);
+  assert.equal(verifyOfflineLicenseKey(serial, code.toLowerCase()).valid, true);
 });
 
 test('bank layers, stereo link partners, and mute groups resolve properly across 63 channels', () => {
@@ -138,8 +147,12 @@ import {
   formatFxRouteBadge,
   parseAutoFxEchoParams,
   clampEchoParams,
+  evalIso226ThresholdDb,
+  findLogRtaPeak,
+  computeRoomTargetDb,
+  computeAutoRoomGeqBands,
 } from './dspMath';
-import { AUTO_FX_9_MODES } from '../data/consolePresets';
+import { AUTO_FX_9_MODES, GEQ_31_FREQS } from '../data/consolePresets';
 
 test('multi-device input and output route upserts allow simultaneous independent assignments', () => {
   let inputs = upsertMultiInputRoute([], 'usb-mic-1', { label: 'Scarlett 2i2', chId: 8, enabled: true });
@@ -221,5 +234,64 @@ test('encodeOscMessage formats 4-byte aligned OSC address, type tag, and IEEE754
   assert.ok(text.includes(',f'));
   const view = new DataView(pkt.buffer, pkt.byteOffset, pkt.byteLength);
   assert.equal(view.getFloat32(pkt.length - 4, false), 0.5);
+  const decoded = decodeOscMessage(pkt);
+  assert.ok(decoded);
+  assert.equal(decoded!.address, '/ch/01/mix/fader');
+  assert.equal(decoded!.typeTag, ',f');
+  assert.equal(decoded!.args[0], 0.5);
 });
+
+test('computeLogRtaSpectrum pools 4096-pt FFT bins into log-spaced 20Hz-20kHz bands accurately', () => {
+  const fftSize = 4096;
+  const sr = 48000;
+  const freqDb = new Float32Array(fftSize / 2).fill(-90);
+  // Inject a strong 1kHz peak (~bin 85)
+  const bin1k = Math.round((1000 / sr) * fftSize);
+  freqDb[bin1k] = -10;
+  const spectrum = computeLogRtaSpectrum(freqDb, sr, fftSize, 64);
+  assert.equal(spectrum.length, 64);
+  const idx1k = Math.floor((Math.log10(1000 / 20) / Math.log10(20000 / 20)) * 64);
+  assert.ok(spectrum[idx1k] > 0.75, `Expected 1kHz band > 0.75, got ${spectrum[idx1k]}`);
+  assert.ok(spectrum[2] < 0.05, 'Low silent band stays near 0');
+});
+
+test('computeWaveformPeakRms and evaluateGateEnvelope compute dBFS and gate hysteresis cleanly', () => {
+  const wave = new Float32Array(256).fill(0);
+  wave[10] = 0.5;
+  const stats = computeWaveformPeakRms(wave);
+  assert.ok(Math.abs(stats.peakDb - -6.02) < 0.2);
+  assert.ok(stats.rmsDb < stats.peakDb);
+
+  const openRes = evaluateGateEnvelope(-30, -40, true, 0, 1000, 140);
+  assert.equal(openRes.closed, false);
+  const holdRes = evaluateGateEnvelope(-60, -40, false, openRes.nextHoldUntilMs, 1080, 140);
+  assert.equal(holdRes.closed, false); // still in 140ms hold window
+  const closeRes = evaluateGateEnvelope(-60, -40, false, openRes.nextHoldUntilMs, 1200, 140);
+  assert.equal(closeRes.closed, true);
+});
+
+test('ISO 226 contour, log RTA peak finder, and auto room calibration produce physically coherent values', () => {
+  const iso100 = evalIso226ThresholdDb(100);
+  const iso3k = evalIso226ThresholdDb(3200);
+  assert.ok(iso100 > iso3k, 'ISO 226 should require higher SPL at 100Hz than ear-sensitive 3.2kHz');
+
+  const bands = new Array(64).fill(0.1);
+  bands[16] = 0.85;
+  const peak = findLogRtaPeak(bands, 20, 20000, -88, -6);
+  assert.equal(peak.idx, 16);
+  assert.ok(peak.freqHz > 90 && peak.freqHz < 140);
+  assert.ok(peak.db > -25);
+
+  const liveSub = computeRoomTargetDb(34, 'live');
+  const liveMid = computeRoomTargetDb(1000, 'live');
+  assert.ok(liveSub < liveMid, 'Live room curve attenuates sub-rumble notch relative to mids');
+
+  const measured = new Array(31).fill(0.65);
+  measured[7] = 0.92; // 100Hz room mode resonance
+  const eq = computeAutoRoomGeqBands(measured, GEQ_31_FREQS, 'live', 60);
+  assert.equal(eq.length, 31);
+  assert.ok(eq[7] < 0, `100Hz room mode should be cut, got ${eq[7]}`);
+});
+
+
 

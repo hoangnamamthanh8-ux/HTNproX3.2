@@ -51,24 +51,29 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 open "$DIR/HTNproX_X32_32CH_Offline.html"
 `;
 
-const guideTxt = `HTNproX X32 Vintage Console 32CH — Gói Phần Mềm Offline & Build macOS
-======================================================================
+const guideTxt = `HTNproX X32 Vintage Console 32CH — Gói Phần Mềm Offline & Build GitHub App
+===========================================================================
 
 1. CHẠY OFFLINE NGAY (KHÔNG CẦN MẠNG / KHÔNG CẦN CÀI ĐẶT):
    - Cách 1: Nhấn đúp mở file "HTNproX_X32_32CH_Offline.html" bằng Chrome, Safari hoặc Edge.
    - Cách 2 (macOS): Nhấn đúp file "MO_APP_MAC_OFFLINE.command".
 
-2. BUILD FILE CÀI ĐẶT macOS (.DMG / .APP) TRỰC TIẾP TRÊN MAC:
-   - Mở Terminal tại thư mục "HTNproX-X32-Source"
-   - Chạy:
-     npm install
-     npm install --no-save electron electron-builder
-     CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:mac
-   - File .dmg và .zip sẽ xuất hiện trong thư mục "release/".
+2. KÍCH HOẠT KEY OFFLINE (MỞ KHÓA EQ/RTA, EFFECTS & AUTO FBE):
+   - Khi mở phần mềm, bấm nút "🔒 NHẬP KEY OFFLINE" trên thanh tiêu đề LCD để xem Serial thiết bị (VD: HTNPRO-2026-XXXX).
+   - Chạy công cụ tạo key offline trên máy chủ quản trị:
+       node HTNproX-X32-Source/scripts/keygen-offline.mjs HTNPRO-2026-XXXX
+   - Nhập mã HTN12-2026-XXXX-XXXX vào hộp thoại để mở khóa vĩnh viễn trên thiết bị đó.
 
-3. ĐỒNG BỘ LÊN GITHUB ĐỂ TỰ ĐỘNG BUILD MACOS:
-   - Thư mục "HTNproX-X32-Source" đã có sẵn ".github/workflows/build-mac.yml".
-   - Khi push lên GitHub, vào tab Actions để tải file .dmg / .zip tự động build cho Mac M1-M4 (arm64) và Intel (x64).
+3. BUILD FILE CÀI ĐẶT macOS (.DMG) HOẶC WINDOWS (.EXE):
+   - Mở Terminal tại thư mục "HTNproX-X32-Source":
+       npm install
+       npm install --no-save electron electron-builder
+       CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:mac   # Trên macOS
+       CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:win   # Trên Windows
+
+4. TỰ ĐỘNG BUILD APP TRÊN GITHUB ACTIONS:
+   - Thư mục "HTNproX-X32-Source" đã có sẵn ".github/workflows/build-mac.yml" và "electron-builder.yml".
+   - Push code lên GitHub và gắn tag (vd: git tag v1.0.0 && git push origin v1.0.0) để tự động xuất Release gồm .dmg, .exe và Offline ZIP.
 `;
 
 const pyScript = `
@@ -82,6 +87,7 @@ guide_txt = ${JSON.stringify(guideTxt)}
 
 include_dirs = ['src', 'electron', 'build', '.github', 'scripts']
 include_files = [
+    'README.md',
     'package.json',
     'vite.config.ts',
     'tsconfig.json',

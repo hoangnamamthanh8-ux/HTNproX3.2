@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   HwConnectionState,
   LicenseState,
@@ -6,7 +6,6 @@ import {
   ScannedAudioDevice,
 } from '../types/mixer';
 import {
-  computeExpectedCodeForSerial,
   computeMachineFingerprint,
   generateSerialFromDevice,
   normalizeSerialInput,
@@ -31,6 +30,7 @@ interface ConsoleModalsProps {
   onDownloadOfflineHtml: () => void;
   licenseState: LicenseState;
   onActivateLicense: (serial: string, code: string) => { ok: boolean; msg: string };
+  onDeactivateLicense?: () => void;
 }
 
 export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
@@ -50,12 +50,21 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
   onDownloadOfflineHtml,
   licenseState,
   onActivateLicense,
+  onDeactivateLicense,
 }) => {
   const [hwTab, setHwTab] = useState<'usb' | 'lan' | 'wifi' | 'mon'>('usb');
   const [serialInput, setSerialInput] = useState(licenseState.serial || generateSerialFromDevice());
   const [codeInput, setCodeInput] = useState(licenseState.activationCode || '');
   const [licMsg, setLicMsg] = useState<string | null>(null);
   const fp = computeMachineFingerprint();
+
+  useEffect(() => {
+    if (activeModal === 'license') {
+      setSerialInput(licenseState.serial || generateSerialFromDevice());
+      setCodeInput(licenseState.activationCode || '');
+      setLicMsg(null);
+    }
+  }, [activeModal, licenseState.serial, licenseState.activationCode]);
 
   if (!activeModal) return null;
 
@@ -282,7 +291,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
         <div className="w-full max-w-md mixer-module p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
             <h2 className="text-sm font-extrabold text-emerald-300">
-              🔑 HTNproX Offline KeyGen &amp; License
+              🔑 Kích Hoạt Key Offline • EQ/RTA, Effects &amp; Auto FBE
             </h2>
             <button
               type="button"
@@ -298,7 +307,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
             <div className="flex justify-between">
               <span className="text-slate-400">Trạng thái:</span>
               <span className={licenseState.activated ? 'text-emerald-400 font-bold' : 'text-amber-300 font-bold'}>
-                {licenseState.activated ? 'ĐÃ KÍCH HOẠT FULL DSP' : 'CHẾ ĐỘ THỬ NGHIỆM'}
+                {licenseState.activated ? '🔓 ĐÃ MỞ KHÓA FULL DSP' : '🔒 ĐANG KHÓA EQ/RTA • EFFECTS • AUTO FBE'}
               </span>
             </div>
             <div className="flex justify-between">
@@ -314,6 +323,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                 type="text"
                 value={serialInput}
                 onChange={(e) => setSerialInput(e.target.value)}
+                aria-label="Serial Thiết Bị"
                 className="flex-1 bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono-tech text-white"
               />
               <button
@@ -321,34 +331,63 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                 onClick={() => {
                   const s = normalizeSerialInput(serialInput) || generateSerialFromDevice();
                   setSerialInput(s);
-                  setCodeInput(computeExpectedCodeForSerial(s));
-                  setLicMsg('Đã tạo mã kích hoạt Offline cho Serial này.');
+                  if (navigator.clipboard?.writeText) {
+                    void navigator.clipboard.writeText(s);
+                  }
+                  setLicMsg(`Đã sao chép Serial ${s}. Nhập mã kích hoạt tương ứng bên dưới.`);
                 }}
-                className="hw-btn px-2.5 py-1 rounded text-xs font-extrabold text-amber-300"
+                className="hw-btn px-2.5 py-1 rounded text-xs font-extrabold text-sky-300"
               >
-                Tạo Mã
+                📋 Copy Serial
               </button>
             </div>
           </label>
 
           <label className="flex flex-col gap-1 text-xs">
-            <span className="text-slate-300 font-bold">Mã Kích Hoạt (Activation Code):</span>
+            <span className="text-slate-300 font-bold">Mã Kích Hoạt Offline (Activation Key):</span>
             <input
               type="text"
               value={codeInput}
               onChange={(e) => setCodeInput(e.target.value)}
               placeholder="HTN12-2026-XXXX-XXXX"
-              className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono-tech text-emerald-300"
+              aria-label="Mã Kích Hoạt Offline"
+              className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono-tech text-emerald-300 uppercase"
             />
           </label>
 
+          <p className="text-[11px] text-slate-400 leading-relaxed">
+            Nhập đúng mã kích hoạt Offline khớp với Serial thiết bị để mở khóa vĩnh viễn EQ/RTA 31-Band, Effects FX1–FX4, Xtec EQ1 và Auto FBE trên máy này.
+          </p>
+
           {licMsg && (
-            <div className="text-xs font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-2.5 py-1.5">
+            <div
+              role="status"
+              className={`text-xs font-bold rounded px-2.5 py-1.5 border ${
+                licMsg.includes('thành công')
+                  ? 'text-emerald-300 bg-emerald-500/10 border-emerald-500/40'
+                  : 'text-amber-300 bg-amber-500/10 border-amber-500/30'
+              }`}
+            >
               {licMsg}
             </div>
           )}
 
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-between gap-2">
+            {licenseState.activated && onDeactivateLicense ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onDeactivateLicense();
+                  setCodeInput('');
+                  setLicMsg('Đã khóa lại EQ/RTA, Effects & Auto FBE trên thiết bị này.');
+                }}
+                className="hw-btn px-3 py-1.5 rounded text-xs font-bold text-rose-300"
+              >
+                🔒 Khóa lại Key
+              </button>
+            ) : (
+              <span />
+            )}
             <button
               type="button"
               onClick={() => {

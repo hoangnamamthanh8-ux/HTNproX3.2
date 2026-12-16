@@ -46,16 +46,16 @@ import {
 import {
   DEFAULT_RECALL_SCOPE,
   applySceneWithScope,
-  computeExpectedCodeForSerial,
   computeSubAlignCorrelation,
+  decodeOscMessage,
   encodeOscMessage,
   generateSerialFromDevice,
   getLinkPartner,
   getMuteGroupChannelIds,
-  normalizeSerialInput,
   scoreAudioInputDevice,
   upsertMultiInputRoute,
   upsertMultiOutputRoute,
+  verifyOfflineLicenseKey,
 } from './utils/dspMath';
 
 const AUTOSAVE_KEY = 'htnprox_autosave_v1';
@@ -78,26 +78,28 @@ const LCD_PAGE_CYCLE: LcdPageId[] = [
 
 function loadInitialLicense(): LicenseState {
   const defaultSerial = generateSerialFromDevice();
-  const defaultCode = computeExpectedCodeForSerial(defaultSerial);
   try {
     const raw = localStorage.getItem(LICENSE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LicenseState>;
-      if (parsed && parsed.serial) {
-        return {
-          activated: parsed.activated ?? true,
-          serial: parsed.serial,
-          activationCode: parsed.activationCode || computeExpectedCodeForSerial(parsed.serial),
-        };
+      if (parsed && parsed.activated && parsed.serial && parsed.activationCode) {
+        const check = verifyOfflineLicenseKey(parsed.serial, parsed.activationCode, defaultSerial);
+        if (check.valid) {
+          return {
+            activated: true,
+            serial: check.serial,
+            activationCode: parsed.activationCode.trim().toUpperCase(),
+          };
+        }
       }
     }
   } catch {
     // ignore storage read error
   }
   return {
-    activated: true,
+    activated: false,
     serial: defaultSerial,
-    activationCode: defaultCode,
+    activationCode: '',
   };
 }
 
@@ -215,6 +217,9 @@ export default function App() {
   const [licenseState, setLicenseState] = useState<LicenseState>(() => loadInitialLicense());
   const [copiedChannel, setCopiedChannel] = useState<Partial<MixerChannel> | null>(null);
   const [heaterUndoMap, setHeaterUndoMap] = useState<Record<number, HeaterState[]>>({});
+  const [consoleUndoStack, setConsoleUndoStack] = useState<{ channels: MixerChannel[]; geqState: GeqState }[]>([]);
+  const [consoleRedoStack, setConsoleRedoStack] = useState<{ channels: MixerChannel[]; geqState: GeqState }[]>([]);
+  const lastUndoPushMsRef = useRef<number>(0);
   const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -427,21 +432,26 @@ export default function App() {
         }
       });
 
+      const rtDyn = running
+        ? audioEngine.processRealtimeDynamics(s.channels, ts)
+        : { peakDb: -36, rmsDb: -38.4, gateClosedMap: new Map<number, boolean>() };
+
       const selLvl = chLevels.get(s.selectedChId) ?? 8;
       const selGr = chGrs.get(s.selectedChId) ?? 0;
       const selCh = s.channels.find((c) => c.id === s.selectedChId);
+      const selGateClosed = rtDyn.gateClosedMap.get(s.selectedChId) ?? false;
       if (preampMeterRef.current) {
         preampMeterRef.current.style.height = `${Math.max(6, Math.round(selLvl))}%`;
       }
       if (gateGrRef.current) {
-        gateGrRef.current.style.height = selCh?.gateOn && !running ? '24%' : '0%';
+        gateGrRef.current.style.height = selCh?.gateOn && (!running || selGateClosed) ? '72%' : '0%';
       }
       if (dynGrRef.current) {
         dynGrRef.current.style.height = `${Math.round(selGr)}%`;
       }
 
-      const tpDbNum = running ? -18 + (maxMasterPct / 100) * 17.2 : -36;
-      const lufsNum = tpDbNum - 2.4;
+      const tpDbNum = running ? Math.max(-60, Math.min(0.5, rtDyn.peakDb)) : -36;
+      const lufsNum = running ? Math.max(-62, Math.min(-0.5, rtDyn.rmsDb - 0.6)) : -38.4;
 
       lcdTickCbRef.current?.({
         tpDb: `${tpDbNum.toFixed(1)} dBTP`,
@@ -460,9 +470,9 @@ export default function App() {
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  // Auto FBE dynamic feedback scanner loop
+  // Auto FBE dynamic feedback scanner loop (requires offline license activation)
   useEffect(() => {
-    if (!autoFbeActive) return;
+    if (!autoFbeActive || !licenseState.activated) return;
     const id = setInterval(() => {
       const chId = stateRef.current.selectedChId;
       setVocalActivityDetected(audioEngine.isVocalEnergyPresent(chId));
@@ -482,7 +492,7 @@ export default function App() {
       }
     }, 320);
     return () => clearInterval(id);
-  }, [autoFbeActive]);
+  }, [autoFbeActive, licenseState.activated]);
 
   const ensureAudio = useCallback(() => {
     const s = stateRef.current;
@@ -510,14 +520,84 @@ export default function App() {
   const selectedChannel = channels.find((c) => c.id === selectedChId) || channels[0];
   const masterChannel = channels.find((c) => c.isMaster) || channels[channels.length - 1];
 
-  // Channel Update Helpers (respecting Stereo Link)
+  const recordUndoSnapshot = useCallback(() => {
+    const now = performance.now();
+    if (now - lastUndoPushMsRef.current < 550) return;
+    lastUndoPushMsRef.current = now;
+    const snap = {
+      channels: stateRef.current.channels.map((c) => ({
+        ...c,
+        eqBands: { ...c.eqBands },
+        eq15Gains: [...c.eq15Gains],
+        sends: [...c.sends],
+        fbeNotches: [...c.fbeNotches],
+      })),
+      geqState: {
+        ...stateRef.current.geqState,
+        bandsA: [...stateRef.current.geqState.bandsA],
+        bandsB: [...stateRef.current.geqState.bandsB],
+      },
+    };
+    setConsoleUndoStack((prev) => [...prev.slice(-24), snap]);
+    setConsoleRedoStack([]);
+  }, []);
+
+  const handleUndoConsole = useCallback(() => {
+    setConsoleUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      const curSnap = {
+        channels: stateRef.current.channels,
+        geqState: stateRef.current.geqState,
+      };
+      setConsoleRedoStack((r) => [...r.slice(-24), curSnap]);
+      setChannels(last.channels);
+      setGeqState(last.geqState);
+      showToast('Đã hoàn tác thao tác trước (Undo)');
+      return prev.slice(0, -1);
+    });
+  }, [showToast]);
+
+  const handleRedoConsole = useCallback(() => {
+    setConsoleRedoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev[prev.length - 1];
+      const curSnap = {
+        channels: stateRef.current.channels,
+        geqState: stateRef.current.geqState,
+      };
+      setConsoleUndoStack((u) => [...u.slice(-24), curSnap]);
+      setChannels(next.channels);
+      setGeqState(next.geqState);
+      showToast('Đã khôi phục thao tác (Redo)');
+      return prev.slice(0, -1);
+    });
+  }, [showToast]);
+
+  // Channel Update Helpers (respecting Stereo Link + MIDI Motor Fader Feedback)
   const updateChannelWithLink = useCallback(
     (chId: number, updater: (ch: MixerChannel) => Partial<MixerChannel>) => {
+      recordUndoSnapshot();
       setChannels((prev) => {
         const target = prev.find((c) => c.id === chId);
         const partner = target?.linked ? getLinkPartner(prev, target) : null;
         return prev.map((c) => {
-          if (c.id === chId) return { ...c, ...updater(c) };
+          if (c.id === chId) {
+            const patch = updater(c);
+            const nextCh = { ...c, ...patch };
+            const rt = midiRuntimeRef.current.midiBindings;
+            if (patch.fader !== undefined) {
+              rt.filter((b) => b.chId === chId && b.target === 'fader').forEach((b) =>
+                midiController.sendCcFeedback(b, nextCh.fader),
+              );
+            }
+            if (patch.mute !== undefined) {
+              rt.filter((b) => b.chId === chId && b.target === 'mute').forEach((b) =>
+                midiController.sendCcFeedback(b, nextCh.mute ? 100 : 0),
+              );
+            }
+            return nextCh;
+          }
           if (partner && c.id === partner.id) {
             const patch = updater(target!);
             const mirror: Partial<MixerChannel> = {};
@@ -528,6 +608,7 @@ export default function App() {
             if (patch.eqOn !== undefined) mirror.eqOn = patch.eqOn;
             if (patch.eqModel !== undefined) mirror.eqModel = patch.eqModel;
             if (patch.eqBands !== undefined) mirror.eqBands = patch.eqBands;
+            if (patch.eq15Gains !== undefined) mirror.eq15Gains = patch.eq15Gains;
             if (patch.hpfOn !== undefined) mirror.hpfOn = patch.hpfOn;
             if (patch.hpfFreq !== undefined) mirror.hpfFreq = patch.hpfFreq;
             if (patch.lpfOn !== undefined) mirror.lpfOn = patch.lpfOn;
@@ -544,11 +625,11 @@ export default function App() {
         });
       });
     },
-    [],
+    [recordUndoSnapshot],
   );
 
   const sendOscParam = useCallback(
-    (addr: string, val: number) => {
+    (addr: string, val?: number) => {
       const bridge = (window as unknown as {
         htnproxDesktop?: { sendOsc: (ip: string, port: number, bytes: number[]) => Promise<{ ok: boolean }> };
       }).htnproxDesktop;
@@ -559,6 +640,46 @@ export default function App() {
     },
     [hwState.lanConnected, hwState.lanIp, hwState.lanPort],
   );
+
+  // Electron Bi-directional UDP OSC Listener + /xremote keep-alive
+  useEffect(() => {
+    const bridge = (window as unknown as {
+      htnproxDesktop?: {
+        onOscRx?: (cb: (data: { ip: string; port: number; bytes: number[] }) => void) => () => void;
+      };
+    }).htnproxDesktop;
+    if (!hwState.lanConnected) return;
+
+    sendOscParam('/xremote');
+    const keepAlive = setInterval(() => {
+      sendOscParam('/xremote');
+    }, 8000);
+
+    const unsub = bridge?.onOscRx?.((pkt) => {
+      const decoded = decodeOscMessage(pkt.bytes);
+      if (!decoded) return;
+      pushPacketLog('RX', 'LAN-OSC', `${decoded.address} ${decoded.args.join(',')}`);
+      const mFader = decoded.address.match(/^\/ch\/(\d{2})\/mix\/fader$/);
+      const mOn = decoded.address.match(/^\/ch\/(\d{2})\/mix\/on$/);
+      if (mFader && typeof decoded.args[0] === 'number') {
+        const chId = Number(mFader[1]);
+        const pct = Math.max(0, Math.min(100, Math.round(decoded.args[0] * 100)));
+        setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, fader: pct } : c)));
+      } else if (mOn && typeof decoded.args[0] === 'number') {
+        const chId = Number(mOn[1]);
+        const muted = decoded.args[0] === 0;
+        setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, mute: muted } : c)));
+      } else if (decoded.address === '/main/st/mix/fader' && typeof decoded.args[0] === 'number') {
+        const pct = Math.max(0, Math.min(100, Math.round(decoded.args[0] * 100)));
+        setChannels((prev) => prev.map((c) => (c.isMaster ? { ...c, fader: pct } : c)));
+      }
+    });
+
+    return () => {
+      clearInterval(keepAlive);
+      unsub?.();
+    };
+  }, [hwState.lanConnected, pushPacketLog, sendOscParam]);
 
   const handleFaderChange = useCallback(
     (chId: number, pct: number) => {
@@ -928,8 +1049,19 @@ export default function App() {
     showToast(active ? `Pink Noise -> ${selectedChannel.code}` : 'Đã tắt Pink Noise');
   }, [ensureAudio, selectedChId, selectedChannel.code, showToast]);
 
+  const requireLicense = useCallback(
+    (featureLabel: string): boolean => {
+      if (stateRef.current.licenseState.activated) return true;
+      setActiveModal('license');
+      showToast(`Chức năng ${featureLabel} đang khóa — hãy nhập Key Offline để mở khóa`);
+      return false;
+    },
+    [showToast],
+  );
+
   const handleFbeScanChannel = useCallback(
     (chId: number) => {
+      if (!requireLicense('Auto FBE')) return;
       ensureAudio();
       const detected = audioEngine.detectFeedbackPeakFreq(chId);
       const fallbackFreqs = [880, 1450, 2380, 3150, 4600, 6200];
@@ -947,7 +1079,7 @@ export default function App() {
       );
       showToast(`Đã quét & đặt Notch chống hú cho kênh ${chId}`);
     },
-    [ensureAudio, showToast],
+    [ensureAudio, requireLicense, showToast],
   );
 
   const handleApplyHeaterPreset = useCallback(
@@ -983,6 +1115,7 @@ export default function App() {
 
   const handleApplyGeqPreset = useCallback(
     (preset: 'flat' | 'vocal' | 'bolero' | 'edm' | 'antifb') => {
+      if (!requireLicense('EQ/RTA')) return;
       setGeqState((prev) => {
         const next = new Array(31).fill(0);
         if (preset === 'vocal') {
@@ -998,10 +1131,11 @@ export default function App() {
       });
       showToast(`GEQ Preset: ${preset.toUpperCase()}`);
     },
-    [showToast],
+    [requireLicense, showToast],
   );
 
   const handleSelectVocalPreset = useCallback((preset: 'pop' | 'bolero' | 'live') => {
+    if (!requireLicense('Effects')) return;
     setFxRackState((prev) => ({
       ...prev,
       vocalPreset: preset,
@@ -1012,10 +1146,11 @@ export default function App() {
         return s;
       }),
     }));
-  }, []);
+  }, [requireLicense]);
 
   const handleApplyVocalChain = useCallback(
     (chId: number) => {
+      if (!requireLicense('Effects')) return;
       const stages = fxRackState.vocalStages;
       const isOn = (id: number) => stages.find((s) => s.id === id)?.on ?? true;
       updateChannelWithLink(chId, () => ({
@@ -1031,7 +1166,7 @@ export default function App() {
       }));
       showToast(`Đã áp dụng Chuỗi Vocal 11 tầng (${fxRackState.vocalPreset.toUpperCase()})`);
     },
-    [fxRackState, updateChannelWithLink, showToast],
+    [fxRackState, requireLicense, updateChannelWithLink, showToast],
   );
 
   const handleToggleWavRecord = useCallback(() => {
@@ -1104,6 +1239,12 @@ export default function App() {
       if (e.code === 'Space') {
         e.preventDefault();
         handleToggleBandSynth();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && e.shiftKey) {
+        e.preventDefault();
+        handleRedoConsole();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        handleUndoConsole();
       } else if (e.key === 'm' || e.key === 'M') {
         updateChannelWithLink(selectedChId, (c) => ({ mute: !c.mute }));
       } else if (e.key === 's' && !e.ctrlKey && !e.metaKey) {
@@ -1112,12 +1253,13 @@ export default function App() {
         e.preventDefault();
         handleSaveCurrentScene();
       } else if (e.key === 'f' || e.key === 'F') {
+        if (!requireLicense('Auto FBE')) return;
         setAutoFbeActive((v) => !v);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleToggleBandSynth, handleSaveCurrentScene, selectedChId, updateChannelWithLink]);
+  }, [handleToggleBandSynth, handleSaveCurrentScene, handleUndoConsole, handleRedoConsole, requireLicense, selectedChId, updateChannelWithLink]);
 
   return (
     <div className="mixer-chassis flex-1 flex flex-col gap-1.5 p-1.5 min-h-0 overflow-y-auto xl:overflow-hidden">
@@ -1180,7 +1322,10 @@ export default function App() {
           onToggleMainStereo={() =>
             setChannels((prev) => prev.map((c) => (c.isMaster ? { ...c, mute: !c.mute } : c)))
           }
-          onToggleAutoFbe={() => setAutoFbeActive((v) => !v)}
+          onToggleAutoFbe={() => {
+            if (!requireLicense('Auto FBE')) return;
+            setAutoFbeActive((v) => !v);
+          }}
           onCycleView={() => {
             const idx = LCD_PAGE_CYCLE.indexOf(activeLcdPage);
             setActiveLcdPage(LCD_PAGE_CYCLE[(idx + 1) % LCD_PAGE_CYCLE.length]);
@@ -1212,6 +1357,8 @@ export default function App() {
           vocalActivityDetected={vocalActivityDetected}
           bpm={bpm}
           licenseActivated={licenseState.activated}
+          licenseSerial={licenseState.serial}
+          onOpenLicenseModal={() => setActiveModal('license')}
           canUndoHeater={(heaterUndoMap[selectedChId]?.length || 0) > 0}
           hasCopiedChannel={Boolean(copiedChannel)}
           onSelectLcdPage={setActiveLcdPage}
@@ -1253,7 +1400,10 @@ export default function App() {
               },
             }))
           }
-          onUpdateGeq={setGeqState}
+          onUpdateGeq={(updater) => {
+            if (!requireLicense('EQ/RTA')) return;
+            setGeqState(updater);
+          }}
           onUpdateGeqBand={(idx, db) =>
             setGeqState((p) => {
               const a = [...p.bandsA];
@@ -1264,12 +1414,14 @@ export default function App() {
             })
           }
           onApplyGeqPreset={handleApplyGeqPreset}
-          onCopyAB={() =>
+          onCopyAB={() => {
+            if (!requireLicense('EQ/RTA')) return;
             setGeqState((p) =>
               p.abSlot === 'A' ? { ...p, bandsB: [...p.bandsA] } : { ...p, bandsA: [...p.bandsB] },
-            )
-          }
-          onAutoAlignSub={() =>
+            );
+          }}
+          onAutoAlignSub={() => {
+            if (!requireLicense('EQ/RTA')) return;
             setGeqState((p) => {
               const delayMs = 2.8;
               const polInvert = false;
@@ -1282,8 +1434,8 @@ export default function App() {
                   corrPct: computeSubAlignCorrelation(delayMs, polInvert),
                 },
               };
-            })
-          }
+            });
+          }}
           onRenameChannel={(name) =>
             setChannels((prev) => prev.map((c) => (c.id === selectedChId ? { ...c, name } : c)))
           }
@@ -1425,19 +1577,21 @@ export default function App() {
             showToast('SENSE™ đã tự động cân chỉnh Dynamics');
           }}
           onSelectFxSlot={(slot) => setFxRackState((p) => ({ ...p, activeSlot: slot }))}
-          onToggleFxSlotPower={(slot) =>
+          onToggleFxSlotPower={(slot) => {
+            if (!requireLicense('Effects')) return;
             setFxRackState((p) => ({
               ...p,
               slots: {
                 ...p.slots,
                 [slot]: { ...p.slots[slot], power: !p.slots[slot].power },
               },
-            }))
-          }
+            }));
+          }}
           onUpdateFxSlot={(
             slot: 1 | 2 | 3 | 4,
             patch: Partial<FxSlotState> | ((prev: FxSlotState) => Partial<FxSlotState>),
-          ) =>
+          ) => {
+            if (!requireLicense('Effects')) return;
             setFxRackState((p) => {
               const cur = p.slots[slot];
               const resolved = typeof patch === 'function' ? patch(cur) : patch;
@@ -1445,29 +1599,40 @@ export default function App() {
                 ...p,
                 slots: { ...p.slots, [slot]: { ...cur, ...resolved } },
               };
-            })
-          }
+            });
+          }}
           onSelectVocalPreset={handleSelectVocalPreset}
-          onToggleVocalStage={(id) =>
+          onToggleVocalStage={(id) => {
+            if (!requireLicense('Effects')) return;
             setFxRackState((p) => ({
               ...p,
               vocalStages: p.vocalStages.map((st) => (st.id === id ? { ...st, on: !st.on } : st)),
-            }))
-          }
+            }));
+          }}
           onApplyVocalChain={handleApplyVocalChain}
-          onUpdateXtec={setXtecState}
-          onUpdateXtecSide={(patch: Partial<XtecSideState>) =>
-            setXtecState((p) => ({ ...p, [p.activeSide]: { ...p[p.activeSide], ...patch } }))
-          }
-          onToggleAutoFbe={() => setAutoFbeActive((v) => !v)}
+          onUpdateXtec={(updater) => {
+            if (!requireLicense('Effects')) return;
+            setXtecState(updater);
+          }}
+          onUpdateXtecSide={(patch: Partial<XtecSideState>) => {
+            if (!requireLicense('Effects')) return;
+            setXtecState((p) => ({ ...p, [p.activeSide]: { ...p[p.activeSide], ...patch } }));
+          }}
+          onToggleAutoFbe={() => {
+            if (!requireLicense('Auto FBE')) return;
+            setAutoFbeActive((v) => !v);
+          }}
           onScanFbeChannel={handleFbeScanChannel}
           onScanFbeVocalBank={() => {
+            if (!requireLicense('Auto FBE')) return;
             [1, 2, 3, 4, 5, 6, 7, 8].forEach((id) => handleFbeScanChannel(id));
           }}
-          onClearFbeNotches={(chId) =>
-            setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, fbeNotches: [] } : c)))
-          }
-          onToggleFbeNotch={(chId, idx) =>
+          onClearFbeNotches={(chId) => {
+            if (!requireLicense('Auto FBE')) return;
+            setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, fbeNotches: [] } : c)));
+          }}
+          onToggleFbeNotch={(chId, idx) => {
+            if (!requireLicense('Auto FBE')) return;
             setChannels((prev) =>
               prev.map((c) =>
                 c.id === chId
@@ -1479,8 +1644,8 @@ export default function App() {
                     }
                   : c,
               ),
-            )
-          }
+            );
+          }}
           onScanUsbDevices={() => void scanAudioDevices()}
           onUnlockAndScanDevices={() => void unlockAndScanDevices()}
           onToggleMultiInput={(deviceId, label, chId, enabled) =>
@@ -1572,6 +1737,36 @@ export default function App() {
             setHwState((p) => ({ ...p, midiLearnActive: !p.midiLearnActive }));
             void handleScanMidi();
           }}
+          canUndoConsole={consoleUndoStack.length > 0}
+          canRedoConsole={consoleRedoStack.length > 0}
+          onUndoConsole={handleUndoConsole}
+          onRedoConsole={handleRedoConsole}
+          usbActiveLabel={usbActiveLabel}
+          pinkNoiseActive={pinkNoiseActive}
+          onTogglePinkNoise={handleTogglePinkNoise}
+          onUpdateChannel={(chId, patch) => updateChannelWithLink(chId, () => patch)}
+          onApplyVocalEqPreset={(chId, preset) => {
+            if (!requireLicense('Auto FBE')) return;
+            updateChannelWithLink(chId, (c) => {
+              const g15 = [...(c.eq15Gains && c.eq15Gains.length === 15 ? c.eq15Gains : new Array(15).fill(0))];
+              if (preset === 'antimud') {
+                g15[5] = -4.0; // 250Hz cut
+                g15[6] = -2.5; // 400Hz cut
+                return { hpfOn: true, hpfFreq: 105, eqOn: true, eq15Gains: g15 };
+              }
+              if (preset === 'clean') {
+                g15[4] = -3.0; g15[6] = -2.0; g15[10] = 2.0; g15[12] = 2.5;
+                return { hpfOn: true, hpfFreq: 99, eqOn: true, eq15Gains: g15 };
+              }
+              if (preset === 'warm') {
+                g15[4] = 1.5; g15[9] = 2.0; g15[13] = 2.5;
+                return { hpfOn: true, hpfFreq: 88, eqOn: true, eq15Gains: g15 };
+              }
+              g15[11] = 2.5; g15[13] = 3.5; g15[14] = 3.0;
+              return { hpfOn: true, hpfFreq: 100, eqOn: true, eq15Gains: g15 };
+            });
+            showToast(`Đã áp dụng Trợ lý EQ giọng hát: ${preset.toUpperCase()}`);
+          }}
         />
       </div>
 
@@ -1662,20 +1857,31 @@ export default function App() {
         }}
         licenseState={licenseState}
         onActivateLicense={(serialRaw, codeRaw) => {
-          const serial = normalizeSerialInput(serialRaw) || generateSerialFromDevice();
-          const expected = computeExpectedCodeForSerial(serial);
+          const res = verifyOfflineLicenseKey(serialRaw, codeRaw, licenseState.serial);
           const cleanCode = (codeRaw || '').trim().toUpperCase();
-          if (cleanCode === expected) {
-            const next: LicenseState = { activated: true, serial, activationCode: cleanCode };
+          if (res.valid) {
+            const next: LicenseState = { activated: true, serial: res.serial, activationCode: cleanCode };
             setLicenseState(next);
             try {
               localStorage.setItem(LICENSE_KEY, JSON.stringify(next));
             } catch {
               // ignore
             }
-            return { ok: true, msg: 'Kích hoạt thành công! Đã mở khóa toàn bộ DSP.' };
+            showToast('Kích hoạt thành công! Đã mở khóa EQ/RTA, Effects & Auto FBE.');
+            return { ok: true, msg: 'Kích hoạt thành công! Đã mở khóa EQ/RTA, Effects & Auto FBE.' };
           }
-          return { ok: false, msg: `Mã kích hoạt chưa khớp cho Serial ${serial}.` };
+          return { ok: false, msg: `Mã kích hoạt chưa khớp cho Serial ${res.serial}.` };
+        }}
+        onDeactivateLicense={() => {
+          const next: LicenseState = { activated: false, serial: licenseState.serial, activationCode: '' };
+          setLicenseState(next);
+          setAutoFbeActive(false);
+          try {
+            localStorage.removeItem(LICENSE_KEY);
+          } catch {
+            // ignore
+          }
+          showToast('Đã khóa lại Key Offline.');
         }}
       />
     </div>

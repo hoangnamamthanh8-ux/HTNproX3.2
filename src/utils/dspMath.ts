@@ -157,6 +157,21 @@ export function computeExpectedCodeForSerial(serial: string): string {
   return `HTN12-2026-${(Math.abs(h1) % 9000) + 1000}-${(Math.abs(h2) % 9000) + 1000}`;
 }
 
+export function verifyOfflineLicenseKey(
+  serialRaw: string,
+  codeRaw: string,
+  fallbackSerial?: string,
+): { valid: boolean; serial: string; expectedCode: string } {
+  const serial = normalizeSerialInput(serialRaw) || fallbackSerial || generateSerialFromDevice();
+  const expectedCode = computeExpectedCodeForSerial(serial);
+  const cleanCode = (codeRaw || '').trim().toUpperCase();
+  return {
+    valid: cleanCode.length > 0 && cleanCode === expectedCode,
+    serial,
+    expectedCode,
+  };
+}
+
 export function getLinkPartner(channels: MixerChannel[], ch: MixerChannel | undefined): MixerChannel | null {
   if (!ch || ch.isMaster || ch.id < 1 || ch.id > 62) return null;
   const partnerId = ch.id % 2 === 1 ? ch.id + 1 : ch.id - 1;
@@ -532,6 +547,238 @@ export function encodeOscMessage(address: string, floatArg?: number): Uint8Array
   out.set(new Uint8Array(valBuf), addrBytes.length + tagBytes.length);
   return out;
 }
+
+export function decodeOscMessage(
+  bytes: Uint8Array | number[],
+): { address: string; typeTag: string; args: (number | string)[] } | null {
+  if (!bytes || bytes.length < 4) return null;
+  const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const decoder = new TextDecoder();
+
+  let addrEnd = 0;
+  while (addrEnd < buf.length && buf[addrEnd] !== 0) addrEnd++;
+  const address = decoder.decode(buf.slice(0, addrEnd));
+  if (!address.startsWith('/')) return null;
+
+  let offset = Math.ceil((addrEnd + 1) / 4) * 4;
+  if (offset >= buf.length) return { address, typeTag: '', args: [] };
+
+  let tagEnd = offset;
+  while (tagEnd < buf.length && buf[tagEnd] !== 0) tagEnd++;
+  const typeTag = decoder.decode(buf.slice(offset, tagEnd));
+  offset = Math.ceil((tagEnd + 1) / 4) * 4;
+
+  const args: (number | string)[] = [];
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  for (let i = 0; i < typeTag.length; i++) {
+    const t = typeTag[i];
+    if (t === ',') continue;
+    if (t === 'f') {
+      if (offset + 4 <= buf.length) {
+        args.push(view.getFloat32(offset, false));
+        offset += 4;
+      }
+    } else if (t === 'i') {
+      if (offset + 4 <= buf.length) {
+        args.push(view.getInt32(offset, false));
+        offset += 4;
+      }
+    } else if (t === 's') {
+      let sEnd = offset;
+      while (sEnd < buf.length && buf[sEnd] !== 0) sEnd++;
+      args.push(decoder.decode(buf.slice(offset, sEnd)));
+      offset = Math.ceil((sEnd + 1) / 4) * 4;
+    }
+  }
+  return { address, typeTag, args };
+}
+
+export function computeLogRtaSpectrum(
+  freqDbData: Float32Array,
+  sampleRate: number,
+  fftSize: number,
+  barCount: number,
+  minHz = 20,
+  maxHz = 20000,
+  minDb = -88,
+  maxDb = -6,
+): number[] {
+  const out = new Array<number>(barCount).fill(0);
+  if (!freqDbData || freqDbData.length === 0 || barCount <= 0 || sampleRate <= 0 || fftSize <= 0) {
+    return out;
+  }
+  const nyquist = sampleRate / 2;
+  const binHz = sampleRate / fftSize;
+  const maxIdx = freqDbData.length - 1;
+  const dbSpan = Math.max(12, maxDb - minDb);
+
+  for (let i = 0; i < barCount; i++) {
+    const fLow = minHz * Math.pow(maxHz / minHz, i / barCount);
+    const fHigh = minHz * Math.pow(maxHz / minHz, (i + 1) / barCount);
+    const fCenter = Math.sqrt(fLow * fHigh);
+    if (fCenter >= nyquist) {
+      out[i] = 0;
+      continue;
+    }
+
+    const binStart = Math.floor(fLow / binHz);
+    const binEnd = Math.min(maxIdx, Math.ceil(fHigh / binHz));
+
+    let bandDb = minDb;
+    if (binEnd <= binStart) {
+      const exactBin = Math.max(0, Math.min(maxIdx, fCenter / binHz));
+      const b0 = Math.floor(exactBin);
+      const b1 = Math.min(maxIdx, b0 + 1);
+      const frac = exactBin - b0;
+      const v0 = Number.isFinite(freqDbData[b0]) ? freqDbData[b0] : minDb;
+      const v1 = Number.isFinite(freqDbData[b1]) ? freqDbData[b1] : minDb;
+      bandDb = v0 * (1 - frac) + v1 * frac;
+    } else {
+      let maxLin = 0;
+      let sumLin = 0;
+      let cnt = 0;
+      for (let b = Math.max(1, binStart); b <= binEnd; b++) {
+        const v = freqDbData[b];
+        if (!Number.isFinite(v)) continue;
+        const p = Math.pow(10, Math.max(-110, v) / 10);
+        sumLin += p;
+        if (p > maxLin) maxLin = p;
+        cnt++;
+      }
+      if (cnt > 0) {
+        const avgLin = (sumLin / cnt) * 0.55 + maxLin * 0.45;
+        bandDb = avgLin > 0 ? 10 * Math.log10(avgLin) : minDb;
+      }
+    }
+
+    out[i] = Math.max(0, Math.min(1, (bandDb - minDb) / dbSpan));
+  }
+  return out;
+}
+
+export function computeWaveformPeakRms(timeData: Float32Array): {
+  peakLin: number;
+  rmsLin: number;
+  peakDb: number;
+  rmsDb: number;
+} {
+  if (!timeData || timeData.length === 0) {
+    return { peakLin: 0, rmsLin: 0, peakDb: -96, rmsDb: -96 };
+  }
+  let peak = 0;
+  let sumSq = 0;
+  for (let i = 0; i < timeData.length; i++) {
+    const s = Math.abs(timeData[i]);
+    if (s > peak) peak = s;
+    sumSq += s * s;
+  }
+  const rms = Math.sqrt(sumSq / timeData.length);
+  const peakDb = peak > 1e-5 ? Math.max(-96, 20 * Math.log10(peak)) : -96;
+  const rmsDb = rms > 1e-5 ? Math.max(-96, 20 * Math.log10(rms)) : -96;
+  return { peakLin: peak, rmsLin: rms, peakDb, rmsDb };
+}
+
+export function evaluateGateEnvelope(
+  rmsDb: number,
+  thresholdDb: number,
+  currentlyClosed: boolean,
+  holdUntilMs: number,
+  nowMs: number,
+  holdMs = 140,
+): { closed: boolean; nextHoldUntilMs: number } {
+  const openThr = thresholdDb;
+  const closeThr = thresholdDb - 4;
+  if (rmsDb >= openThr) {
+    return { closed: false, nextHoldUntilMs: nowMs + holdMs };
+  }
+  if (!currentlyClosed && nowMs < holdUntilMs) {
+    return { closed: false, nextHoldUntilMs: holdUntilMs };
+  }
+  if (rmsDb < closeThr) {
+    return { closed: true, nextHoldUntilMs: holdUntilMs };
+  }
+  return { closed: currentlyClosed, nextHoldUntilMs: holdUntilMs };
+}
+
+export function evalIso226ThresholdDb(freqHz: number, refDb = -48): number {
+  const f = Math.max(20, Math.min(20000, freqHz));
+  // Smooth psychoacoustic approximation of ISO 226:2003 40-phon equal-loudness offset
+  const lowRise = f < 250 ? Math.pow(Math.log2(250 / f), 1.35) * 8.5 : 0;
+  const presenceDip = -4.8 * Math.exp(-Math.pow(Math.log2(f / 3200) / 0.85, 2));
+  const hfRise = f > 6000 ? Math.pow(Math.log2(f / 6000), 1.25) * 6.5 : 0;
+  return Math.max(-96, Math.min(-4, refDb + lowRise + presenceDip + hfRise));
+}
+
+export function findLogRtaPeak(
+  normBands: number[],
+  minHz = 20,
+  maxHz = 20000,
+  minDb = -88,
+  maxDb = -6,
+): { freqHz: number; db: number; idx: number } {
+  if (!normBands || normBands.length === 0) {
+    return { freqHz: 100, db: minDb, idx: 0 };
+  }
+  let bestIdx = 0;
+  let bestVal = -1;
+  for (let i = 0; i < normBands.length; i++) {
+    const v = normBands[i] ?? 0;
+    if (v > bestVal) {
+      bestVal = v;
+      bestIdx = i;
+    }
+  }
+  const n = normBands.length;
+  const fLow = minHz * Math.pow(maxHz / minHz, bestIdx / n);
+  const fHigh = minHz * Math.pow(maxHz / minHz, (bestIdx + 1) / n);
+  const freqHz = Math.sqrt(fLow * fHigh);
+  const db = minDb + Math.max(0, Math.min(1, bestVal)) * (maxDb - minDb);
+  return { freqHz, db, idx: bestIdx };
+}
+
+export type RoomTargetCurve = 'live' | 'harman' | 'flat' | 'warm';
+
+export function computeRoomTargetDb(freqHz: number, curve: RoomTargetCurve = 'live'): number {
+  const f = Math.max(20, Math.min(20000, freqHz));
+  if (curve === 'flat') return -34;
+  // Sub-bass dip below 55Hz for clean PA headroom, subtle bass contour, flat/presence shelf
+  const subRoll = f < 52 ? -18 * Math.exp(-Math.pow((f - 33) / 14, 2)) : 0;
+  if (curve === 'harman') {
+    const bassLift = f < 180 ? 3.5 * (1 - Math.log2(Math.max(20, f) / 20) / Math.log2(180 / 20)) : 0;
+    const hfTilt = f > 2000 ? -2.8 * Math.log2(f / 2000) : 0;
+    return -33 + subRoll * 0.65 + bassLift + hfTilt;
+  }
+  if (curve === 'warm') {
+    const warmMid = 2.5 * Math.exp(-Math.pow(Math.log2(f / 220) / 1.1, 2));
+    const hfSmooth = f > 4000 ? -4.0 * Math.log2(f / 4000) : 0;
+    return -34 + subRoll * 0.7 + warmMid + hfSmooth;
+  }
+  // 'live' reference curve: sculpted room target (-32dB mid, -44dB sub notch, smooth presence lift)
+  const presenceGlow = 3.2 * Math.exp(-Math.pow(Math.log2(f / 3400) / 1.4, 2));
+  const airRoll = f > 11000 ? -4.5 * Math.log2(f / 11000) : 0;
+  return -35 + subRoll + presenceGlow + airRoll;
+}
+
+export function computeAutoRoomGeqBands(
+  live31Norm: number[],
+  freqs: number[],
+  curve: RoomTargetCurve = 'live',
+  depthPct = 50,
+  minDb = -88,
+  maxDb = -6,
+): number[] {
+  const strength = Math.max(0.2, Math.min(1.5, depthPct / 50));
+  return freqs.map((f, i) => {
+    const measuredDb = minDb + Math.max(0, Math.min(1, live31Norm[i] ?? 0.3)) * (maxDb - minDb);
+    const targetDb = computeRoomTargetDb(f, curve);
+    // Cut-biased room correction (cut modes strongly, gentle corrective boost capped at +2.5 dB)
+    const rawDelta = (targetDb - measuredDb) * 0.42 * strength;
+    const clamped = rawDelta > 0 ? Math.min(2.5, rawDelta * 0.35) : Math.max(-12, rawDelta);
+    return Math.round(clamped * 2) / 2;
+  });
+}
+
+
 
 
 

@@ -21,6 +21,7 @@ import {
 } from '../../types/mixer';
 import { clampEchoParams, formatFxRouteBadge, parseAutoFxEchoParams } from '../../utils/dspMath';
 import { RotaryKnob } from '../Knob';
+import { LcdLockedOverlay } from '../LcdLockedOverlay';
 import { MeterTickPayload } from './MetersHomeView';
 
 interface EffectsViewProps {
@@ -29,6 +30,9 @@ interface EffectsViewProps {
   bpm: number;
   fxRack: FxRackState;
   xtec: XtecState;
+  licenseActivated: boolean;
+  licenseSerial: string;
+  onOpenLicenseModal: () => void;
   onSelectSlot: (slot: 1 | 2 | 3 | 4 | 5) => void;
   onToggleSlotPower: (slot: 1 | 2 | 3 | 4) => void;
   onUpdateSlot: (
@@ -57,6 +61,9 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   bpm,
   fxRack,
   xtec,
+  licenseActivated,
+  licenseSerial,
+  onOpenLicenseModal,
   onSelectSlot,
   onToggleSlotPower,
   onUpdateSlot,
@@ -98,6 +105,10 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
     AUTO_FX_9_MODES.find((m) => m.id === active9ModeId) || AUTO_FX_9_MODES[0];
 
   const handleApply9ModeToSlot = (slotId: 1 | 2 | 3 | 4, mode: AutoFxModePreset) => {
+    if (!licenseActivated) {
+      onOpenLicenseModal();
+      return;
+    }
     onUpdateSlot(slotId, {
       power: true,
       presetModeId: mode.id,
@@ -112,6 +123,10 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   };
 
   const updateSlotEcho = (slotId: 1 | 2 | 3 | 4, patch: Partial<EchoParams>) => {
+    if (!licenseActivated) {
+      onOpenLicenseModal();
+      return;
+    }
     onUpdateSlot(slotId, (curSlot) => {
       const modeDefault = parseAutoFxEchoParams(
         AUTO_FX_9_MODES.find((m) => m.id === curSlot.presetModeId) || AUTO_FX_9_MODES[0],
@@ -127,7 +142,15 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-y-auto pr-0.5">
+    <div className="relative flex-1 min-h-0 flex flex-col gap-1.5 overflow-y-auto pr-0.5">
+      {!licenseActivated && (
+        <LcdLockedOverlay
+          title="Effects Rack FX1–FX4, Xtec EQ1 & 9 Mode Pro"
+          subtitle="Kho hiệu ứng XR12 FX1–FX4, 9 chế độ Echo/Reverb Pro, Dual Xtec EQ1 và Chuỗi Vocal 11 tầng yêu cầu kích hoạt Key Offline."
+          serial={licenseSerial}
+          onUnlockClick={onOpenLicenseModal}
+        />
+      )}
       {/* Top 4 XR12 FX Cards + Rack 5 Xtec Card */}
       <div className="grid grid-cols-5 gap-1 shrink-0">
         {([1, 2, 3, 4] as const).map((slotId) => {

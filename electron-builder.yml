@@ -34,6 +34,24 @@ mac:
         - arm64
         - x64
 
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
+
+portable:
+  artifactName: ${productName}-${version}-win-${arch}-portable.${ext}
+
 dmg:
   title: HTNproX X32 Vintage Console 32CH
   artifactName: ${productName}-${version}-mac-${arch}.${ext}

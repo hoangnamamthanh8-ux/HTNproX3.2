@@ -4,6 +4,7 @@ import {
   FX2_CH_ID,
   FX3_CH_ID,
   FX4_CH_ID,
+  GEQ_31_FREQS,
   HI_FREQS,
   LO_FREQS,
   MASTER_CH_ID,
@@ -17,7 +18,9 @@ import {
   XtecState,
 } from '../types/mixer';
 import {
+  computeWaveformPeakRms,
   encodeStereoWavBuffer,
+  evaluateGateEnvelope,
   faderPctToLinearGain,
   makeSaturationCurve,
 } from '../utils/dspMath';
@@ -49,9 +52,16 @@ export interface ChannelDspChain {
   fx2SendGain: GainNode;
   fx3SendGain: GainNode;
   fx4SendGain: GainNode;
+  mon1SendGain: GainNode;
+  mon2SendGain: GainNode;
+  iem1SendGain: GainNode;
   satKey: string;
   fftData: Uint8Array<ArrayBuffer>;
+  postFloatFft: Float32Array<ArrayBuffer>;
   preFftData: Float32Array<ArrayBuffer>;
+  preTimeData: Float32Array<ArrayBuffer>;
+  gateClosed: boolean;
+  gateHoldUntilMs: number;
 }
 
 export class MixerAudioEngine {
@@ -66,8 +76,20 @@ export class MixerAudioEngine {
   masterWorklet: AudioWorkletNode | null = null;
   masterWorkletActive = false;
   masterAnalyser: AnalyserNode | null = null;
-  masterFft: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(512));
-  masterTimeData: Float32Array<ArrayBuffer> = new Float32Array(new ArrayBuffer(1024 * 4));
+  masterFft: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(2048));
+  masterFloatFft: Float32Array<ArrayBuffer> = new Float32Array(new ArrayBuffer(2048 * 4));
+  masterPreFloatFft: Float32Array<ArrayBuffer> = new Float32Array(new ArrayBuffer(2048 * 4));
+  masterTimeData: Float32Array<ArrayBuffer> = new Float32Array(new ArrayBuffer(2048 * 4));
+
+  mon1BusGain: GainNode | null = null;
+  mon2BusGain: GainNode | null = null;
+  iem1BusGain: GainNode | null = null;
+  mtx1BusGain: GainNode | null = null;
+  mtx1Lpf: BiquadFilterNode | null = null;
+  mon1Analyser: AnalyserNode | null = null;
+  mon2Analyser: AnalyserNode | null = null;
+  iem1Analyser: AnalyserNode | null = null;
+  mtx1Analyser: AnalyserNode | null = null;
 
   fxReverbConvolver: ConvolverNode | null = null;
   fxDelayNode: DelayNode | null = null;
@@ -150,7 +172,8 @@ export class MixerAudioEngine {
     this.masterBusGain.gain.value = 0.85;
 
     this.masterPreAnalyser = ctx.createAnalyser();
-    this.masterPreAnalyser.fftSize = 1024;
+    this.masterPreAnalyser.fftSize = 4096;
+    this.masterPreAnalyser.smoothingTimeConstant = 0.72;
 
     this.masterHpf = ctx.createBiquadFilter();
     this.masterHpf.type = 'highpass';
@@ -160,12 +183,12 @@ export class MixerAudioEngine {
     this.masterLpf.type = 'lowpass';
     this.masterLpf.frequency.value = 20000;
 
-    const geqNodeFreqs = [31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-    this.masterGeqFilters = geqNodeFreqs.map((f) => {
+    // True 31-Band 1/3-octave ISO Graphic EQ filters (20Hz..20kHz)
+    this.masterGeqFilters = GEQ_31_FREQS.map((f) => {
       const bf = ctx.createBiquadFilter();
       bf.type = 'peaking';
       bf.frequency.value = f;
-      bf.Q.value = 1.41;
+      bf.Q.value = 4.32;
       bf.gain.value = 0;
       return bf;
     });
@@ -180,7 +203,37 @@ export class MixerAudioEngine {
     this.masterCompressor.release.value = 0.15;
 
     this.masterAnalyser = ctx.createAnalyser();
-    this.masterAnalyser.fftSize = 1024;
+    this.masterAnalyser.fftSize = 4096;
+    this.masterAnalyser.smoothingTimeConstant = 0.72;
+
+    // Independent Monitor / IEM / Matrix summing buses
+    this.mon1BusGain = ctx.createGain();
+    this.mon1BusGain.gain.value = 0.85;
+    this.mon1Analyser = ctx.createAnalyser();
+    this.mon1Analyser.fftSize = 1024;
+    this.mon1BusGain.connect(this.mon1Analyser);
+
+    this.mon2BusGain = ctx.createGain();
+    this.mon2BusGain.gain.value = 0.85;
+    this.mon2Analyser = ctx.createAnalyser();
+    this.mon2Analyser.fftSize = 1024;
+    this.mon2BusGain.connect(this.mon2Analyser);
+
+    this.iem1BusGain = ctx.createGain();
+    this.iem1BusGain.gain.value = 0.85;
+    this.iem1Analyser = ctx.createAnalyser();
+    this.iem1Analyser.fftSize = 1024;
+    this.iem1BusGain.connect(this.iem1Analyser);
+
+    this.mtx1BusGain = ctx.createGain();
+    this.mtx1BusGain.gain.value = 0.85;
+    this.mtx1Lpf = ctx.createBiquadFilter();
+    this.mtx1Lpf.type = 'lowpass';
+    this.mtx1Lpf.frequency.value = 110;
+    this.mtx1Analyser = ctx.createAnalyser();
+    this.mtx1Analyser.fftSize = 1024;
+    this.mtx1BusGain.connect(this.mtx1Lpf);
+    this.mtx1Lpf.connect(this.mtx1Analyser);
 
     this.masterBusGain.connect(this.masterPreAnalyser);
     this.masterBusGain.connect(this.masterHpf);
@@ -194,6 +247,7 @@ export class MixerAudioEngine {
     this.masterSubDelay.connect(this.masterCompressor);
     this.masterCompressor.connect(this.masterAnalyser);
     this.masterAnalyser.connect(ctx.destination);
+    this.masterAnalyser.connect(this.mtx1BusGain);
 
     // Asynchronously load AudioWorkletNode for sample-accurate True-Peak Limiter, Width, Transients & Clipper
     if (typeof AudioWorkletNode !== 'undefined' && ctx.audioWorklet) {
@@ -342,14 +396,19 @@ export class MixerAudioEngine {
         const panner = ctx.createStereoPanner();
         const faderGain = ctx.createGain();
         const preAnalyser = ctx.createAnalyser();
-        preAnalyser.fftSize = 1024;
+        preAnalyser.fftSize = 2048;
+        preAnalyser.smoothingTimeConstant = 0.7;
         const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
+        analyser.fftSize = 2048;
+        analyser.smoothingTimeConstant = 0.72;
 
         const fx1SendGain = ctx.createGain();
         const fx2SendGain = ctx.createGain();
         const fx3SendGain = ctx.createGain();
         const fx4SendGain = ctx.createGain();
+        const mon1SendGain = ctx.createGain();
+        const mon2SendGain = ctx.createGain();
+        const iem1SendGain = ctx.createGain();
 
         inputGain.connect(preAnalyser);
         inputGain.connect(gateGain);
@@ -390,6 +449,14 @@ export class MixerAudioEngine {
           fx3SendGain.connect(this.fxChorusDelay!);
           faderGain.connect(fx4SendGain);
           fx4SendGain.connect(this.fxPlateConvolver!);
+
+          // Pre-fader processed tap for stage Monitor & IEM buses
+          trimGain.connect(mon1SendGain);
+          mon1SendGain.connect(this.mon1BusGain!);
+          trimGain.connect(mon2SendGain);
+          mon2SendGain.connect(this.mon2BusGain!);
+          trimGain.connect(iem1SendGain);
+          iem1SendGain.connect(this.iem1BusGain!);
         }
 
         this.chains.set(ch.id, {
@@ -418,9 +485,16 @@ export class MixerAudioEngine {
           fx2SendGain,
           fx3SendGain,
           fx4SendGain,
+          mon1SendGain,
+          mon2SendGain,
+          iem1SendGain,
           satKey: '',
           fftData: new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount)),
+          postFloatFft: new Float32Array(new ArrayBuffer(analyser.frequencyBinCount * 4)),
           preFftData: new Float32Array(new ArrayBuffer(preAnalyser.frequencyBinCount * 4)),
+          preTimeData: new Float32Array(new ArrayBuffer(preAnalyser.fftSize * 4)),
+          gateClosed: false,
+          gateHoldUntilMs: 0,
         });
       });
 
@@ -602,29 +676,44 @@ export class MixerAudioEngine {
         const modeScale = slot.procMode === 'PARALLEL' ? 1.25 : slot.procMode === 'DUAL_MONO' ? 0.9 : 1;
         return wetScale * modeScale;
       };
-      const s1 = slotModeScale(opts.fxRack.slots[1]);
-      const s2 = slotModeScale(opts.fxRack.slots[2]);
-      const s3 = slotModeScale(opts.fxRack.slots[3]);
-      const s4 = slotModeScale(opts.fxRack.slots[4]);
+      const fxScale = opts.licenseActivated ? 1 : 0;
+      const s1 = slotModeScale(opts.fxRack.slots[1]) * fxScale;
+      const s2 = slotModeScale(opts.fxRack.slots[2]) * fxScale;
+      const s3 = slotModeScale(opts.fxRack.slots[3]) * fxScale;
+      const s4 = slotModeScale(opts.fxRack.slots[4]) * fxScale;
       d.fx1SendGain.gain.setTargetAtTime((fx1Pct / 100) * 0.45 * s1, now, 0.015);
       d.fx2SendGain.gain.setTargetAtTime((fx2Pct / 100) * 0.3 * s2, now, 0.015);
       d.fx3SendGain.gain.setTargetAtTime((fx3Pct / 100) * 0.32 * s3, now, 0.015);
       d.fx4SendGain.gain.setTargetAtTime((fx4Pct / 100) * 0.35 * s4, now, 0.015);
+
+      const mon1Pct = ch.sends?.[4] ?? 45;
+      const mon2Pct = ch.sends?.[5] ?? 45;
+      const iem1Pct = ch.sends?.[6] ?? 50;
+      const sendAudible = ch.mute ? 0 : 1;
+      d.mon1SendGain.gain.setTargetAtTime((mon1Pct / 100) * sendAudible, now, 0.015);
+      d.mon2SendGain.gain.setTargetAtTime((mon2Pct / 100) * sendAudible, now, 0.015);
+      d.iem1SendGain.gain.setTargetAtTime((iem1Pct / 100) * sendAudible, now, 0.015);
     }
   }
 
-  updateMasterGeq(geq: GeqState) {
+  updateMasterGeq(geq: GeqState, licenseActivated = true) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     if (this.masterHpf) this.masterHpf.frequency.setTargetAtTime(geq.hpfOn ? geq.hpfFreq : 15, now, 0.02);
     if (this.masterLpf) this.masterLpf.frequency.setTargetAtTime(geq.lpfOn ? geq.lpfFreq : 20000, now, 0.02);
     if (this.masterSubDelay) {
-      this.masterSubDelay.delayTime.setTargetAtTime(Math.max(0, Math.min(0.045, geq.subAlign.delayMs / 1000)), now, 0.02);
+      this.masterSubDelay.delayTime.setTargetAtTime(
+        licenseActivated ? Math.max(0, Math.min(0.045, geq.subAlign.delayMs / 1000)) : 0,
+        now,
+        0.02,
+      );
+    }
+    if (this.mtx1Lpf) {
+      this.mtx1Lpf.frequency.setTargetAtTime(Math.max(40, Math.min(300, geq.subAlign.lpfHz || 110)), now, 0.02);
     }
     const bands = geq.abSlot === 'B' ? geq.bandsB : geq.bandsA;
-    const mapIndices = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29];
     this.masterGeqFilters.forEach((gf, i) => {
-      const gVal = geq.active ? bands[mapIndices[i]] || 0 : 0;
+      const gVal = geq.active && licenseActivated ? bands[i] || 0 : 0;
       gf.gain.setTargetAtTime(gVal, now, 0.02);
     });
   }
@@ -634,6 +723,7 @@ export class MixerAudioEngine {
     geq: GeqState,
     global: GlobalParams,
     talkback: boolean,
+    licenseActivated = true,
   ) {
     if (!this.ctx || !this.masterBusGain) return;
     const m = channels.find((c) => c.isMaster);
@@ -643,7 +733,25 @@ export class MixerAudioEngine {
     const pol = geq.subAlign.polInvert ? -1 : 1;
     const gain = m.mute ? 0 : faderPctToLinearGain(m.fader) * monScale * dimAtten * pol;
     this.masterBusGain.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.015);
-    this.updateMasterGeq(geq);
+
+    const now = this.ctx.currentTime;
+    const mon1Ch = channels.find((c) => c.id === 45);
+    const mon2Ch = channels.find((c) => c.id === 46);
+    const iem1Ch = channels.find((c) => c.id === 47);
+    const mtx1Ch = channels.find((c) => c.id === 59);
+    if (this.mon1BusGain) {
+      this.mon1BusGain.gain.setTargetAtTime(mon1Ch && !mon1Ch.mute ? faderPctToLinearGain(mon1Ch.fader) : 0, now, 0.015);
+    }
+    if (this.mon2BusGain) {
+      this.mon2BusGain.gain.setTargetAtTime(mon2Ch && !mon2Ch.mute ? faderPctToLinearGain(mon2Ch.fader) : 0, now, 0.015);
+    }
+    if (this.iem1BusGain) {
+      this.iem1BusGain.gain.setTargetAtTime(iem1Ch && !iem1Ch.mute ? faderPctToLinearGain(iem1Ch.fader) : 0, now, 0.015);
+    }
+    if (this.mtx1BusGain) {
+      this.mtx1BusGain.gain.setTargetAtTime(mtx1Ch && !mtx1Ch.mute ? faderPctToLinearGain(mtx1Ch.fader) : 0, now, 0.015);
+    }
+    this.updateMasterGeq(geq, licenseActivated);
   }
 
   updateAllChannels(
@@ -668,9 +776,9 @@ export class MixerAudioEngine {
           licenseActivated: ctxParams.licenseActivated,
         }),
       );
-    this.updateMaster(channels, ctxParams.geq, ctxParams.global, ctxParams.talkback);
+    this.updateMaster(channels, ctxParams.geq, ctxParams.global, ctxParams.talkback, ctxParams.licenseActivated);
     this.updateMasterWorklet(channels, ctxParams.monoSum, ctxParams.licenseActivated);
-    this.applyFxRackParams(ctxParams.fxRack);
+    this.applyFxRackParams(ctxParams.fxRack, ctxParams.licenseActivated);
   }
 
   updateMasterWorklet(channels: MixerChannel[], monoSum: boolean, licenseActivated: boolean) {
@@ -698,7 +806,7 @@ export class MixerAudioEngine {
     setP('clipMode', clipModeIdx);
   }
 
-  applyFxRackParams(fxRack: FxRackState) {
+  applyFxRackParams(fxRack: FxRackState, licenseActivated = true) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     const activeEchoSlot =
@@ -718,7 +826,7 @@ export class MixerAudioEngine {
               (echo.rChPreDelayPct / 100) * 0.04,
           ),
         );
-        const fb = activeEchoSlot.power ? Math.min(0.88, Math.max(0, echo.repeatPct / 100)) : 0;
+        const fb = licenseActivated && activeEchoSlot.power ? Math.min(0.88, Math.max(0, echo.repeatPct / 100)) : 0;
         const tapeLpfHz =
           echo.mode === 'MOD_TAPE' ? Math.min(echo.lpfHz, 8500) : Math.max(1500, Math.min(20000, echo.lpfHz));
         this.fxDelayNode.delayTime.setTargetAtTime(delaySec, now, 0.03);
@@ -732,12 +840,12 @@ export class MixerAudioEngine {
         this.fxEchoPreDelay?.delayTime.setTargetAtTime(Math.max(0, Math.min(0.2, echo.preDelayMs / 1000)), now, 0.02);
         this.fxEchoHpf?.frequency.setTargetAtTime(Math.max(20, Math.min(800, echo.hpfHz)), now, 0.02);
         this.fxEchoLpf?.frequency.setTargetAtTime(tapeLpfHz, now, 0.02);
-        this.fxEchoWetGain?.gain.setTargetAtTime(activeEchoSlot.power ? echo.levelPct / 100 : 0, now, 0.02);
+        this.fxEchoWetGain?.gain.setTargetAtTime(licenseActivated && activeEchoSlot.power ? echo.levelPct / 100 : 0, now, 0.02);
         this.fxEchoDirectGain?.gain.setTargetAtTime(echo.directPct / 100, now, 0.02);
       } else {
         const delaySec = Math.max(0.06, Math.min(1.4, 0.12 + (activeEchoSlot.p1 / 100) * 0.75));
         this.fxDelayNode.delayTime.setTargetAtTime(delaySec, now, 0.03);
-        const fb = activeEchoSlot.power ? Math.min(0.75, 0.12 + (activeEchoSlot.p2 / 100) * 0.55) : 0;
+        const fb = licenseActivated && activeEchoSlot.power ? Math.min(0.75, 0.12 + (activeEchoSlot.p2 / 100) * 0.55) : 0;
         this.fxDelayFeedback.gain.setTargetAtTime(fb, now, 0.03);
       }
     }
@@ -746,7 +854,7 @@ export class MixerAudioEngine {
       const modBase = echo?.mode === 'MOD_TAPE' ? 0.7 + (echo.modDepthPct / 100) * 1.4 : 1;
       const modMult = (s4.echo ? 0.5 + (s4.echo.modDepthPct / 100) * 1.5 : 1) * modBase;
       const rate = 0.25 + (s4.p1 / 100) * 3.2;
-      const depth = s4.power ? (0.001 + (s4.p2 / 100) * 0.008) * modMult : 0;
+      const depth = licenseActivated && s4.power ? (0.001 + (s4.p2 / 100) * 0.008) * modMult : 0;
       this.fxChorusLfo.frequency.setTargetAtTime(rate, now, 0.03);
       this.fxChorusDepth.gain.setTargetAtTime(depth, now, 0.03);
     }
@@ -766,21 +874,26 @@ export class MixerAudioEngine {
     }
   }
 
+  getBusOutputNode(bus: OutputBusTarget): AudioNode | null {
+    if (bus === 'MON1') return this.mon1Analyser || this.masterPreAnalyser || this.masterAnalyser;
+    if (bus === 'MON2') return this.mon2Analyser || this.masterPreAnalyser || this.masterAnalyser;
+    if (bus === 'IEM1') return this.iem1Analyser || this.masterPreAnalyser || this.masterAnalyser;
+    if (bus === 'MTX1') return this.mtx1Analyser || this.masterAnalyser;
+    return this.masterAnalyser;
+  }
+
   async startOutputSink(
     deviceId: string,
     bus: OutputBusTarget,
   ): Promise<{ ok: boolean; sinkSupported: boolean }> {
-    if (!this.ctx || !this.masterAnalyser) {
+    const sourceNode = this.getBusOutputNode(bus);
+    if (!this.ctx || !sourceNode) {
       return { ok: false, sinkSupported: false };
     }
     this.stopOutputSink(deviceId);
     const dest = this.ctx.createMediaStreamDestination();
     const gainNode = this.ctx.createGain();
-    gainNode.gain.value = bus === 'MAIN_LR' ? 1.0 : 0.85;
-    const sourceNode =
-      bus === 'MON1' || bus === 'MON2'
-        ? this.masterPreAnalyser || this.masterAnalyser
-        : this.masterAnalyser;
+    gainNode.gain.value = bus === 'MAIN_LR' ? 1.0 : 0.92;
     sourceNode.connect(gainNode);
     gainNode.connect(dest);
 
@@ -815,10 +928,7 @@ export class MixerAudioEngine {
     try {
       existing.audioEl.pause();
       existing.audioEl.srcObject = null;
-      const srcNode =
-        existing.bus === 'MON1' || existing.bus === 'MON2'
-          ? this.masterPreAnalyser || this.masterAnalyser
-          : this.masterAnalyser;
+      const srcNode = this.getBusOutputNode(existing.bus);
       try {
         srcNode?.disconnect(existing.gainNode);
       } catch {
@@ -829,6 +939,49 @@ export class MixerAudioEngine {
       // ignore
     }
     this.outputSinks.delete(deviceId);
+  }
+
+  processRealtimeDynamics(
+    channels: MixerChannel[],
+    nowMs: number,
+  ): { peakDb: number; rmsDb: number; gateClosedMap: Map<number, boolean> } {
+    const gateClosedMap = new Map<number, boolean>();
+    let peakDb = -48;
+    let rmsDb = -52;
+    if (!this.ctx || !this.isAudioRunning) {
+      return { peakDb, rmsDb, gateClosedMap };
+    }
+    const now = this.ctx.currentTime;
+    if (this.masterAnalyser) {
+      this.masterAnalyser.getFloatTimeDomainData(this.masterTimeData);
+      const stats = computeWaveformPeakRms(this.masterTimeData);
+      peakDb = stats.peakDb;
+      rmsDb = stats.rmsDb;
+    }
+    channels.forEach((ch) => {
+      if (ch.kind !== 'input') return;
+      const d = this.chains.get(ch.id);
+      if (!d) return;
+      if (!ch.gateOn) {
+        if (d.gateClosed) {
+          d.gateClosed = false;
+          d.gateGain.gain.setTargetAtTime(1, now, 0.01);
+        }
+        gateClosedMap.set(ch.id, false);
+        return;
+      }
+      d.preAnalyser.getFloatTimeDomainData(d.preTimeData);
+      const st = computeWaveformPeakRms(d.preTimeData);
+      const holdMs = Math.max(40, Math.min(400, ch.heater?.gateHold || 140));
+      const res = evaluateGateEnvelope(st.rmsDb, ch.gateThr, d.gateClosed, d.gateHoldUntilMs, nowMs, holdMs);
+      d.gateHoldUntilMs = res.nextHoldUntilMs;
+      if (res.closed !== d.gateClosed) {
+        d.gateClosed = res.closed;
+        d.gateGain.gain.setTargetAtTime(res.closed ? 0.025 : 1.0, now, res.closed ? 0.045 : 0.005);
+      }
+      gateClosedMap.set(ch.id, res.closed);
+    });
+    return { peakDb, rmsDb, gateClosedMap };
   }
 
   startBandSynth(bpm: number) {

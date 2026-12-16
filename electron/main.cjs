@@ -7,6 +7,15 @@ function getUdpSocket() {
   if (!udpSocket) {
     udpSocket = dgram.createSocket('udp4');
     udpSocket.on('error', () => {});
+    udpSocket.on('message', (msg, rinfo) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('osc:rx', {
+          ip: rinfo.address,
+          port: rinfo.port,
+          bytes: Array.from(msg),
+        });
+      }
+    });
   }
   return udpSocket;
 }

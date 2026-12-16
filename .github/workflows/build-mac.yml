@@ -1,5 +1,4 @@
-
-  name: Build macOS DMG & ZIP (${{ matrix.arch }})
+name: Build macOS DMG & ZIP (${{ matrix.arch }})
   needs: verify
   strategy:
     fail-fast: false

@@ -28,10 +28,21 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
       - name: Install dependencies
-        run: npm ci --legacy-peer-deps
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
+
+      - name: Verify desktop build resources
+        run: |
+          test -f build/icon.png
+          test -f build/icon.ico
+          test -f build/icon.icns
+          test -f build/entitlements.mac.plist
 
       - name: Run unit tests & TypeScript lint
         run: |
@@ -63,7 +74,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
       - name: Cache Electron 22 binaries (Win7+ compatible)
         uses: actions/cache@v4
@@ -71,25 +81,24 @@ jobs:
           path: |
             ~\AppData\Local\electron\Cache
             ~\AppData\Local\electron-builder\Cache
-          key: electron-win7-22.3.27-${{ hashFiles('package-lock.json', 'electron-builder.yml') }}
+          key: electron-win7-22.3.27-${{ hashFiles('electron-builder.yml', 'package.json') }}
           restore-keys: |
             electron-win7-22.3.27-
 
       - name: Install dependencies
-        run: npm ci --legacy-peer-deps
-
-      - name: Build web bundle for Electron (Chromium 108 / Win7+)
-        env:
-          ELECTRON_BUILD: "true"
-        run: npm run build
-
-      - name: Install Electron 22.3.27 (Last Win7/8/8.1 LTS) & electron-builder
-        run: npm install --no-save electron@22.3.27 electron-builder@24.13.3
+        shell: pwsh
+        run: |
+          if (Test-Path package-lock.json) {
+            npm ci --legacy-peer-deps
+            if ($LASTEXITCODE -ne 0) { npm install --legacy-peer-deps }
+          } else {
+            npm install --legacy-peer-deps
+          }
 
       - name: Package Windows 7+ Setup & Portable (.exe x64 + ia32)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npx electron-builder --win nsis portable --x64 --ia32 --config electron-builder.yml
+        run: npm run build:win
 
       - name: Upload Windows 7+ artifacts
         uses: actions/upload-artifact@v4
@@ -114,7 +123,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
       - name: Cache Electron 22 binaries
         uses: actions/cache@v4
@@ -122,25 +130,22 @@ jobs:
           path: |
             ~/.cache/electron
             ~/.cache/electron-builder
-          key: electron-mac-22.3.27-${{ hashFiles('package-lock.json', 'electron-builder.yml') }}
+          key: electron-mac-22.3.27-${{ hashFiles('electron-builder.yml', 'package.json') }}
           restore-keys: |
             electron-mac-22.3.27-
 
       - name: Install dependencies
-        run: npm ci --legacy-peer-deps
-
-      - name: Build web bundle for Electron
-        env:
-          ELECTRON_BUILD: "true"
-        run: npm run build
-
-      - name: Install Electron 22.3.27 & electron-builder
-        run: npm install --no-save electron@22.3.27 electron-builder@24.13.3
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
 
       - name: Package macOS app (.dmg & .zip)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npx electron-builder --mac dmg zip --arm64 --x64 --config electron-builder.yml
+        run: npm run build:mac
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4

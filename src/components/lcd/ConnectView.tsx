@@ -117,7 +117,7 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
             onClick={onOpenDesktopBuilder}
             className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold text-cyan-300"
           >
-            ⊞ .EXE Win
+            ⊞ .EXE / .DMG
           </button>
           <button
             type="button"

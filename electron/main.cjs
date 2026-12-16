@@ -207,11 +207,29 @@ if (!gotLock) {
 
     ipcMain.handle('win:openSoundSettings', () => {
       return new Promise((resolve) => {
-        if (process.platform !== 'win32') {
-          resolve({ ok: false, error: 'Only available on Windows' });
+        if (process.platform === 'win32') {
+          exec('control mmsys.cpl sounds', (err) => {
+            resolve(err ? { ok: false, error: err.message } : { ok: true });
+          });
           return;
         }
-        exec('control mmsys.cpl sounds', (err) => {
+        if (process.platform === 'darwin') {
+          exec('open -a "Audio MIDI Setup"', (err) => {
+            resolve(err ? { ok: false, error: err.message } : { ok: true });
+          });
+          return;
+        }
+        resolve({ ok: false, error: 'Unsupported platform' });
+      });
+    });
+
+    ipcMain.handle('mac:openAudioMidiSetup', () => {
+      return new Promise((resolve) => {
+        if (process.platform !== 'darwin') {
+          resolve({ ok: false, error: 'Only available on macOS' });
+          return;
+        }
+        exec('open -a "Audio MIDI Setup"', (err) => {
           resolve(err ? { ok: false, error: err.message } : { ok: true });
         });
       });
@@ -233,6 +251,17 @@ if (!gotLock) {
         createWindow();
       }
     });
+  });
+
+  app.on('will-quit', () => {
+    if (udpSocket) {
+      try {
+        udpSocket.close();
+      } catch {
+        // ignore close error
+      }
+      udpSocket = null;
+    }
   });
 
   app.on('window-all-closed', () => {

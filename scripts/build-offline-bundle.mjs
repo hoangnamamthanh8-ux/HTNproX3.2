@@ -44,40 +44,63 @@ const offlineHtml = `<!doctype html>
 const offlineHtmlPath = path.join(outDir, 'HTNproX_X32_32CH_Offline.html');
 fs.writeFileSync(offlineHtmlPath, offlineHtml, 'utf8');
 
-// 3. Assemble ZIP archive (Offline HTML + macOS double-click launcher + full Win7+/Mac/GitHub source)
+// 3. Assemble ZIP archive (Offline HTML + one-click Win .EXE & Mac .DMG builders + full source)
 const zipPath = path.join(outDir, 'HTNproX-X32-Offline.zip');
 const macLauncher = `#!/bin/bash
 DIR="$(cd "$(dirname "$0")" && pwd)"
 open "$DIR/HTNproX_X32_32CH_Offline.html"
 `;
 
-const guideTxt = `HTNproX X32 Vintage Console 32CH — Gói Phần Mềm Offline & Build Windows 7+ / macOS
-================================================================================
+const macDmgBuilder = `#!/bin/bash
+set -e
+DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -f "$DIR/HTNproX-X32-Source/scripts/build-mac.sh" ]; then
+  bash "$DIR/HTNproX-X32-Source/scripts/build-mac.sh"
+elif [ -f "$DIR/scripts/build-mac.sh" ]; then
+  bash "$DIR/scripts/build-mac.sh"
+else
+  echo "[LOI] Khong tim thay HTNproX-X32-Source/scripts/build-mac.sh"
+  exit 1
+fi
+`;
+
+const winExeBuilder = `@echo off\r\nchcp 65001 >nul\r\ncd /d "%~dp0"\r\nif exist "HTNproX-X32-Source\\scripts\\build-win7.bat" (\r\n  call "HTNproX-X32-Source\\scripts\\build-win7.bat"\r\n  exit /b %errorlevel%\r\n)\r\nif exist "scripts\\build-win7.bat" (\r\n  call "scripts\\build-win7.bat"\r\n  exit /b %errorlevel%\r\n)\r\necho [LOI] Khong tim thay HTNproX-X32-Source\\scripts\\build-win7.bat\r\npause\r\n`;
+
+const guideTxt = `HTNproX X32 Vintage Console 32CH — Gói Phần Mềm Offline & Build Windows (.EXE) / macOS (.DMG)
+================================================================================================
 
 1. CHẠY OFFLINE NGAY (KHÔNG CẦN MẠNG / KHÔNG CẦN CÀI ĐẶT):
    - Cách 1: Nhấn đúp mở file "HTNproX_X32_32CH_Offline.html" bằng Chrome, Edge hoặc Safari.
    - Cách 2 (macOS): Nhấn đúp file "MO_APP_MAC_OFFLINE.command".
 
-2. KÍCH HOẠT KEY OFFLINE (MỞ KHÓA EQ/RTA, EFFECTS & AUTO FBE):
+2. XUẤT FILE CÀI ĐẶT WINDOWS (.EXE 64-bit & 32-bit, Win 7/8/10/11):
+   - Nhấn đúp file "TAO_FILE_EXE_WIN.bat" (hoặc chạy "HTNproX-X32-Source\\scripts\\build-win7.bat").
+   - Hoặc chạy dòng lệnh trong "HTNproX-X32-Source":
+       npm install --legacy-peer-deps
+       npm run build:win
+   - Kết quả trong "HTNproX-X32-Source\\release\\":
+       • HTNproX X32-1.0.0-win7plus-x64-setup.exe (Bộ cài đặt 64-bit)
+       • HTNproX X32-1.0.0-win7plus-x64-portable.exe (Chạy ngay 64-bit)
+       • HTNproX X32-1.0.0-win7plus-ia32-setup.exe / portable.exe (32-bit Win 7)
+
+3. XUẤT FILE CÀI ĐẶT macOS (.DMG & .ZIP cho Apple Silicon arm64 + Intel x64):
+   - Nhấn đúp file "TAO_FILE_DMG_MAC.command" (hoặc chạy "bash HTNproX-X32-Source/scripts/build-mac.sh").
+   - Hoặc chạy dòng lệnh trong "HTNproX-X32-Source":
+       npm install --legacy-peer-deps
+       npm run build:mac
+   - Kết quả trong "HTNproX-X32-Source/release/":
+       • HTNproX X32-1.0.0-mac-arm64.dmg (Mac M1/M2/M3/M4)
+       • HTNproX X32-1.0.0-mac-x64.dmg (Mac Intel)
+
+4. KÍCH HOẠT KEY OFFLINE (MỞ KHÓA EQ/RTA, EFFECTS & AUTO FBE):
    - Khi mở phần mềm, bấm nút "🔒 NHẬP KEY OFFLINE" trên thanh tiêu đề LCD để xem Serial thiết bị (VD: HTNPRO-2026-XXXX).
-   - Chạy công cụ tạo key offline trên máy chủ quản trị:
+   - Chạy công cụ tạo key offline trên máy quản trị:
        node HTNproX-X32-Source/scripts/keygen-offline.mjs HTNPRO-2026-XXXX
    - Nhập mã HTN12-2026-XXXX-XXXX vào hộp thoại để mở khóa vĩnh viễn trên thiết bị đó.
 
-3. BUILD FILE CÀI ĐẶT WINDOWS 7 / 8 / 10 / 11 (.EXE 64-bit & 32-bit) HOẶC macOS (.DMG):
-   - Dùng Electron 22.3.27 (tương thích Windows 7 SP1 trở lên) và chạy trong "HTNproX-X32-Source":
-       - Trên Windows: chạy file "scripts\\build-win7.bat" hoặc chạy lệnh:
-         npm install
-         npm install --no-save electron@22.3.27 electron-builder@24.13.3
-         set CSC_IDENTITY_AUTO_DISCOVERY=false && npm run build:win
-       - Trên macOS:
-         npm install
-         npm install --no-save electron@22.3.27 electron-builder@24.13.3
-         CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:mac
-
-4. TỰ ĐỘNG BUILD APP TRÊN GITHUB ACTIONS:
-   - Thư mục "HTNproX-X32-Source" đã có sẵn ".github/workflows/build-mac.yml" và "electron-builder.yml".
-   - Push code lên GitHub để xuất bản dựng Windows 7+ (.exe x64 & x86 Setup/Portable), macOS (.dmg/.zip) và Offline ZIP.
+5. TỰ ĐỘNG BUILD APP TRÊN GITHUB ACTIONS:
+   - Thư mục "HTNproX-X32-Source" đã có sẵn ".github/workflows/build-mac.yml", "electron-builder.yml" và bộ icon "build/".
+   - Push code lên GitHub (hoặc tạo tag v1.0.0) để GitHub Actions tự động xuất bản cài đặt .EXE (Windows) và .DMG (macOS).
 `;
 
 const pyScript = `
@@ -87,6 +110,8 @@ root = ${JSON.stringify(rootDir)}
 zip_path = ${JSON.stringify(zipPath)}
 offline_html_path = ${JSON.stringify(offlineHtmlPath)}
 mac_launcher = ${JSON.stringify(macLauncher)}
+mac_dmg_builder = ${JSON.stringify(macDmgBuilder)}
+win_exe_builder = ${JSON.stringify(winExeBuilder)}
 guide_txt = ${JSON.stringify(guideTxt)}
 
 include_dirs = ['src', 'electron', 'build', '.github', 'scripts']
@@ -109,6 +134,11 @@ with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED, compressle
     info_cmd.external_attr = (0o755 << 16)
     zf.writestr(info_cmd, mac_launcher.encode('utf-8'))
 
+    info_dmg = zipfile.ZipInfo('TAO_FILE_DMG_MAC.command')
+    info_dmg.external_attr = (0o755 << 16)
+    zf.writestr(info_dmg, mac_dmg_builder.encode('utf-8'))
+
+    zf.writestr('TAO_FILE_EXE_WIN.bat', win_exe_builder.encode('utf-8'))
     zf.writestr('HUONG_DAN.txt', guide_txt.encode('utf-8'))
 
     for f in include_files:
@@ -126,7 +156,11 @@ with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED, compressle
                     continue
                 full = os.path.join(cur_root, fname)
                 rel = os.path.relpath(full, root)
-                zf.write(full, os.path.join('HTNproX-X32-Source', rel))
+                zi = zipfile.ZipInfo.from_file(full, os.path.join('HTNproX-X32-Source', rel))
+                if fname.endswith('.sh') or fname.endswith('.command'):
+                    zi.external_attr = (0o755 << 16)
+                with open(full, 'rb') as fp:
+                    zf.writestr(zi, fp.read(), compress_type=zipfile.ZIP_DEFLATED)
 
 print('Created ZIP:', zip_path, round(os.path.getsize(zip_path) / 1024, 1), 'KB')
 `;

@@ -6,6 +6,19 @@ echo  (Electron 22.3.27 LTS - Ho tro x64 64-bit va ia32 32-bit)
 echo ============================================================
 cd /d "%~dp0.."
 
+where node >nul 2>nul
+if errorlevel 1 (
+  echo [LOI] Khong tim thay Node.js! Hay cai Node.js LTS tu https://nodejs.org
+  pause
+  exit /b 1
+)
+
+if not exist build\icon.ico (
+  echo [LOI] Thieu file build\icon.ico! Vui long kiem tra lai thu muc build\.
+  pause
+  exit /b 1
+)
+
 if exist package-lock.json (
   call npm ci --legacy-peer-deps
   if errorlevel 1 call npm install --legacy-peer-deps
@@ -14,15 +27,7 @@ if exist package-lock.json (
 )
 if errorlevel 1 goto :err
 
-set ELECTRON_BUILD=true
-call npm run build
-if errorlevel 1 goto :err
-
-call npm install --no-save electron@22.3.27 electron-builder@24.13.3
-if errorlevel 1 goto :err
-
-set CSC_IDENTITY_AUTO_DISCOVERY=false
-call npx electron-builder --win nsis portable --x64 --ia32 --config electron-builder.yml
+call node scripts/build-desktop.mjs --win
 if errorlevel 1 goto :err
 
 echo.

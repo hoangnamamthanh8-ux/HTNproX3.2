@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('htnproxDesktop', {
   arch: process.arch,
   sendOsc: (ip, port, bytes) => ipcRenderer.invoke('osc:send', { ip, port, bytes }),
   openWinSoundSettings: () => ipcRenderer.invoke('win:openSoundSettings'),
+  openMacAudioMidiSetup: () => ipcRenderer.invoke('mac:openAudioMidiSetup'),
   getSystemInfo: () => ipcRenderer.invoke('app:getSystemInfo'),
   onOscRx: (cb) => {
     const handler = (_event, data) => cb(data);

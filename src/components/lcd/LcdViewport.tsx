@@ -266,10 +266,10 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             <button
               type="button"
               onClick={props.onOpenDesktopBuilder}
-              title="Tải file cài đặt Windows (.EXE) / Offline"
+              title="Tạo & tải file cài đặt Windows (.EXE) / macOS (.DMG) / Offline ZIP"
               className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-cyan-300 border-cyan-500/40"
             >
-              ⊞ .EXE WIN
+              ⊞ .EXE / .DMG
             </button>
             <button
               type="button"

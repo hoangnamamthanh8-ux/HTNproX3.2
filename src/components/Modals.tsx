@@ -340,7 +340,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
         <div className="w-full max-w-xl mixer-module p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
             <h2 className="text-sm font-extrabold text-cyan-300">
-              ⊞ Tạo File Cài Đặt Windows (.EXE) • macOS • Offline ZIP
+              ⊞ Xuất File Cài Đặt Windows (.EXE) • macOS (.DMG) • Offline ZIP
             </h2>
             <button
               type="button"
@@ -353,24 +353,40 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
           </div>
           <div className="bg-[#080c14] border border-slate-800 rounded p-3 text-xs text-slate-300 space-y-2 leading-relaxed">
             <div>
-              <span className="font-extrabold text-emerald-300">1. Đóng gói file .EXE cài đặt cho Windows 7 / 8 / 10 / 11 (x64 &amp; 32-bit):</span>
+              <span className="font-extrabold text-emerald-300">1. Xuất file .EXE cài đặt Windows 7 / 8 / 10 / 11 (x64 &amp; 32-bit):</span>
               <div className="text-[11px] text-slate-400 mt-0.5">
-                Tải <span className="font-mono-tech text-sky-300">HTNproX-X32-Offline.zip</span>, giải nén và chạy{' '}
-                <span className="font-mono-tech text-amber-300">HTNproX-X32-Source\scripts\build-win7.bat</span> (hoặc tải{' '}
-                <span className="font-mono-tech text-cyan-300">HTNproX_Build_Win_EXE.bat</span> đặt cạnh thư mục vừa giải nén). Script sẽ tự động tạo file cài đặt{' '}
-                <span className="font-mono-tech text-emerald-300">HTNproX X32-1.0.0-win7plus-x64-setup.exe</span> &amp; bản Portable <span className="font-mono-tech text-emerald-300">.exe</span> trong thư mục <span className="font-mono-tech text-white">release\</span>.
+                Tải <span className="font-mono-tech text-sky-300">HTNproX-X32-Offline.zip</span>, giải nén và nhấn đúp{' '}
+                <span className="font-mono-tech text-amber-300">TAO_FILE_EXE_WIN.bat</span> (hoặc{' '}
+                <span className="font-mono-tech text-cyan-300">scripts\build-win7.bat</span>). Tạo tự động{' '}
+                <span className="font-mono-tech text-emerald-300">HTNproX X32-1.0.0-win7plus-x64-setup.exe</span> &amp;{' '}
+                <span className="font-mono-tech text-emerald-300">portable.exe</span> trong thư mục{' '}
+                <span className="font-mono-tech text-white">release\</span>.
               </div>
             </div>
             <div>
-              <span className="font-extrabold text-sky-300">2. Tự động build .EXE trên GitHub Actions:</span>
+              <span className="font-extrabold text-cyan-300">2. Xuất file .DMG cài đặt macOS (Apple Silicon M1–M4 &amp; Intel x64):</span>
               <div className="text-[11px] text-slate-400 mt-0.5">
-                Workflow <span className="font-mono-tech text-sky-300">.github/workflows/build-mac.yml</span> đã cấu hình sẵn Electron 22.3.27 LTS + <span className="font-mono-tech text-sky-300">build/icon.ico</span> để xuất file <span className="font-mono-tech text-white">.exe</span> tự động khi push lên GitHub.
+                Giải nén <span className="font-mono-tech text-sky-300">HTNproX-X32-Offline.zip</span> trên máy Mac và nhấn đúp{' '}
+                <span className="font-mono-tech text-amber-300">TAO_FILE_DMG_MAC.command</span> (hoặc chạy{' '}
+                <span className="font-mono-tech text-cyan-300">npm run build:mac</span>). Tạo tự động{' '}
+                <span className="font-mono-tech text-emerald-300">HTNproX X32-1.0.0-mac-arm64.dmg</span> &amp;{' '}
+                <span className="font-mono-tech text-emerald-300">mac-x64.dmg</span> kèm icon Retina &amp; quyền CoreAudio.
               </div>
             </div>
             <div>
-              <span className="font-extrabold text-amber-300">3. Chạy Offline ngay không cần cài đặt:</span>
+              <span className="font-extrabold text-sky-300">3. Tự động build .EXE &amp; .DMG trên GitHub Actions:</span>
               <div className="text-[11px] text-slate-400 mt-0.5">
-                Mở trực tiếp file <span className="font-mono-tech text-white">HTNproX_X32_32CH_Offline.html</span> trong gói ZIP bằng Chrome/Edge trên Windows (hỗ trợ đầy đủ Soundcard USB 48kHz &amp; Multi-Out).
+                Workflow <span className="font-mono-tech text-sky-300">.github/workflows/build-mac.yml</span> đã tích hợp đầy đủ{' '}
+                <span className="font-mono-tech text-sky-300">build/icon.ico</span>,{' '}
+                <span className="font-mono-tech text-sky-300">build/icon.icns</span> &amp;{' '}
+                <span className="font-mono-tech text-sky-300">entitlements.mac.plist</span> để tự xuất bản cài đặt Windows + macOS khi push lên GitHub.
+              </div>
+            </div>
+            <div>
+              <span className="font-extrabold text-amber-300">4. Chạy Offline ngay không cần cài đặt:</span>
+              <div className="text-[11px] text-slate-400 mt-0.5">
+                Mở trực tiếp <span className="font-mono-tech text-white">HTNproX_X32_32CH_Offline.html</span> (hoặc{' '}
+                <span className="font-mono-tech text-white">MO_APP_MAC_OFFLINE.command</span> trên Mac) bằng Chrome/Edge/Safari.
               </div>
             </div>
           </div>
@@ -378,9 +394,9 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
             <button
               type="button"
               onClick={onDownloadMacCommand}
-              className="hw-btn px-3 py-1.5 rounded text-xs font-bold text-slate-300"
+              className="hw-btn px-3 py-1.5 rounded text-xs font-extrabold text-amber-300 border-amber-500/40"
             >
-              🍎 Mac .command
+              🍎 Tải Script Build .DMG (.command)
             </button>
             <button
               type="button"

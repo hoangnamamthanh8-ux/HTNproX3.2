@@ -56,6 +56,7 @@ declare global {
       arch?: string;
       sendOsc?: (ip: string, port: number, bytes: number[]) => Promise<{ ok: boolean; error?: string }>;
       openWinSoundSettings?: () => Promise<{ ok: boolean; error?: string }>;
+      openMacAudioMidiSetup?: () => Promise<{ ok: boolean; error?: string }>;
       getSystemInfo?: () => Promise<{ platform: string; arch: string; release: string; electronVersion: string }>;
     };
   }
@@ -2198,8 +2199,8 @@ export default function App() {
         }
         onDownloadMacCommand={() =>
           triggerTextDownload(
-            'HTNproX_MacApp_Builder.command',
-            `#!/bin/bash\necho "HTNproX X32 Console Desktop Launcher"\nopen "http://localhost:3000"\n`,
+            'HTNproX_Build_Mac_DMG.command',
+            `#!/bin/bash\nset -e\necho "============================================================"\necho " HTNproX X32 - Tao File Cai Dat .DMG & .ZIP cho macOS"\necho "============================================================"\nDIR="$(cd "$(dirname "$0")" && pwd)"\ncd "$DIR"\nif [ -f "HTNproX-X32-Source/scripts/build-mac.sh" ]; then\n  bash "HTNproX-X32-Source/scripts/build-mac.sh"\n  exit $?\nfi\nif [ -f "scripts/build-mac.sh" ]; then\n  bash "scripts/build-mac.sh"\n  exit $?\nfi\necho "[HUONG DAN] Hay giai nen file HTNproX-X32-Offline.zip vao cung thu muc nay roi chay lai!"\nread -r -p "Nhan Enter de dong..." _\n`,
           )
         }
         onDownloadWinExeBuilder={() =>

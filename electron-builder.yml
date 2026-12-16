@@ -2,6 +2,7 @@ appId: com.htnprox.x32console
 productName: HTNproX X32
 copyright: Copyright © 2026 HTNproX Audio
 electronVersion: 22.3.27
+asar: true
 
 directories:
   output: release
@@ -12,6 +13,7 @@ files:
   - electron/**/*
   - build/icon.ico
   - build/icon.png
+  - build/icon.icns
   - package.json
 
 extraMetadata:
@@ -19,13 +21,16 @@ extraMetadata:
 
 mac:
   category: public.app-category.music
-  icon: build/icon.png
+  icon: build/icon.icns
+  minimumSystemVersion: "10.13.0"
   hardenedRuntime: false
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
     NSMicrophoneUsageDescription: HTNproX X32 Console cần quyền truy cập micro và giao diện âm thanh USB/Loopback để xử lý tín hiệu trực tiếp.
+    NSAudioCaptureUsageDescription: HTNproX X32 Console cần quyền thu âm thanh hệ thống và Soundcard USB cho bàn mixer DSP.
+    NSLocalNetworkUsageDescription: HTNproX X32 Console sử dụng mạng LAN/Wi-Fi để đồng bộ giao thức OSC UDP với mixer X32/XR12.
     NSCameraUsageDescription: Không sử dụng camera.
   target:
     - target: dmg
@@ -53,12 +58,16 @@ win:
 nsis:
   oneClick: false
   perMachine: false
+  allowElevation: true
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
   shortcutName: HTNproX X32 Console
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
   artifactName: ${productName}-${version}-win7plus-${arch}-setup.${ext}
 
 portable:
@@ -66,6 +75,18 @@ portable:
 
 dmg:
   title: HTNproX X32 Vintage Console 32CH
+  icon: build/icon.icns
+  format: UDZO
+  window:
+    width: 540
+    height: 380
+  contents:
+    - x: 145
+      y: 185
+    - x: 395
+      y: 185
+      type: link
+      path: /Applications
   artifactName: ${productName}-${version}-mac-${arch}.${ext}
 
 zip:

@@ -1,53 +1,48 @@
 
-build-mac:
-  name: Build macOS DMG & ZIP (${{ matrix.arch }})
-  needs: verify
-  strategy:
-    fail-fast: false
-    matrix:
-      include:
-        - arch: arm64
-          runner: macos-15
-          flag: --arm64
-        - arch: x64
-          runner: macos-15-large
-          flag: --x64
+name: Build HTNproX macOS
 
-  runs-on: ${{ matrix.runner }}
-  timeout-minutes: 35
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  workflow_dispatch:
 
-  steps:
-    - name: Checkout
-      uses: actions/checkout@v4
+permissions:
+  contents: read
 
-    - name: Setup Node.js
-      uses: actions/setup-node@v4
-      with:
-        node-version: 22
-        cache: npm
+jobs:
+  build-mac:
+    name: Build macOS DMG & ZIP
+    runs-on: macos-15
+    timeout-minutes: 35
 
-    - name: Install dependencies
-      run: npm ci --legacy-peer-deps
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-    - name: Prepare build assets
-      run: node scripts/ensure-build-assets.mjs
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
 
-    - name: Build macOS
-      env:
-        CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      run: npm run build:mac -- ${{ matrix.flag }}
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
 
-    - name: Verify artifacts
-      run: |
-        test -n "$(find release -maxdepth 1 -name '*.dmg' -print -quit)"
-        test -n "$(find release -maxdepth 1 -name '*.zip' -print -quit)"
-        ls -lh release/
+      - name: Prepare build assets
+        run: node scripts/ensure-build-assets.mjs
 
-    - name: Upload artifacts
-      uses: actions/upload-artifact@v4
-      with:
-        name: HTNproX-macOS-${{ matrix.arch }}
-        path: |
-          release/*.dmg
-          release/*.zip
-        if-no-files-found: error
+      - name: Build macOS ARM64
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run build:mac -- --arm64
+
+      - name: Upload ARM64
+        uses: actions/upload-artifact@v4
+        with:
+          name: HTNproX-macOS-ARM64
+          path: |
+            release/*.dmg
+            release/*.zip
+          if-no-files-found: error

@@ -44,6 +44,7 @@ interface ConsoleModalsProps {
   onDownloadMacCommand: () => void;
   onDownloadWinExeBuilder: () => void;
   onDownloadOfflineHtml: () => void;
+  onDownloadStandaloneHtml: () => void;
   licenseState: LicenseState;
   onActivateLicense: (serial: string, code: string) => { ok: boolean; msg: string };
   onDeactivateLicense?: () => void;
@@ -73,6 +74,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
   onDownloadMacCommand,
   onDownloadWinExeBuilder,
   onDownloadOfflineHtml,
+  onDownloadStandaloneHtml,
   licenseState,
   onActivateLicense,
   onDeactivateLicense,
@@ -427,10 +429,17 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
             </button>
             <button
               type="button"
+              onClick={onDownloadStandaloneHtml}
+              className="hw-btn px-3 py-1.5 rounded text-xs font-extrabold text-emerald-300 border-emerald-500/50"
+            >
+              ⚡ Tải App Chạy Ngay (.HTML Offline)
+            </button>
+            <button
+              type="button"
               onClick={onDownloadOfflineHtml}
               className="hw-btn px-3 py-1.5 rounded text-xs font-extrabold active-green"
             >
-              ⬇ Tải Full Source + Offline (.ZIP)
+              ⬇ Tải Gói Đóng Gói Trực Tiếp (.ZIP)
             </button>
           </div>
         </div>

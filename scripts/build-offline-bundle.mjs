@@ -44,20 +44,40 @@ const offlineHtml = `<!doctype html>
 const offlineHtmlPath = path.join(outDir, 'HTNproX_X32_32CH_Offline.html');
 fs.writeFileSync(offlineHtmlPath, offlineHtml, 'utf8');
 
-// 3. Assemble ZIP archive (Offline HTML + one-click Win .EXE & Mac .DMG builders + full source)
+// 3. Assemble ZIP archive (Offline HTML + standalone desktop launchers + Win/Mac builders + full source)
 const zipPath = path.join(outDir, 'HTNproX-X32-Offline.zip');
 const macLauncher = `#!/bin/bash
 DIR="$(cd "$(dirname "$0")" && pwd)"
-open "$DIR/HTNproX_X32_32CH_Offline.html"
+HTML_PATH="$DIR/HTNproX_X32_32CH_Offline.html"
+APP_URL="file://$HTML_PATH"
+
+CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+EDGE_BIN="/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+BRAVE_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+
+if [ -x "$CHROME_BIN" ]; then
+  nohup "$CHROME_BIN" --app="$APP_URL" --new-window >/dev/null 2>&1 &
+  exit 0
+elif [ -x "$EDGE_BIN" ]; then
+  nohup "$EDGE_BIN" --app="$APP_URL" --new-window >/dev/null 2>&1 &
+  exit 0
+elif [ -x "$BRAVE_BIN" ]; then
+  nohup "$BRAVE_BIN" --app="$APP_URL" --new-window >/dev/null 2>&1 &
+  exit 0
+fi
+
+open "$HTML_PATH"
 `;
+
+const winLauncher = `@echo off\r\nchcp 65001 >nul\r\nset "HTML_PATH=%~dp0HTNproX_X32_32CH_Offline.html"\r\nset "HTML_URL=file:///%HTML_PATH:\\=/%"\r\nfor %%B in (\r\n  "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe"\r\n  "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe"\r\n  "%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe"\r\n  "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe"\r\n  "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe"\r\n) do (\r\n  if exist %%~B (\r\n    start "" %%~B --app="%HTML_URL%" --new-window\r\n    exit /b 0\r\n  )\r\n)\r\nstart "" "%HTML_PATH%"\r\n`;
 
 const macDmgBuilder = `#!/bin/bash
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 if [ -f "$DIR/HTNproX-X32-Source/scripts/build-mac.sh" ]; then
-  bash "$DIR/HTNproX-X32-Source/scripts/build-mac.sh"
+  bash "$DIR/HTNproX-X32-Source/scripts/build-mac.sh" "$@"
 elif [ -f "$DIR/scripts/build-mac.sh" ]; then
-  bash "$DIR/scripts/build-mac.sh"
+  bash "$DIR/scripts/build-mac.sh" "$@"
 else
   echo "[LOI] Khong tim thay HTNproX-X32-Source/scripts/build-mac.sh"
   exit 1
@@ -66,41 +86,32 @@ fi
 
 const winExeBuilder = `@echo off\r\nchcp 65001 >nul\r\ncd /d "%~dp0"\r\nif exist "HTNproX-X32-Source\\scripts\\build-win7.bat" (\r\n  call "HTNproX-X32-Source\\scripts\\build-win7.bat"\r\n  exit /b %errorlevel%\r\n)\r\nif exist "scripts\\build-win7.bat" (\r\n  call "scripts\\build-win7.bat"\r\n  exit /b %errorlevel%\r\n)\r\necho [LOI] Khong tim thay HTNproX-X32-Source\\scripts\\build-win7.bat\r\npause\r\n`;
 
-const guideTxt = `HTNproX X32 Vintage Console 32CH — Gói Phần Mềm Offline & Build Windows (.EXE) / macOS (.DMG)
-================================================================================================
+const guideTxt = `HTNproX X32 Vintage Console 32CH — Gói Phần Mềm Chạy Trực Tiếp Trên Máy & Build .EXE / .DMG
+==================================================================================================
 
-1. CHẠY OFFLINE NGAY (KHÔNG CẦN MẠNG / KHÔNG CẦN CÀI ĐẶT):
-   - Cách 1: Nhấn đúp mở file "HTNproX_X32_32CH_Offline.html" bằng Chrome, Edge hoặc Safari.
-   - Cách 2 (macOS): Nhấn đúp file "MO_APP_MAC_OFFLINE.command".
+1. CHẠY TRỰC TIẾP NGAY TRÊN MÁY (KHÔNG CẦN CÀI ĐẶT / KHÔNG CẦN MẠNG / KHÔNG CẦN NODE.JS):
+   - macOS: Nhấn đúp file "MO_APP_MAC_OFFLINE.command" (mở dạng cửa sổ App độc lập qua Chrome/Edge/Safari).
+     (Nếu macOS báo chặn bảo mật lần đầu: Chuột phải vào file -> chọn "Open" / "Mở", hoặc mở trực tiếp file "HTNproX_X32_32CH_Offline.html").
+   - Windows: Nhấn đúp file "MO_APP_WIN_OFFLINE.bat" hoặc mở trực tiếp "HTNproX_X32_32CH_Offline.html".
 
-2. XUẤT FILE CÀI ĐẶT WINDOWS (.EXE 64-bit & 32-bit, Win 7/8/10/11):
+2. ĐÓNG GÓI FILE CÀI ĐẶT macOS (.DMG & .APP) TRỰC TIẾP TRÊN MÁY MAC CỦA BẠN:
+   - Nhấn đúp file "TAO_FILE_DMG_MAC.command" (tự động build file .dmg cho máy Mac hiện tại và mở sẵn thư mục release/).
+   - Hoặc chạy trong thư mục "HTNproX-X32-Source":
+       bash scripts/build-mac.sh           (Build nhanh cho máy hiện tại)
+       ALL_ARCH=1 bash scripts/build-mac.sh (Build cả Apple Silicon arm64 + Intel x64)
+
+3. ĐÓNG GÓI FILE CÀI ĐẶT WINDOWS (.EXE 64-bit & 32-bit, Win 7/8/10/11):
    - Nhấn đúp file "TAO_FILE_EXE_WIN.bat" (hoặc chạy "HTNproX-X32-Source\\scripts\\build-win7.bat").
-   - Hoặc chạy dòng lệnh trong "HTNproX-X32-Source":
-       npm install --legacy-peer-deps
-       npm run build:win
    - Kết quả trong "HTNproX-X32-Source\\release\\":
        • HTNproX X32-1.0.0-win7plus-x64-setup.exe (Bộ cài đặt 64-bit)
        • HTNproX X32-1.0.0-win7plus-x64-portable.exe (Chạy ngay 64-bit)
        • HTNproX X32-1.0.0-win7plus-ia32-setup.exe / portable.exe (32-bit Win 7)
-
-3. XUẤT FILE CÀI ĐẶT macOS (.DMG & .ZIP cho Apple Silicon arm64 + Intel x64):
-   - Nhấn đúp file "TAO_FILE_DMG_MAC.command" (hoặc chạy "bash HTNproX-X32-Source/scripts/build-mac.sh").
-   - Hoặc chạy dòng lệnh trong "HTNproX-X32-Source":
-       npm install --legacy-peer-deps
-       npm run build:mac
-   - Kết quả trong "HTNproX-X32-Source/release/":
-       • HTNproX X32-1.0.0-mac-arm64.dmg (Mac M1/M2/M3/M4)
-       • HTNproX X32-1.0.0-mac-x64.dmg (Mac Intel)
 
 4. KÍCH HOẠT KEY OFFLINE (MỞ KHÓA EQ/RTA, EFFECTS & AUTO FBE):
    - Khi mở phần mềm, bấm nút "🔒 NHẬP KEY OFFLINE" trên thanh tiêu đề LCD để xem Serial thiết bị (VD: HTNPRO-2026-XXXX).
    - Chạy công cụ tạo key offline trên máy quản trị:
        node HTNproX-X32-Source/scripts/keygen-offline.mjs HTNPRO-2026-XXXX
    - Nhập mã HTN12-2026-XXXX-XXXX vào hộp thoại để mở khóa vĩnh viễn trên thiết bị đó.
-
-5. TỰ ĐỘNG BUILD APP TRÊN GITHUB ACTIONS:
-   - Thư mục "HTNproX-X32-Source" đã có sẵn ".github/workflows/build-mac.yml", "electron-builder.yml" và bộ icon "build/".
-   - Push code lên GitHub (hoặc tạo tag v1.0.0) để GitHub Actions tự động xuất bản cài đặt .EXE (Windows) và .DMG (macOS).
 `;
 
 const pyScript = `
@@ -110,6 +121,7 @@ root = ${JSON.stringify(rootDir)}
 zip_path = ${JSON.stringify(zipPath)}
 offline_html_path = ${JSON.stringify(offlineHtmlPath)}
 mac_launcher = ${JSON.stringify(macLauncher)}
+win_launcher = ${JSON.stringify(winLauncher)}
 mac_dmg_builder = ${JSON.stringify(macDmgBuilder)}
 win_exe_builder = ${JSON.stringify(winExeBuilder)}
 guide_txt = ${JSON.stringify(guideTxt)}
@@ -133,6 +145,8 @@ with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED, compressle
     info_cmd = zipfile.ZipInfo('MO_APP_MAC_OFFLINE.command')
     info_cmd.external_attr = (0o755 << 16)
     zf.writestr(info_cmd, mac_launcher.encode('utf-8'))
+
+    zf.writestr('MO_APP_WIN_OFFLINE.bat', win_launcher.encode('utf-8'))
 
     info_dmg = zipfile.ZipInfo('TAO_FILE_DMG_MAC.command')
     info_dmg.external_attr = (0o755 << 16)

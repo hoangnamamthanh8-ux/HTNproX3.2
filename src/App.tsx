@@ -2444,6 +2444,14 @@ export default function App() {
           a.click();
           a.remove();
         }}
+        onDownloadStandaloneHtml={() => {
+          const a = document.createElement('a');
+          a.href = '/downloads/HTNproX_X32_32CH_Offline.html';
+          a.download = 'HTNproX_X32_32CH_Offline.html';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }}
         licenseState={licenseState}
         onActivateLicense={(serialRaw, codeRaw) => {
           const res = verifyOfflineLicenseKey(serialRaw, codeRaw, licenseState.serial);

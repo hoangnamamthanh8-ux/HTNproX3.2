@@ -14,9 +14,11 @@ const args = new Set(process.argv.slice(2));
 const isWinTarget = args.has('--win');
 const isMacTarget = args.has('--mac');
 const currentArchOnly = args.has('--current-arch');
+const wantArm64 = args.has('--arm64');
+const wantX64 = args.has('--x64');
 
 if (!isWinTarget && !isMacTarget) {
-  console.error('Usage: node scripts/build-desktop.mjs [--win | --mac] [--current-arch]');
+  console.error('Usage: node scripts/build-desktop.mjs [--win | --mac] [--arm64] [--x64] [--current-arch]');
   process.exit(1);
 }
 
@@ -138,7 +140,15 @@ if (isMacTarget) {
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
   const version = pkg.version || '1.0.0';
-  const targetArches = currentArchOnly ? [process.arch === 'arm64' ? 'arm64' : 'x64'] : ['arm64', 'x64'];
+  let targetArches = ['arm64', 'x64'];
+  if (currentArchOnly) {
+    targetArches = [process.arch === 'arm64' ? 'arm64' : 'x64'];
+  } else if (wantArm64 || wantX64) {
+    targetArches = [
+      ...(wantArm64 ? ['arm64'] : []),
+      ...(wantX64 ? ['x64'] : []),
+    ];
+  }
 
   for (const arch of targetArches) {
     detachStaleMacVolumes();

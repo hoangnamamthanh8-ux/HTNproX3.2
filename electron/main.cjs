@@ -1,6 +1,16 @@
 const { app, BrowserWindow, ipcMain, Menu, session, shell, systemPreferences } = require('electron');
 const dgram = require('dgram');
+const os = require('os');
 const path = require('path');
+
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.htnprox.x32console');
+  // Windows 7 (NT 6.1) / 8 (NT 6.2) / 8.1 (NT 6.3) driver compatibility
+  if (/^6\.[1-3]\./.test(os.release())) {
+    app.commandLine.appendSwitch('disable-gpu-sandbox');
+    app.commandLine.appendSwitch('ignore-gpu-blocklist');
+  }
+}
 
 let udpSocket = null;
 function getUdpSocket() {
@@ -119,12 +129,14 @@ async function ensureMacAudioPermissions() {
 }
 
 function createWindow() {
+  const iconFile = process.platform === 'win32' ? '../build/icon.ico' : '../build/icon.png';
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1120,
     minHeight: 720,
     backgroundColor: '#070a0f',
+    icon: path.join(__dirname, iconFile),
     title: 'HTNproX X32 Vintage Console 32CH',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: process.platform === 'darwin' ? { x: 14, y: 12 } : undefined,

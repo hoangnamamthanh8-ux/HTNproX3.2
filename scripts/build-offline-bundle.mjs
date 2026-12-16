@@ -16,10 +16,10 @@ if (!cssFile) {
 }
 const css = fs.readFileSync(path.join(assetsDir, cssFile), 'utf8');
 
-// 2. Bundle React/TypeScript into a standalone IIFE JS bundle (works on file:// without CORS)
+// 2. Bundle React/TypeScript into a standalone IIFE JS bundle (works on file:// and Chromium 108+ / Win7+)
 const tmpJs = '/tmp/htnprox_offline_iife.js';
 execSync(
-  `./node_modules/.bin/esbuild src/main.tsx --bundle --format=iife --minify --jsx=automatic --platform=browser --target=es2022 --loader:.css=empty --define:process.env.NODE_ENV='"production"' --outfile=${tmpJs}`,
+  `./node_modules/.bin/esbuild src/main.tsx --bundle --format=iife --minify --jsx=automatic --platform=browser --target=chrome108 --loader:.css=empty --define:process.env.NODE_ENV='"production"' --outfile=${tmpJs}`,
   { stdio: 'inherit', cwd: rootDir },
 );
 
@@ -44,18 +44,18 @@ const offlineHtml = `<!doctype html>
 const offlineHtmlPath = path.join(outDir, 'HTNproX_X32_32CH_Offline.html');
 fs.writeFileSync(offlineHtmlPath, offlineHtml, 'utf8');
 
-// 3. Assemble ZIP archive (Offline HTML + macOS double-click launcher + full Mac/GitHub source)
+// 3. Assemble ZIP archive (Offline HTML + macOS double-click launcher + full Win7+/Mac/GitHub source)
 const zipPath = path.join(outDir, 'HTNproX-X32-Offline.zip');
 const macLauncher = `#!/bin/bash
 DIR="$(cd "$(dirname "$0")" && pwd)"
 open "$DIR/HTNproX_X32_32CH_Offline.html"
 `;
 
-const guideTxt = `HTNproX X32 Vintage Console 32CH — Gói Phần Mềm Offline & Build GitHub App
-===========================================================================
+const guideTxt = `HTNproX X32 Vintage Console 32CH — Gói Phần Mềm Offline & Build Windows 7+ / macOS
+================================================================================
 
 1. CHẠY OFFLINE NGAY (KHÔNG CẦN MẠNG / KHÔNG CẦN CÀI ĐẶT):
-   - Cách 1: Nhấn đúp mở file "HTNproX_X32_32CH_Offline.html" bằng Chrome, Safari hoặc Edge.
+   - Cách 1: Nhấn đúp mở file "HTNproX_X32_32CH_Offline.html" bằng Chrome, Edge hoặc Safari.
    - Cách 2 (macOS): Nhấn đúp file "MO_APP_MAC_OFFLINE.command".
 
 2. KÍCH HOẠT KEY OFFLINE (MỞ KHÓA EQ/RTA, EFFECTS & AUTO FBE):
@@ -64,16 +64,20 @@ const guideTxt = `HTNproX X32 Vintage Console 32CH — Gói Phần Mềm Offline
        node HTNproX-X32-Source/scripts/keygen-offline.mjs HTNPRO-2026-XXXX
    - Nhập mã HTN12-2026-XXXX-XXXX vào hộp thoại để mở khóa vĩnh viễn trên thiết bị đó.
 
-3. BUILD FILE CÀI ĐẶT macOS (.DMG) HOẶC WINDOWS (.EXE):
-   - Mở Terminal tại thư mục "HTNproX-X32-Source":
-       npm install
-       npm install --no-save electron electron-builder
-       CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:mac   # Trên macOS
-       CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:win   # Trên Windows
+3. BUILD FILE CÀI ĐẶT WINDOWS 7 / 8 / 10 / 11 (.EXE 64-bit & 32-bit) HOẶC macOS (.DMG):
+   - Dùng Electron 22.3.27 (tương thích Windows 7 SP1 trở lên) và chạy trong "HTNproX-X32-Source":
+       - Trên Windows: chạy file "scripts\\build-win7.bat" hoặc chạy lệnh:
+         npm install
+         npm install --no-save electron@22.3.27 electron-builder@24.13.3
+         set CSC_IDENTITY_AUTO_DISCOVERY=false && npm run build:win
+       - Trên macOS:
+         npm install
+         npm install --no-save electron@22.3.27 electron-builder@24.13.3
+         CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:mac
 
 4. TỰ ĐỘNG BUILD APP TRÊN GITHUB ACTIONS:
    - Thư mục "HTNproX-X32-Source" đã có sẵn ".github/workflows/build-mac.yml" và "electron-builder.yml".
-   - Push code lên GitHub và gắn tag (vd: git tag v1.0.0 && git push origin v1.0.0) để tự động xuất Release gồm .dmg, .exe và Offline ZIP.
+   - Push code lên GitHub để xuất bản dựng Windows 7+ (.exe x64 & x86 Setup/Portable), macOS (.dmg/.zip) và Offline ZIP.
 `;
 
 const pyScript = `

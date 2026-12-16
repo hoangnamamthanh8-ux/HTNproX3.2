@@ -1,6 +1,7 @@
 appId: com.htnprox.x32console
 productName: HTNproX X32
 copyright: Copyright © 2026 HTNproX Audio
+electronVersion: 22.3.27
 
 directories:
   output: release
@@ -9,6 +10,8 @@ directories:
 files:
   - dist/**/*
   - electron/**/*
+  - build/icon.ico
+  - build/icon.png
   - package.json
 
 extraMetadata:
@@ -35,22 +38,31 @@ mac:
         - x64
 
 win:
-  icon: build/icon.png
+  icon: build/icon.ico
+  requestedExecutionLevel: asInvoker
   target:
     - target: nsis
       arch:
         - x64
+        - ia32
     - target: portable
       arch:
         - x64
+        - ia32
 
 nsis:
   oneClick: false
+  perMachine: false
   allowToChangeInstallationDirectory: true
-  artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: HTNproX X32 Console
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  artifactName: ${productName}-${version}-win7plus-${arch}-setup.${ext}
 
 portable:
-  artifactName: ${productName}-${version}-win-${arch}-portable.${ext}
+  artifactName: ${productName}-${version}-win7plus-${arch}-portable.${ext}
 
 dmg:
   title: HTNproX X32 Vintage Console 32CH

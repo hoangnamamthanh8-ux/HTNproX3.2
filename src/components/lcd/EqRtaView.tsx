@@ -17,6 +17,7 @@ interface EqRtaViewProps {
   selectedChannel: MixerChannel;
   geq: GeqState;
   pinkNoiseActive?: boolean;
+  testSignalLevelDb?: number;
   licenseActivated: boolean;
   licenseSerial: string;
   onOpenLicenseModal: () => void;
@@ -26,6 +27,7 @@ interface EqRtaViewProps {
   onAutoAlignSub: () => void;
   onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
   onTogglePinkNoise?: () => void;
+  onChangeTestSignalLevelDb?: (db: number) => void;
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
@@ -51,6 +53,7 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   selectedChannel,
   geq,
   pinkNoiseActive = false,
+  testSignalLevelDb,
   licenseActivated,
   licenseSerial,
   onOpenLicenseModal,
@@ -60,6 +63,7 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   onAutoAlignSub,
   onUpdateChannel,
   onTogglePinkNoise,
+  onChangeTestSignalLevelDb,
   registerTick,
 }) => {
   const [subMode, setSubMode] = useState<'rta' | 'room_eq' | 'eq_curves' | 'matrix'>('room_eq');
@@ -70,7 +74,8 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   const [activeSpotIdx, setActiveSpotIdx] = useState<number>(0);
   const [spotFreqHz, setSpotFreqHz] = useState<number>(63.8);
   const [calibrationDepth, setCalibrationDepth] = useState<number>(50);
-  const [noiseGenDb, setNoiseGenDb] = useState<number>(-48);
+  const [localNoiseGenDb, setLocalNoiseGenDb] = useState<number>(-24);
+  const noiseGenDb = testSignalLevelDb ?? localNoiseGenDb;
   const [isHoldRaw, setIsHoldRaw] = useState<boolean>(false);
   const [lastVerifyText, setLastVerifyText] = useState<string>('Measured back: within 1.4 dB of the target curve');
 
@@ -1045,9 +1050,14 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
                 type="range"
                 aria-label="Pink Noise Level"
                 min={-72}
-                max={-6}
+                max={-3}
                 value={noiseGenDb}
-                onChange={(e) => setNoiseGenDb(Number(e.target.value))}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setLocalNoiseGenDb(val);
+                  if (onChangeTestSignalLevelDb) onChangeTestSignalLevelDb(val);
+                  else audioEngine.setTestSignalLevelDb(val);
+                }}
                 className="w-14 accent-fuchsia-400"
               />
               <span>{noiseGenDb}dB</span>

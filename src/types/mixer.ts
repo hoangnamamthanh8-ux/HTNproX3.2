@@ -411,6 +411,8 @@ export interface FullShowPayload {
   fxRackState: FxRackState;
   globalParams: GlobalParams;
   autoFbeActive: boolean;
+  autoDucking?: boolean;
+  proQBands?: ProQBand[];
   activeBankLayer: BankLayerId;
   selectedChId: number;
   recallScope?: SceneRecallScope;

@@ -142,6 +142,7 @@ export class MixerAudioEngine {
   testSignalNode: AudioBufferSourceNode | OscillatorNode | null = null;
   testSignalGain: GainNode | null = null;
   testSignalMode: TestSignalMode | null = null;
+  testSignalLevelDb = -24;
   private testSweepTimer: ReturnType<typeof setInterval> | null = null;
   loopbackStream: MediaStream | null = null;
   usbAudioStream: MediaStream | null = null;
@@ -1399,6 +1400,20 @@ export class MixerAudioEngine {
     this.testSignalMode = null;
   }
 
+  private computeTestSignalGain(mode: TestSignalMode | null, db: number): number {
+    const clampedDb = Math.max(-72, Math.min(-3, db));
+    const baseLin = Math.pow(10, clampedDb / 20);
+    return mode === 'pink' ? baseLin * 0.65 : baseLin;
+  }
+
+  setTestSignalLevelDb(db: number) {
+    this.testSignalLevelDb = Math.max(-72, Math.min(-3, db));
+    if (this.ctx && this.testSignalGain) {
+      const lin = this.computeTestSignalGain(this.testSignalMode, this.testSignalLevelDb);
+      this.testSignalGain.gain.setTargetAtTime(lin, this.ctx.currentTime, 0.02);
+    }
+  }
+
   toggleTestSignal(
     mode: TestSignalMode,
     selectedChId: number,
@@ -1426,16 +1441,20 @@ export class MixerAudioEngine {
         b3 = 0.8665 * b3 + white * 0.3104856;
         b4 = 0.55 * b4 + white * 0.5329522;
         b5 = -0.7616 * b5 - white * 0.016898;
-        out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.03;
+        out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.16;
         b6 = white * 0.115926;
       }
       const src = this.ctx.createBufferSource();
+      const g = this.ctx.createGain();
+      g.gain.value = this.computeTestSignalGain('pink', this.testSignalLevelDb);
       src.buffer = buf;
       src.loop = true;
-      src.connect(dest);
+      src.connect(g);
+      g.connect(dest);
       src.start();
       this.pinkNoiseNode = src;
       this.testSignalNode = src;
+      this.testSignalGain = g;
       this.testSignalMode = 'pink';
       return { active: true, mode: 'pink' };
     }
@@ -1443,7 +1462,7 @@ export class MixerAudioEngine {
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'sine';
-    g.gain.value = 0.126; // -18 dBFS calibration level
+    g.gain.value = this.computeTestSignalGain(mode, this.testSignalLevelDb);
     osc.connect(g);
     g.connect(dest);
 

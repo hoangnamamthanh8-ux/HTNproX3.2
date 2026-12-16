@@ -301,7 +301,7 @@ test('ISO 226 contour, log RTA peak finder, and auto room calibration produce ph
   assert.ok(eq[7] < 0, `100Hz room mode should be cut, got ${eq[7]}`);
 });
 
-import { buildChannelStripPresetPatch, isMusicDuckTargetChannel } from './dspMath';
+import { buildChannelStripPresetPatch, buildVocalChainPatch, isMusicDuckTargetChannel } from './dspMath';
 
 test('channel strip presets and auto-ducking target classification work accurately', () => {
   const vox = buildChannelStripPresetPatch('vocal_male');
@@ -318,6 +318,29 @@ test('channel strip presets and auto-ducking target classification work accurate
   assert.equal(isMusicDuckTargetChannel({ id: 11, kind: 'input', name: 'PC LPB', inputSource: 'USB' }), true);
   assert.equal(isMusicDuckTargetChannel({ id: 5, kind: 'input', name: 'MUSIC', inputSource: 'LINE' }), true);
 });
+
+test('buildVocalChainPatch syncs fxSend with sends[] and honors individual vocal stages', () => {
+  const baseCh = createInitialChannels()[0];
+  const stages = [
+    { id: 1, name: 'HPF & Gate', detail: '', on: true, tag: 'DYN' },
+    { id: 2, name: 'De-Esser', detail: '', on: false, tag: 'CLN' },
+    { id: 3, name: 'Subtractive PEQ', detail: '', on: true, tag: 'EQ' },
+    { id: 4, name: 'Comp', detail: '', on: true, tag: 'CMP' },
+    { id: 6, name: 'Xtec EQ1', detail: '', on: true, tag: 'AIR' },
+    { id: 7, name: 'Tube Sat', detail: '', on: true, tag: 'SAT' },
+    { id: 9, name: 'Reverb', detail: '', on: true, tag: 'REV' },
+    { id: 11, name: 'Delay', detail: '', on: true, tag: 'DLY' },
+  ];
+  const patch = buildVocalChainPatch(baseCh, 'bolero', stages);
+  assert.equal(patch.fxSend, 54);
+  assert.equal(patch.sends?.[0], 54);
+  assert.equal(patch.sends?.[1], 46);
+  assert.equal(patch.heater?.deEss, 0);
+  assert.equal(patch.heater?.stages.cleaner, false);
+  assert.equal(patch.heater?.stages.sat, true);
+  assert.ok((patch.heater?.satDrive || 0) > 5);
+});
+
 
 
 

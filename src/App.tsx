@@ -64,6 +64,7 @@ import {
   DEFAULT_RECALL_SCOPE,
   applySceneWithScope,
   buildChannelStripPresetPatch,
+  buildVocalChainPatch,
   computeSubAlignCorrelation,
   decodeOscMessage,
   encodeOscMessage,
@@ -212,7 +213,11 @@ export default function App() {
   const [fxRackState, setFxRackState] = useState<FxRackState>(() =>
     hydrateFxRackState(savedShow?.fxRackState),
   );
-  const [proQBands, setProQBands] = useState<ProQBand[]>(() => createInitialProQBands());
+  const [proQBands, setProQBands] = useState<ProQBand[]>(() =>
+    Array.isArray(savedShow?.proQBands) && savedShow.proQBands.length > 0
+      ? savedShow.proQBands
+      : createInitialProQBands(),
+  );
   const [selectedProQIdx, setSelectedProQIdx] = useState<number>(3);
   const [globalParams, setGlobalParams] = useState<GlobalParams>(
     savedShow?.globalParams || { monLevel: 80, talkLevel: 55 },
@@ -220,7 +225,8 @@ export default function App() {
   const [talkbackActive, setTalkbackActive] = useState(false);
   const [pinkNoiseActive, setPinkNoiseActive] = useState(false);
   const [testSignalMode, setTestSignalMode] = useState<TestSignalMode | null>(null);
-  const [autoDucking, setAutoDucking] = useState(false);
+  const [testSignalLevelDb, setTestSignalLevelDb] = useState<number>(-24);
+  const [autoDucking, setAutoDucking] = useState<boolean>(savedShow?.autoDucking ?? false);
   const [duckingActive, setDuckingActive] = useState(false);
   const duckingActiveRef = useRef(false);
   const [monoSumActive, setMonoSumActive] = useState(false);
@@ -229,7 +235,18 @@ export default function App() {
   const [isBandSynthPlaying, setIsBandSynthPlaying] = useState(false);
   const [isRecordingWav, setIsRecordingWav] = useState(false);
   const [bpm, setBpm] = useState(124);
-  const [ecoCpuMode] = useState<boolean>(() => {
+  const [savedSceneSlots, setSavedSceneSlots] = useState<number[]>(() => {
+    const slots: number[] = [];
+    try {
+      for (let i = 1; i <= 8; i++) {
+        if (localStorage.getItem(`x32_pro_scene_${i}`)) slots.push(i);
+      }
+    } catch {
+      // ignore
+    }
+    return slots;
+  });
+  const [ecoCpuMode, setEcoCpuMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem(ECO_KEY) === '1';
     } catch {
@@ -377,6 +394,8 @@ export default function App() {
           fxRackState,
           globalParams,
           autoFbeActive,
+          autoDucking,
+          proQBands,
           activeBankLayer,
           selectedChId,
           recallScope,
@@ -394,7 +413,7 @@ export default function App() {
       }
     }, 650);
     return () => clearTimeout(t);
-  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, autoFbeActive, activeBankLayer, selectedChId, recallScope, selectedAudioDeviceId, usbActiveLabel, autoHotplug, winAudioProfile, winSplitMode]);
+  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, autoFbeActive, autoDucking, proQBands, activeBankLayer, selectedChId, recallScope, selectedAudioDeviceId, usbActiveLabel, autoHotplug, winAudioProfile, winSplitMode]);
 
   // Clock & Uptime
   useEffect(() => {
@@ -800,6 +819,9 @@ export default function App() {
     };
     try {
       localStorage.setItem(`x32_pro_scene_${currentSceneSlot}`, JSON.stringify(payload));
+      setSavedSceneSlots((prev) =>
+        prev.includes(currentSceneSlot) ? prev : [...prev, currentSceneSlot].sort((a, b) => a - b),
+      );
       showToast(`Đã lưu Scene SC0${currentSceneSlot}`);
     } catch {
       showToast('Không thể lưu Scene vào localStorage');
@@ -1255,6 +1277,33 @@ export default function App() {
     handleToggleTestSignal('pink');
   }, [handleToggleTestSignal]);
 
+  const handleChangeTestSignalLevelDb = useCallback((db: number) => {
+    const clamped = Math.max(-72, Math.min(-3, Math.round(db)));
+    setTestSignalLevelDb(clamped);
+    audioEngine.setTestSignalLevelDb(clamped);
+  }, []);
+
+  const handleResetConsole = useCallback(() => {
+    audioEngine.stopBandSynth();
+    audioEngine.stopTestSignal();
+    setIsBandSynthPlaying(false);
+    setPinkNoiseActive(false);
+    setTestSignalMode(null);
+    setAutoDucking(false);
+    setAutoFbeActive(false);
+    setChannels(createInitialChannels());
+    setGeqState(createInitialGeqState());
+    setXtecState(createInitialXtecState());
+    setFxRackState(createInitialFxRackState());
+    setProQBands(createInitialProQBands());
+    setMuteGroups([false, false, false, false, false, false]);
+    setGlobalParams({ monLevel: 80, talkLevel: 55 });
+    setConsoleUndoStack([]);
+    setConsoleRedoStack([]);
+    setSelectedChId(1);
+    showToast('Đã khôi phục toàn bộ Console về cài đặt mặc định');
+  }, [showToast]);
+
   const handleApplyStripPreset = useCallback(
     (presetId: ChannelStripPresetId) => {
       const patch = buildChannelStripPresetPatch(presetId);
@@ -1383,19 +1432,9 @@ export default function App() {
   const handleApplyVocalChain = useCallback(
     (chId: number) => {
       if (!requireLicense('Effects')) return;
-      const stages = fxRackState.vocalStages;
-      const isOn = (id: number) => stages.find((s) => s.id === id)?.on ?? true;
-      updateChannelWithLink(chId, () => ({
-        hpfOn: isOn(1),
-        hpfFreq: fxRackState.vocalPreset === 'bolero' ? 90 : 105,
-        gateOn: isOn(1),
-        gateThr: -52,
-        eqOn: isOn(3),
-        compOn: isOn(4),
-        compThr: fxRackState.vocalPreset === 'live' ? -16 : -20,
-        xtecInsert: isOn(6),
-        fxSend: isOn(9) ? (fxRackState.vocalPreset === 'bolero' ? 54 : 42) : 0,
-      }));
+      updateChannelWithLink(chId, (c) =>
+        buildVocalChainPatch(c, fxRackState.vocalPreset, fxRackState.vocalStages),
+      );
       showToast(`Đã áp dụng Chuỗi Vocal 11 tầng (${fxRackState.vocalPreset.toUpperCase()})`);
     },
     [fxRackState, requireLicense, updateChannelWithLink, showToast],
@@ -1692,6 +1731,8 @@ export default function App() {
               fxRackState,
               globalParams,
               autoFbeActive,
+              autoDucking,
+              proQBands,
               activeBankLayer,
               selectedChId,
               recallScope,
@@ -1714,6 +1755,9 @@ export default function App() {
                 if (p.xtecState) setXtecState({ ...createInitialXtecState(), ...p.xtecState });
                 if (p.geqState) setGeqState({ ...createInitialGeqState(), ...p.geqState });
                 if (p.fxRackState) setFxRackState(hydrateFxRackState(p.fxRackState));
+                if (p.globalParams) setGlobalParams(p.globalParams);
+                if (typeof p.autoDucking === 'boolean') setAutoDucking(p.autoDucking);
+                if (Array.isArray(p.proQBands) && p.proQBands.length > 0) setProQBands(p.proQBands);
                 showToast(`Đã nạp Show: ${file.name}`);
               } catch {
                 showToast('File Show JSON không hợp lệ');
@@ -2039,10 +2083,23 @@ export default function App() {
           autoDucking={autoDucking}
           duckingActive={duckingActive}
           testSignalMode={testSignalMode}
+          testSignalLevelDb={testSignalLevelDb}
+          ecoCpuMode={ecoCpuMode}
+          savedSceneSlots={savedSceneSlots}
           onToggleAutoDucking={handleToggleAutoDucking}
           onToggleTestSignal={handleToggleTestSignal}
+          onChangeTestSignalLevelDb={handleChangeTestSignalLevelDb}
           onResetSelectedUnity={handleResetSelectedUnity}
           onApplyStripPreset={handleApplyStripPreset}
+          onResetConsole={handleResetConsole}
+          onToggleEcoCpu={() => {
+            setEcoCpuMode((v) => {
+              const next = !v;
+              showToast(next ? 'Đã bật ECO CPU 15FPS (tiết kiệm pin & CPU)' : 'Đã bật chế độ mượt 60FPS PRO');
+              return next;
+            });
+          }}
+          onClearPacketLogs={() => setHwState((p) => ({ ...p, packetLogs: [] }))}
         />
       </div>
 

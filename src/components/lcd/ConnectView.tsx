@@ -47,6 +47,7 @@ interface ConnectViewProps {
   onToggleLan: () => void;
   onToggleWifi: () => void;
   onOpenHwModal: () => void;
+  onClearPacketLogs?: () => void;
 }
 
 export const ConnectView: React.FC<ConnectViewProps> = ({
@@ -79,6 +80,7 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
   onToggleLan,
   onToggleWifi,
   onOpenHwModal,
+  onClearPacketLogs,
 }) => {
   const inputChannelOptions = channels.filter((c) => c.kind === 'input');
   const activeInCount = multiInputRoutes.filter((r) => r.enabled).length;
@@ -397,8 +399,19 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
 
       {/* Live Packet Log */}
       <div className="bg-[#04060a] border border-slate-800 rounded p-1.5 flex-1 min-h-[48px] flex flex-col">
-        <div className="text-[7px] font-bold text-slate-400 uppercase mb-0.5">
-          Live Audio I/O &amp; OSC Telemetry
+        <div className="flex items-center justify-between mb-0.5">
+          <span className="text-[7px] font-bold text-slate-400 uppercase">
+            Live Audio I/O &amp; OSC Telemetry
+          </span>
+          {onClearPacketLogs && hwState.packetLogs.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearPacketLogs}
+              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[6.5px] font-bold text-slate-300"
+            >
+              Xóa Log
+            </button>
+          )}
         </div>
         <div className="flex-1 overflow-y-auto space-y-0.5 font-mono-tech text-[7px]">
           {hwState.packetLogs.length === 0 ? (

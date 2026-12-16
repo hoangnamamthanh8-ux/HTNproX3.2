@@ -16,6 +16,7 @@ import {
   SceneRecallScope,
   ScribbleColor,
   StripIconKey,
+  VocalStage,
 } from '../types/mixer';
 
 export function faderPctToLinearGain(pct: number): number {
@@ -1108,6 +1109,70 @@ export function buildChannelStripPresetPatch(presetId: ChannelStripPresetId): Pa
   };
   return map[presetId]?.patch || map.flat.patch;
 }
+
+export function buildVocalChainPatch(
+  ch: MixerChannel,
+  preset: 'pop' | 'bolero' | 'live',
+  stages: VocalStage[],
+): Partial<MixerChannel> {
+  const isOn = (id: number) => stages.find((s) => s.id === id)?.on ?? true;
+  const fx1Send = isOn(9) ? (preset === 'bolero' ? 54 : preset === 'pop' ? 42 : 34) : 0;
+  const fx2Send = isOn(11) ? (preset === 'bolero' ? 46 : preset === 'pop' ? 28 : 18) : 0;
+  const nextSends = [...(Array.isArray(ch.sends) && ch.sends.length >= 8 ? ch.sends : [ch.fxSend, 0, 15, 10, 45, 45, 50, 50])];
+  nextSends[0] = fx1Send;
+  nextSends[1] = fx2Send;
+
+  const eqBands: Record<EqBandKey, EqBandParam> =
+    preset === 'bolero'
+      ? {
+          low: { freq: 110, gain: -2.0 },
+          lomid: { freq: 315, gain: -3.0 },
+          himid: { freq: 2700, gain: 2.2 },
+          high: { freq: 11000, gain: 3.2 },
+        }
+      : preset === 'live'
+        ? {
+            low: { freq: 120, gain: -3.5 },
+            lomid: { freq: 380, gain: -3.5 },
+            himid: { freq: 3100, gain: 2.8 },
+            high: { freq: 10000, gain: 2.0 },
+          }
+        : {
+            low: { freq: 105, gain: -2.5 },
+            lomid: { freq: 340, gain: -2.8 },
+            himid: { freq: 3000, gain: 2.5 },
+            high: { freq: 11500, gain: 3.0 },
+          };
+
+  return {
+    hpfOn: isOn(1),
+    hpfFreq: preset === 'bolero' ? 90 : preset === 'live' ? 112 : 105,
+    gateOn: isOn(1),
+    gateThr: preset === 'live' ? -48 : -52,
+    eqOn: isOn(3),
+    eqBands,
+    compOn: isOn(4),
+    compThr: preset === 'live' ? -16 : -20,
+    xtecInsert: isOn(6),
+    fxSend: fx1Send,
+    sends: nextSends,
+    heater: {
+      ...ch.heater,
+      deEss: isOn(2) ? (preset === 'live' ? 3.5 : 2.8) : 0,
+      compModel: preset === 'live' ? 'FET 76' : 'Opto 2A',
+      compPct: preset === 'live' ? 56 : 44,
+      satDrive: isOn(7) ? (preset === 'bolero' ? 8.5 : 6.2) : 0,
+      stages: {
+        ...ch.heater.stages,
+        eq: isOn(3),
+        cleaner: isOn(2),
+        comp: isOn(4),
+        sat: isOn(7),
+      },
+    },
+  };
+}
+
 
 
 

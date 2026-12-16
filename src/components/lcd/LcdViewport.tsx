@@ -173,10 +173,17 @@ interface LcdViewportProps {
   autoDucking: boolean;
   duckingActive: boolean;
   testSignalMode: TestSignalMode | null;
+  testSignalLevelDb: number;
+  ecoCpuMode: boolean;
+  savedSceneSlots: number[];
   onToggleAutoDucking: () => void;
   onToggleTestSignal: (mode: TestSignalMode) => void;
+  onChangeTestSignalLevelDb: (db: number) => void;
   onResetSelectedUnity: () => void;
   onApplyStripPreset: (presetId: ChannelStripPresetId) => void;
+  onResetConsole: () => void;
+  onToggleEcoCpu: () => void;
+  onClearPacketLogs: () => void;
 }
 
 const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
@@ -331,6 +338,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             selectedChannel={selectedChannel}
             geq={geq}
             pinkNoiseActive={props.pinkNoiseActive}
+            testSignalLevelDb={props.testSignalLevelDb}
             licenseActivated={props.licenseActivated}
             licenseSerial={props.licenseSerial}
             onOpenLicenseModal={props.onOpenLicenseModal}
@@ -340,6 +348,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onAutoAlignSub={props.onAutoAlignSub}
             onUpdateChannel={props.onUpdateChannel}
             onTogglePinkNoise={props.onTogglePinkNoise}
+            onChangeTestSignalLevelDb={props.onChangeTestSignalLevelDb}
             registerTick={props.registerTick}
           />
         )}
@@ -371,10 +380,12 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             hasCopiedChannel={props.hasCopiedChannel}
             recallScope={props.recallScope}
             currentSceneSlot={props.currentSceneSlot}
+            savedSceneSlots={props.savedSceneSlots}
             onToggleRecallSafe={props.onToggleRecallSafe}
             onToggleRecallScope={props.onToggleRecallScope}
             onLoadScene={props.onLoadScene}
             onSaveScene={props.onSaveScene}
+            onResetConsole={props.onResetConsole}
             onApplyStripPreset={props.onApplyStripPreset}
           />
         )}
@@ -471,6 +482,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onToggleLan={props.onToggleLan}
             onToggleWifi={props.onToggleWifi}
             onOpenHwModal={props.onOpenHwModal}
+            onClearPacketLogs={props.onClearPacketLogs}
           />
         )}
 
@@ -495,6 +507,8 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             autoDucking={props.autoDucking}
             duckingActive={props.duckingActive}
             testSignalMode={props.testSignalMode}
+            ecoCpuMode={props.ecoCpuMode}
+            onToggleEcoCpu={props.onToggleEcoCpu}
             onSelectBankLayer={props.onSelectBankLayer}
             onSelectChannel={props.onSelectChannel}
             onToggleWavRecord={props.onToggleWavRecord}

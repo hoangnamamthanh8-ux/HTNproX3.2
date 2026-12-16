@@ -12,6 +12,8 @@ interface UtilityViewProps {
   autoDucking: boolean;
   duckingActive: boolean;
   testSignalMode: TestSignalMode | null;
+  ecoCpuMode?: boolean;
+  onToggleEcoCpu?: () => void;
   onSelectBankLayer: (layer: BankLayerId) => void;
   onSelectChannel: (chId: number) => void;
   onToggleWavRecord: () => void;
@@ -39,6 +41,8 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
   autoDucking,
   duckingActive,
   testSignalMode,
+  ecoCpuMode = false,
+  onToggleEcoCpu,
   onSelectBankLayer,
   onSelectChannel,
   onToggleWavRecord,
@@ -249,6 +253,17 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
           >
             PASTE
           </button>
+          {onToggleEcoCpu && (
+            <button
+              type="button"
+              onClick={onToggleEcoCpu}
+              aria-pressed={ecoCpuMode}
+              title="Giảm tần số làm tươi xuống 15FPS để tiết kiệm CPU trên máy Windows cũ"
+              className={`hw-btn px-1.5 py-1 rounded text-[7.5px] font-extrabold ${ecoCpuMode ? 'active-green' : 'text-slate-300'}`}
+            >
+              {ecoCpuMode ? 'ECO 15FPS' : '60FPS PRO'}
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1">

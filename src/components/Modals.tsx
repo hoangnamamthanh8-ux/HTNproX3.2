@@ -305,16 +305,32 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
           )}
 
           {hwTab === 'mon' && (
-            <div className="bg-[#04060a] border border-slate-800 rounded p-2.5 max-h-48 overflow-y-auto font-mono-tech text-[11px] space-y-1">
-              {hwState.packetLogs.length === 0 ? (
-                <div className="text-slate-500">Chưa có sự kiện I/O nào.</div>
-              ) : (
-                hwState.packetLogs.map((p) => (
-                  <div key={p.id} className="text-slate-300">
-                    <span className="text-slate-500">{p.ts}</span> [{p.transport}] {p.dir}: {p.msg}
-                  </div>
-                ))
-              )}
+            <div className="bg-[#04060a] border border-slate-800 rounded p-2.5 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-1">
+                <span className="text-[11px] font-bold text-slate-400 uppercase">
+                  Audio / MIDI / OSC Telemetry ({hwState.packetLogs.length})
+                </span>
+                {hwState.packetLogs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateHwState({ packetLogs: [] })}
+                    className="hw-btn px-2 py-0.5 rounded text-[10px] font-bold text-slate-300"
+                  >
+                    Xóa Log
+                  </button>
+                )}
+              </div>
+              <div className="max-h-44 overflow-y-auto font-mono-tech text-[11px] space-y-1">
+                {hwState.packetLogs.length === 0 ? (
+                  <div className="text-slate-500">Chưa có sự kiện I/O nào.</div>
+                ) : (
+                  hwState.packetLogs.map((p) => (
+                    <div key={p.id} className="text-slate-300">
+                      <span className="text-slate-500">{p.ts}</span> [{p.transport}] {p.dir}: {p.msg}
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           )}
         </div>

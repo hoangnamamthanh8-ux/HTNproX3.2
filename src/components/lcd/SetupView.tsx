@@ -43,10 +43,12 @@ interface SetupViewProps {
   hasCopiedChannel: boolean;
   recallScope: SceneRecallScope;
   currentSceneSlot: number;
+  savedSceneSlots?: number[];
   onToggleRecallSafe: (chId: number) => void;
   onToggleRecallScope: (key: keyof SceneRecallScope) => void;
   onLoadScene: (slot: number) => void;
   onSaveScene: () => void;
+  onResetConsole?: () => void;
   onApplyStripPreset: (presetId: ChannelStripPresetId) => void;
 }
 
@@ -87,13 +89,16 @@ export const SetupView: React.FC<SetupViewProps> = ({
   hasCopiedChannel,
   recallScope,
   currentSceneSlot,
+  savedSceneSlots = [],
   onToggleRecallSafe,
   onToggleRecallScope,
   onLoadScene,
   onSaveScene,
+  onResetConsole,
   onApplyStripPreset,
 }) => {
   const [bankPage, setBankPage] = useState<'1-16' | '17-32'>(ch.id >= 17 && ch.id <= 32 ? '17-32' : '1-16');
+  const [confirmReset, setConfirmReset] = useState(false);
 
   const inputChannels = channels.filter((c) => c.kind === 'input');
   const visibleChannels = inputChannels.filter((c) =>
@@ -301,17 +306,29 @@ export const SetupView: React.FC<SetupViewProps> = ({
               </div>
               <div className="flex items-center gap-1">
                 <div className="grid grid-cols-8 gap-0.5 flex-1">
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((slot) => (
-                    <button
-                      key={slot}
-                      type="button"
-                      onClick={() => onLoadScene(slot)}
-                      aria-pressed={currentSceneSlot === slot}
-                      className={`hw-btn py-0.5 rounded text-[6.5px] font-extrabold ${currentSceneSlot === slot ? 'active-blue' : ''}`}
-                    >
-                      SC0{slot}
-                    </button>
-                  ))}
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((slot) => {
+                    const hasSaved = savedSceneSlots.includes(slot);
+                    return (
+                      <button
+                        key={slot}
+                        type="button"
+                        onClick={() => onLoadScene(slot)}
+                        aria-pressed={currentSceneSlot === slot}
+                        title={hasSaved ? `Scene SC0${slot} (Đã lưu)` : `Scene SC0${slot} (Trống)`}
+                        className={`hw-btn py-0.5 rounded text-[6.5px] font-extrabold relative ${
+                          currentSceneSlot === slot ? 'active-blue' : hasSaved ? 'text-emerald-300' : ''
+                        }`}
+                      >
+                        SC0{slot}
+                        {hasSaved && (
+                          <span
+                            className="inline-block w-1 h-1 rounded-full bg-emerald-400 ml-0.5 align-middle"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
                 <button
                   type="button"
@@ -320,6 +337,26 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 >
                   SAVE
                 </button>
+                {onResetConsole && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!confirmReset) {
+                        setConfirmReset(true);
+                        setTimeout(() => setConfirmReset(false), 3200);
+                      } else {
+                        setConfirmReset(false);
+                        onResetConsole();
+                      }
+                    }}
+                    title="Khôi phục toàn bộ Console về mặc định ban đầu"
+                    className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold shrink-0 ${
+                      confirmReset ? 'active-red' : 'text-rose-300'
+                    }`}
+                  >
+                    {confirmReset ? 'XÁC NHẬN?' : '↺ INIT'}
+                  </button>
+                )}
               </div>
             </div>
           </div>

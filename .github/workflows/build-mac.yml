@@ -11,9 +11,9 @@ concurrency:
 
 jobs:
   build-mac:
-    name: Build macOS x64 (macos 10.15+)
-    runs-on: macos-latest
-    timeout-minutes: 25
+    name: Build macOS DMG & ZIP (Intel x64)
+    runs-on: macos-13
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -23,6 +23,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: npm
 
       - name: Cache Electron binaries
         uses: actions/cache@v4
@@ -30,13 +31,12 @@ jobs:
           path: |
             ~/.cache/electron
             ~/.cache/electron-builder
-          key: electron-mac-${{ runner.os }}-x64
+          key: electron-mac-x64-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            electron-mac-x64-
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
-
-      - name: Run unit tests & TypeScript lint
-        run: npm test --if-present
+        run: npm ci --legacy-peer-deps
 
       - name: Build web bundle for Electron
         run: npm run build

@@ -602,3 +602,86 @@ test('Auto FBE and Vocal Assistant map feedback peaks directly to 15-band channe
   assert.equal(clearedAll.eq15Gains?.[idx4k], 0);
   assert.equal(clearedAll.eq15Gains?.[2], 3.0);
 });
+
+import {
+  evalEq15CurveDb,
+  evalCombinedChannelEqDb,
+  normalizeSceneName,
+} from './dspMath';
+
+test('evalCombinedChannelEqDb sums 4-band PEQ, 15-band EQ/RTA, HPF, and FBE notches accurately', () => {
+  const ch = {
+    ...createInitialChannels()[0],
+    eqOn: true,
+    hpfOn: true,
+    hpfFreq: 90,
+    lpfOn: false,
+    lpfFreq: 16500,
+    eq15Gains: new Array(15).fill(0),
+    fbeNotches: [{ freq: 2500, q: 12, gain: -6.0, active: true }],
+  };
+  ch.eqBands = {
+    low: { freq: 80, gain: 0 },
+    lomid: { freq: 500, gain: 4.0 },
+    himid: { freq: 2500, gain: 0 },
+    high: { freq: 10000, gain: 0 },
+  };
+  const idx1k = findNearest15BandIndex(1000, CH_15_EQ_FREQS);
+  ch.eq15Gains[idx1k] = 5.0;
+
+  assert.equal(evalEq15CurveDb(1000, false, ch.eq15Gains, CH_15_EQ_FREQS), 0);
+  assert.ok(Math.abs(evalEq15CurveDb(1000, true, ch.eq15Gains, CH_15_EQ_FREQS) - 5.0) < 0.2);
+
+  const at1k = evalCombinedChannelEqDb(1000, {
+    eqOn: ch.eqOn,
+    eqModel: ch.eqModel,
+    eqBands: ch.eqBands,
+    eq15Gains: ch.eq15Gains,
+    freqs15: CH_15_EQ_FREQS,
+    hpfOn: ch.hpfOn,
+    hpfFreq: ch.hpfFreq,
+    lpfOn: ch.lpfOn,
+    lpfFreq: ch.lpfFreq,
+    fbeNotches: ch.fbeNotches,
+    licenseActivated: true,
+  });
+  assert.ok(at1k.eq15Db > 4.5);
+  assert.ok(at1k.totalDb > at1k.peqDb);
+
+  const at2500 = evalCombinedChannelEqDb(2500, {
+    eqOn: ch.eqOn,
+    eqModel: ch.eqModel,
+    eqBands: ch.eqBands,
+    eq15Gains: ch.eq15Gains,
+    freqs15: CH_15_EQ_FREQS,
+    hpfOn: ch.hpfOn,
+    hpfFreq: ch.hpfFreq,
+    lpfOn: ch.lpfOn,
+    lpfFreq: ch.lpfFreq,
+    fbeNotches: ch.fbeNotches,
+    licenseActivated: true,
+  });
+  assert.ok(at2500.peqDb < -4.5);
+
+  const at40 = evalCombinedChannelEqDb(40, {
+    eqOn: ch.eqOn,
+    eqModel: ch.eqModel,
+    eqBands: ch.eqBands,
+    eq15Gains: ch.eq15Gains,
+    freqs15: CH_15_EQ_FREQS,
+    hpfOn: ch.hpfOn,
+    hpfFreq: ch.hpfFreq,
+    lpfOn: ch.lpfOn,
+    lpfFreq: ch.lpfFreq,
+    fbeNotches: ch.fbeNotches,
+    licenseActivated: true,
+  });
+  assert.ok(at40.totalDb < -10);
+});
+
+test('normalizeSceneName trims whitespace, caps at 16 chars, and falls back to Scene N', () => {
+  assert.equal(normalizeSceneName('   ', 3), 'Scene 3');
+  assert.equal(normalizeSceneName('  Bolero   Live  ', 1), 'Bolero Live');
+  assert.equal(normalizeSceneName('12345678901234567890', 2), '1234567890123456');
+});
+

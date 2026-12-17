@@ -67,10 +67,12 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
   const ledGrRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const tpRef = useRef<HTMLSpanElement | null>(null);
   const lufsRef = useRef<HTMLSpanElement | null>(null);
+  const corrRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
     let lastTp = '';
     let lastLufs = '';
+    let lastCorr = '';
     const lastLvls = new Map<number, number>();
     const lastGrs = new Map<number, number>();
 
@@ -82,6 +84,13 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
       if (lufsRef.current && info.lufsStr !== lastLufs) {
         lastLufs = info.lufsStr;
         lufsRef.current.textContent = info.lufsStr;
+      }
+      if (corrRef.current) {
+        const corrText = `${info.phaseCorr >= 0 ? '+' : ''}${info.phaseCorr.toFixed(2)}`;
+        if (corrText !== lastCorr) {
+          lastCorr = corrText;
+          corrRef.current.textContent = corrText;
+        }
       }
       ledLevelRefs.current.forEach((el, chId) => {
         const pct = Math.max(4, Math.min(100, Math.round(info.chLevels.get(chId) ?? 0)));
@@ -138,12 +147,15 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
           ))}
         </div>
 
-        <div className="flex items-center gap-1.5 text-[8px] font-mono-tech">
+        <div className="flex items-center gap-2 text-[8px] font-mono-tech tabular-nums">
           <span className="text-emerald-300">
             TP: <span ref={tpRef}>-14.2 dBTP</span>
           </span>
           <span className="text-sky-300">
             LUFS: <span ref={lufsRef}>-16.4</span>
+          </span>
+          <span className="text-amber-300">
+            Φ: <span ref={corrRef}>+1.00</span>
           </span>
         </div>
       </div>

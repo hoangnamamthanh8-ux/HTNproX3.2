@@ -614,7 +614,7 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
 
           <div className="flex items-center gap-1 text-[7.5px] text-slate-300 font-medium">
             <span
-              className={`w-2 h-2 rounded-full ${audioEngine.isAudioRunning ? 'bg-emerald-400' : 'bg-slate-600'}`}
+              className={`w-2 h-2 rounded-[2px] ${audioEngine.isAudioRunning ? 'bg-emerald-400' : 'bg-slate-600'}`}
             />
             <span className="truncate max-w-[175px]">
               {audioEngine.isAudioRunning ? 'Đang nghe...' : 'Sẵn sàng'} ·{' '}
@@ -693,7 +693,11 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
             }`}
           >
             <span>Chống hú</span>
-            {isChFbeRunning && <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />}
+            {isChFbeRunning && (
+              <span className="px-1 rounded bg-amber-500/20 text-amber-300 text-[6.5px] font-mono-tech font-extrabold">
+                ON
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -706,7 +710,11 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
             }`}
           >
             <span>Trợ lý EQ giọng hát</span>
-            {isChVocalRunning && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
+            {isChVocalRunning && (
+              <span className="px-1 rounded bg-emerald-500/20 text-emerald-300 text-[6.5px] font-mono-tech font-extrabold">
+                ON
+              </span>
+            )}
           </button>
         </div>
 

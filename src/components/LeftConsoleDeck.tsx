@@ -37,6 +37,8 @@ interface LeftConsoleDeckProps {
   onStopBandSynth: () => void;
   onToggleUsbMic: () => void;
   onOpenViewEq: () => void;
+  onOpenEqRta?: () => void;
+  onSetUnitySelected?: () => void;
   onToggleSoloSelected: () => void;
   onToggleMonoSum: () => void;
   onToggleMainStereo: () => void;
@@ -74,6 +76,8 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
   onStopBandSynth,
   onToggleUsbMic,
   onOpenViewEq,
+  onOpenEqRta,
+  onSetUnitySelected,
   onToggleSoloSelected,
   onToggleMonoSum,
   onToggleMainStereo,
@@ -160,13 +164,32 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
 
           {/* CONFIG / PREAMP */}
           <div className="mixer-module p-1.5 flex-1 flex flex-col justify-between">
-            <div className="flex items-center justify-between border-b border-slate-800/80 pb-0.5">
-              <span className="text-[8.5px] font-extrabold tracking-wider text-slate-300 uppercase">
-                Preamp
-              </span>
-              <span className="text-[8px] font-mono-tech font-bold text-amber-300 truncate max-w-[92px]">
-                {ch.code} {ch.name}
-              </span>
+            <div className="flex items-center justify-between gap-1 border-b border-slate-800/80 pb-0.5">
+              <div className="flex items-center gap-1">
+                <span className="text-[8.5px] font-extrabold tracking-wider text-slate-300 uppercase">
+                  Preamp
+                </span>
+                {(ch.fbeActive || ch.vocalAssistActive) && (
+                  <span className="px-1 rounded bg-emerald-500/20 text-emerald-300 text-[6.5px] font-mono-tech font-extrabold">
+                    {ch.fbeActive && ch.vocalAssistActive ? 'FBE+VOX' : ch.fbeActive ? 'FBE' : 'VOX'}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1 min-w-0">
+                <span className="text-[8px] font-mono-tech font-bold text-amber-300 truncate max-w-[68px]">
+                  {ch.code} {ch.name}
+                </span>
+                {onSetUnitySelected && (
+                  <button
+                    type="button"
+                    onClick={onSetUnitySelected}
+                    title={`Đưa fader ${ch.code} về 0.0 dB (Unity)`}
+                    className="hw-btn px-1 py-0.5 rounded text-[6.5px] font-mono-tech font-extrabold text-cyan-300 shrink-0"
+                  >
+                    0dB
+                  </button>
+                )}
+              </div>
             </div>
             <div className="flex items-center justify-between gap-1 my-1">
               <div className="flex flex-col items-center">
@@ -469,19 +492,32 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-1 mt-1">
+            <div className="grid grid-cols-3 gap-1 mt-1">
               <button
                 type="button"
                 onClick={onOpenViewEq}
-                className="hw-btn py-1 rounded text-[7.5px] font-extrabold"
+                title="Mở đồ thị 4-Band Parametric EQ"
+                className="hw-btn py-1 rounded text-[7px] font-extrabold whitespace-nowrap"
               >
-                VIEW EQ
+                PEQ
               </button>
+              {onOpenEqRta ? (
+                <button
+                  type="button"
+                  onClick={onOpenEqRta}
+                  title="Mở 15-Band EQ & RTA cho kênh đang chọn"
+                  className="hw-btn py-1 rounded text-[7px] font-extrabold text-cyan-300 whitespace-nowrap"
+                >
+                  EQ/RTA
+                </button>
+              ) : (
+                <span />
+              )}
               <button
                 type="button"
                 onClick={onToggleSoloSelected}
                 aria-pressed={ch.solo}
-                className={`hw-btn py-1 rounded text-[7.5px] font-extrabold ${ch.solo ? 'active-yellow' : ''}`}
+                className={`hw-btn py-1 rounded text-[7px] font-extrabold whitespace-nowrap ${ch.solo ? 'active-yellow' : ''}`}
               >
                 SOLO
               </button>

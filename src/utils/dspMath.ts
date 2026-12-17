@@ -94,6 +94,50 @@ export function evalPEQCurveDb(
   return db;
 }
 
+export function evalEq15CurveDb(
+  freq: number,
+  eqOn: boolean,
+  eq15Gains: number[] | undefined,
+  freqs15: readonly number[],
+): number {
+  if (!eqOn || !Array.isArray(eq15Gains) || eq15Gains.length === 0 || !freqs15.length) return 0;
+  let db = 0;
+  const fSafe = Math.max(15, freq);
+  const len = Math.min(eq15Gains.length, freqs15.length);
+  for (let i = 0; i < len; i++) {
+    const g = eq15Gains[i];
+    if (!g) continue;
+    const oct = Math.log2(fSafe / Math.max(15, freqs15[i]));
+    db += g * Math.exp(-oct * oct * 3.8);
+  }
+  return db;
+}
+
+export function evalCombinedChannelEqDb(
+  freq: number,
+  options: {
+    eqOn: boolean;
+    eqModel: EqModel;
+    eqBands: Record<EqBandKey, EqBandParam>;
+    eq15Gains?: number[];
+    freqs15: readonly number[];
+    hpfOn: boolean;
+    hpfFreq: number;
+    lpfOn: boolean;
+    lpfFreq: number;
+    fbeNotches?: FbeNotch[];
+    licenseActivated?: boolean;
+  },
+): { peqDb: number; eq15Db: number; totalDb: number } {
+  const peqDb = evalPEQCurveDb(freq, options);
+  const eq15Db = evalEq15CurveDb(freq, options.eqOn, options.eq15Gains, options.freqs15);
+  return {
+    peqDb,
+    eq15Db,
+    totalDb: Math.max(-24, Math.min(20, peqDb + eq15Db)),
+  };
+}
+
 export function makeSaturationCurve(
   driveDb = 0,
   mixPct = 60,
@@ -1579,4 +1623,13 @@ export function clearChannelFbeAndRestoreEq15(
     eq15Gains: nextEq15,
   };
 }
+
+export function normalizeSceneName(raw: string, slot: number): string {
+  const cleaned = String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 16);
+  return cleaned || `Scene ${slot}`;
+}
+
 

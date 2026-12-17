@@ -50,6 +50,14 @@ interface LcdViewportProps {
   clockText: string;
   usbAudioActive: boolean;
   isRecordingWav: boolean;
+  lcdPeakTextRef?: React.RefObject<HTMLSpanElement | null>;
+  lcdClipBadgeRef?: React.RefObject<HTMLButtonElement | null>;
+  onResetPeakHold?: () => void;
+  onStepChannel?: (delta: -1 | 1) => void;
+  onOpenEqRta?: () => void;
+  sceneNames?: Record<number, string>;
+  onRenameScene?: (slot: number, name: string) => void;
+  onDeleteScene?: (slot: number) => void;
   channels: MixerChannel[];
   selectedChannel: MixerChannel;
   activeEqBand: EqBandKey;
@@ -181,6 +189,7 @@ interface LcdViewportProps {
     baseLatencyMs: number;
     activeInputCount: number;
     activeOutputCount: number;
+    workletActive?: boolean;
   };
   onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
   onChangeWinSplitMode: (mode: WinSoundcardMode) => void;
@@ -259,24 +268,60 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
       <div className="flex-1 min-w-0 bg-[#05080f] border-2 border-[#1f293d] rounded-md p-1.5 flex flex-col overflow-hidden">
         {/* Top Console Status Strip */}
         <div className="flex items-center justify-between gap-2 bg-[#0b101a] border border-slate-800/80 rounded px-2 py-0.5 mb-1 shrink-0 text-[8px] font-mono-tech">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-extrabold text-amber-400 tracking-wider">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-extrabold text-amber-400 tracking-wider shrink-0">
               HTNproX X32
             </span>
-            <span className="text-sky-300 font-bold truncate">
-              SEL: {selectedChannel.code} {selectedChannel.name}
-            </span>
+            <div className="flex items-center gap-0.5 min-w-0">
+              {props.onStepChannel && (
+                <button
+                  type="button"
+                  onClick={() => props.onStepChannel!(-1)}
+                  title="Kênh trước (Phím Mũi tên trái)"
+                  aria-label="Chọn kênh trước"
+                  className="hw-btn px-1 py-0 rounded text-[7px] font-extrabold text-slate-300"
+                >
+                  ‹
+                </button>
+              )}
+              <span className="text-sky-300 font-bold truncate max-w-[130px]">
+                SEL: {selectedChannel.code} {selectedChannel.name}
+              </span>
+              {props.onStepChannel && (
+                <button
+                  type="button"
+                  onClick={() => props.onStepChannel!(1)}
+                  title="Kênh tiếp theo (Phím Mũi tên phải)"
+                  aria-label="Chọn kênh tiếp theo"
+                  className="hw-btn px-1 py-0 rounded text-[7px] font-extrabold text-slate-300"
+                >
+                  ›
+                </button>
+              )}
+            </div>
             <span
-              className={`px-1 rounded text-[7px] font-extrabold ${usbAudioActive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}
+              className={`px-1 rounded text-[7px] font-extrabold whitespace-nowrap ${usbAudioActive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}
             >
               {usbAudioActive
                 ? 'USB AUDIO LIVE'
                 : typeof window !== 'undefined' && window.htnproxDesktop?.isDesktop
                   ? `DESKTOP ${Math.round(props.audioTelemetry.sampleRate / 1000)}kHz`
-                  : `${Math.round(props.audioTelemetry.sampleRate / 1000)}kHz / 24-BIT`}
+                  : `${Math.round(props.audioTelemetry.sampleRate / 1000)}kHz${props.audioTelemetry.workletActive ? ' DSP' : ''}`}
             </span>
+            {props.lcdPeakTextRef && (
+              <button
+                ref={props.lcdClipBadgeRef}
+                type="button"
+                data-clip="0"
+                onClick={props.onResetPeakHold}
+                title="Giữ đỉnh Master dBTP (Nhấp để xóa đỉnh Peak Hold)"
+                className="px-1.5 py-0 rounded border border-slate-700 bg-slate-900/90 text-[7px] font-mono-tech font-extrabold text-emerald-300 data-[clip=1]:border-rose-500 data-[clip=1]:bg-rose-950/70 data-[clip=1]:text-rose-200 whitespace-nowrap"
+              >
+                PK <span ref={props.lcdPeakTextRef}>-36.0 dB</span>
+              </button>
+            )}
             {isRecordingWav && (
-              <span className="px-1 rounded bg-rose-600 text-white font-extrabold">
+              <span className="px-1 rounded bg-rose-600 text-white font-extrabold whitespace-nowrap">
                 ● REC WAV
               </span>
             )}
@@ -388,6 +433,8 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onToggleLpf={props.onToggleLpf}
             onResetEqFlat={props.onResetEqFlat}
             onUpdateBand={props.onUpdateEqBand}
+            onOpenEqRta={props.onOpenEqRta}
+            registerTick={props.registerTick}
           />
         )}
 
@@ -446,10 +493,13 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             recallScope={props.recallScope}
             currentSceneSlot={props.currentSceneSlot}
             savedSceneSlots={props.savedSceneSlots}
+            sceneNames={props.sceneNames}
             onToggleRecallSafe={props.onToggleRecallSafe}
             onToggleRecallScope={props.onToggleRecallScope}
             onLoadScene={props.onLoadScene}
             onSaveScene={props.onSaveScene}
+            onRenameScene={props.onRenameScene}
+            onDeleteScene={props.onDeleteScene}
             onResetConsole={props.onResetConsole}
             onApplyStripPreset={props.onApplyStripPreset}
           />

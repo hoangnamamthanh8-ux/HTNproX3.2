@@ -44,10 +44,13 @@ interface SetupViewProps {
   recallScope: SceneRecallScope;
   currentSceneSlot: number;
   savedSceneSlots?: number[];
+  sceneNames?: Record<number, string>;
   onToggleRecallSafe: (chId: number) => void;
   onToggleRecallScope: (key: keyof SceneRecallScope) => void;
   onLoadScene: (slot: number) => void;
   onSaveScene: () => void;
+  onRenameScene?: (slot: number, name: string) => void;
+  onDeleteScene?: (slot: number) => void;
   onResetConsole?: () => void;
   onApplyStripPreset: (presetId: ChannelStripPresetId) => void;
 }
@@ -90,10 +93,13 @@ export const SetupView: React.FC<SetupViewProps> = ({
   recallScope,
   currentSceneSlot,
   savedSceneSlots = [],
+  sceneNames = {},
   onToggleRecallSafe,
   onToggleRecallScope,
   onLoadScene,
   onSaveScene,
+  onRenameScene,
+  onDeleteScene,
   onResetConsole,
   onApplyStripPreset,
 }) => {
@@ -308,24 +314,23 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 <div className="grid grid-cols-8 gap-0.5 flex-1">
                   {[1, 2, 3, 4, 5, 6, 7, 8].map((slot) => {
                     const hasSaved = savedSceneSlots.includes(slot);
+                    const sTitle = sceneNames[slot] || `Scene ${slot}`;
                     return (
                       <button
                         key={slot}
                         type="button"
                         onClick={() => onLoadScene(slot)}
                         aria-pressed={currentSceneSlot === slot}
-                        title={hasSaved ? `Scene SC0${slot} (Đã lưu)` : `Scene SC0${slot} (Trống)`}
-                        className={`hw-btn py-0.5 rounded text-[6.5px] font-extrabold relative ${
-                          currentSceneSlot === slot ? 'active-blue' : hasSaved ? 'text-emerald-300' : ''
+                        title={hasSaved ? `SC0${slot}: ${sTitle} (Đã lưu)` : `SC0${slot}: ${sTitle} (Trống)`}
+                        className={`hw-btn py-0.5 rounded text-[6.5px] font-extrabold ${
+                          currentSceneSlot === slot
+                            ? 'active-blue'
+                            : hasSaved
+                              ? 'text-emerald-300 border-b-2 border-b-emerald-400'
+                              : ''
                         }`}
                       >
                         SC0{slot}
-                        {hasSaved && (
-                          <span
-                            className="inline-block w-1 h-1 rounded-full bg-emerald-400 ml-0.5 align-middle"
-                            aria-hidden="true"
-                          />
-                        )}
                       </button>
                     );
                   })}
@@ -358,6 +363,36 @@ export const SetupView: React.FC<SetupViewProps> = ({
                   </button>
                 )}
               </div>
+              {onRenameScene && (
+                <div className="flex items-center gap-1 pt-0.5">
+                  <span className="text-[7px] font-mono-tech text-slate-400 shrink-0">
+                    Tên SC0{currentSceneSlot}:
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={16}
+                    aria-label={`Tên Scene SC0${currentSceneSlot}`}
+                    placeholder={`Scene ${currentSceneSlot}`}
+                    value={sceneNames[currentSceneSlot] ?? `Scene ${currentSceneSlot}`}
+                    onChange={(e) => onRenameScene(currentSceneSlot, e.target.value)}
+                    onBlur={(e) => {
+                      const trimmed = e.target.value.replace(/\s+/g, ' ').trim().slice(0, 16);
+                      onRenameScene(currentSceneSlot, trimmed || `Scene ${currentSceneSlot}`);
+                    }}
+                    className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-mono-tech font-bold text-amber-200"
+                  />
+                  {onDeleteScene && savedSceneSlots.includes(currentSceneSlot) && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteScene(currentSceneSlot)}
+                      title={`Xóa bản lưu Scene SC0${currentSceneSlot}`}
+                      className="hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold text-rose-300 shrink-0"
+                    >
+                      XÓA SC0{currentSceneSlot}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

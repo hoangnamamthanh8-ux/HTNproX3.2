@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { MixerChannel } from '../types/mixer';
 import {
   faderToDbLabel,
@@ -45,13 +45,16 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
     const slotRef = useRef<HTMLDivElement | null>(null);
     const draggingRef = useRef<{ lastY: number; val: number } | null>(null);
 
-    const setMeterRefs = () => {
+    useEffect(() => {
       onRegisterMeterRef(ch.id, {
         tel: telRef.current,
         rail: railRef.current,
         slot: slotRef.current,
       });
-    };
+      return () => {
+        onRegisterMeterRef(ch.id, null);
+      };
+    }, [ch.id, onRegisterMeterRef]);
 
     const isSof = sendsOnFaderIdx !== null && ch.kind === 'input';
     const valPct = isSof
@@ -80,13 +83,19 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
         ch.inputSource === 'MIC' ||
         ch.inputSource === 'FILE')
       ? ch.inputSource
-      : activeNotches > 0
-        ? `FBE:${activeNotches}`
-        : ch.xtecInsert
-          ? 'XTEC'
-          : ch.kind === 'fx'
-            ? 'RET'
-            : 'MAIN LR';
+      : ch.recallSafe
+        ? 'SAFE'
+        : activeNotches > 0
+          ? `FBE:${activeNotches}`
+          : ch.vocalAssistActive
+            ? 'VOX'
+            : ch.fbeActive
+              ? 'FBE ON'
+              : ch.xtecInsert
+                ? 'XTEC'
+                : ch.kind === 'fx'
+                  ? 'RET'
+                  : 'MAIN LR';
 
     const panTag =
       ch.pan === 0
@@ -142,10 +151,7 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
         <div className="strip-tel-row">
           <div className="strip-tel-meter" title="Mức tín hiệu kênh">
             <div
-              ref={(el) => {
-                telRef.current = el;
-                setMeterRefs();
-              }}
+              ref={telRef}
               className="w-full bg-gradient-to-t from-emerald-500 via-yellow-400 to-red-500"
               style={{ height: '6%' }}
             />
@@ -309,10 +315,7 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
               }}
             >
               <div
-                ref={(el) => {
-                  railRef.current = el;
-                  setMeterRefs();
-                }}
+                ref={railRef}
                 className="fader-rail-led"
                 style={{ height: '6%' }}
               />
@@ -330,10 +333,7 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
             </div>
             <div className="fader-slot-meter" title="Dải đèn tín hiệu kênh">
               <div
-                ref={(el) => {
-                  slotRef.current = el;
-                  setMeterRefs();
-                }}
+                ref={slotRef}
                 className="fader-slot-meter-fill"
                 style={{ height: '6%' }}
               />

@@ -882,8 +882,7 @@ export class MixerAudioEngine {
     if (!m) return;
     const monScale = Math.max(0, Math.min(1.25, (global.monLevel || 80) / 80));
     const dimAtten = talkback ? Math.max(0.08, 1 - ((global.talkLevel || 55) / 100) * 0.85) : 1.0;
-    const pol = geq.subAlign.polInvert ? -1 : 1;
-    const gain = m.mute ? 0 : faderPctToLinearGain(m.fader) * monScale * dimAtten * pol;
+    const gain = m.mute ? 0 : faderPctToLinearGain(m.fader) * monScale * dimAtten;
     this.masterBusGain.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.015);
 
     const now = this.ctx.currentTime;
@@ -901,7 +900,9 @@ export class MixerAudioEngine {
       this.iem1BusGain.gain.setTargetAtTime(iem1Ch && !iem1Ch.mute ? faderPctToLinearGain(iem1Ch.fader) : 0, now, 0.015);
     }
     if (this.mtx1BusGain) {
-      this.mtx1BusGain.gain.setTargetAtTime(mtx1Ch && !mtx1Ch.mute ? faderPctToLinearGain(mtx1Ch.fader) : 0, now, 0.015);
+      const subPol = geq.subAlign.polInvert ? -1 : 1;
+      const mtxGain = mtx1Ch && !mtx1Ch.mute ? faderPctToLinearGain(mtx1Ch.fader) * subPol : 0;
+      this.mtx1BusGain.gain.setTargetAtTime(mtxGain, now, 0.015);
     }
     this.updateMasterGeq(geq, licenseActivated);
   }
@@ -1008,7 +1009,7 @@ export class MixerAudioEngine {
     }
 
     const clipModeIdx = hd.clipMode === 'Hard' ? 1 : hd.clipMode === 'Tape' ? 2 : 0;
-    setP('limiterOn', hd.stages?.comp && hd.limiter ? 1 : 1);
+    setP('limiterOn', hd.limiter !== false ? 1 : 0);
     setP('limiterCeilingDb', clamp(hd.stages?.clipper ? Math.min(-0.3, hd.clipThr ?? -1.5) : -0.3, -12, 0));
     setP(
       'stereoWidth',
@@ -1219,6 +1220,7 @@ export class MixerAudioEngine {
       state: this.ctx ? this.ctx.state : 'uninitialized',
       activeInputCount: this.micStreams.size,
       activeOutputCount: this.outputSinks.size,
+      workletActive: this.masterWorkletActive,
       splitSummary,
     };
   }

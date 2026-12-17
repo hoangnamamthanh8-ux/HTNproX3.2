@@ -88,6 +88,7 @@ import {
   generateSerialFromDevice,
   getLinkPartner,
   getMuteGroupChannelIds,
+  normalizeSceneName,
   scoreAudioInputDevice,
   toggleChannelFbeNotch,
   upsertMultiInputRoute,
@@ -112,6 +113,15 @@ const ECO_KEY = 'htnprox_eco_cpu_v1';
 const LICENSE_KEY = 'htnprox_offline_license_v1';
 const MIDI_BINDINGS_KEY = 'htnprox_midi_bindings_v1';
 const AI_CHAT_STORAGE_KEY = 'htnprox_ai_chat_v1';
+const SCENE_NAMES_KEY = 'htnprox_scene_names_v1';
+
+interface ConsoleUndoSnapshot {
+  channels: MixerChannel[];
+  geqState: GeqState;
+  muteGroups: boolean[];
+  xtecState: XtecState;
+  fxRackState: FxRackState;
+}
 
 const LCD_PAGE_CYCLE: LcdPageId[] = [
   'METERS',
@@ -300,6 +310,22 @@ export default function App() {
     }
     return slots;
   });
+  const [sceneNames, setSceneNames] = useState<Record<number, string>>(() => {
+    const defaults: Record<number, string> = {};
+    for (let i = 1; i <= 8; i++) defaults[i] = `Scene ${i}`;
+    try {
+      const raw = localStorage.getItem(SCENE_NAMES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, string>;
+        for (let i = 1; i <= 8; i++) {
+          if (parsed[String(i)]) defaults[i] = normalizeSceneName(parsed[String(i)], i);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return defaults;
+  });
   const [ecoCpuMode, setEcoCpuMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem(ECO_KEY) === '1';
@@ -310,8 +336,8 @@ export default function App() {
   const [licenseState, setLicenseState] = useState<LicenseState>(() => loadInitialLicense());
   const [copiedChannel, setCopiedChannel] = useState<Partial<MixerChannel> | null>(null);
   const [heaterUndoMap, setHeaterUndoMap] = useState<Record<number, HeaterState[]>>({});
-  const [consoleUndoStack, setConsoleUndoStack] = useState<{ channels: MixerChannel[]; geqState: GeqState }[]>([]);
-  const [consoleRedoStack, setConsoleRedoStack] = useState<{ channels: MixerChannel[]; geqState: GeqState }[]>([]);
+  const [consoleUndoStack, setConsoleUndoStack] = useState<ConsoleUndoSnapshot[]>([]);
+  const [consoleRedoStack, setConsoleRedoStack] = useState<ConsoleUndoSnapshot[]>([]);
   const lastUndoPushMsRef = useRef<number>(0);
   const [aiMessages, setAiMessages] = useState<AiChatMessage[]>(() => {
     try {
@@ -401,6 +427,9 @@ export default function App() {
   const dynGrRef = useRef<HTMLDivElement | null>(null);
   const stripMeterRefs = useRef<Map<number, StripMeterHandles>>(new Map());
   const lcdTickCbRef = useRef<((info: MeterTickPayload) => void) | null>(null);
+  const lcdPeakTextRef = useRef<HTMLSpanElement | null>(null);
+  const lcdClipBadgeRef = useRef<HTMLButtonElement | null>(null);
+  const masterPeakHoldDbRef = useRef<number>(-60);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -424,6 +453,7 @@ export default function App() {
     xtecState,
     fxRackState,
     geqState,
+    muteGroups,
     globalParams,
     talkbackActive,
     monoSumActive,
@@ -444,6 +474,7 @@ export default function App() {
     xtecState,
     fxRackState,
     geqState,
+    muteGroups,
     globalParams,
     talkbackActive,
     monoSumActive,
@@ -729,6 +760,21 @@ export default function App() {
       const tpDbNum = running ? Math.max(-60, Math.min(0.5, rtDyn.peakDb)) : -36;
       const lufsNum = running ? Math.max(-62, Math.min(-0.5, rtDyn.rmsDb - 0.6)) : -38.4;
 
+      if (running && tpDbNum > masterPeakHoldDbRef.current) {
+        masterPeakHoldDbRef.current = tpDbNum;
+      }
+      if (lcdPeakTextRef.current) {
+        const displayPeak = running ? masterPeakHoldDbRef.current : -36.0;
+        const text = `${displayPeak > -60 ? displayPeak.toFixed(1) : '-∞'} dB`;
+        if (lcdPeakTextRef.current.textContent !== text) {
+          lcdPeakTextRef.current.textContent = text;
+        }
+      }
+      if (lcdClipBadgeRef.current) {
+        const clipped = running && masterPeakHoldDbRef.current > -0.3;
+        lcdClipBadgeRef.current.dataset.clip = clipped ? '1' : '0';
+      }
+
       lcdTickCbRef.current?.({
         tpDb: `${tpDbNum.toFixed(1)} dBTP`,
         lufsStr: lufsNum.toFixed(1),
@@ -888,12 +934,10 @@ export default function App() {
   const selectedChannel = channels.find((c) => c.id === selectedChId) || channels[0];
   const masterChannel = channels.find((c) => c.isMaster) || channels[channels.length - 1];
 
-  const recordUndoSnapshot = useCallback(() => {
-    const now = performance.now();
-    if (now - lastUndoPushMsRef.current < 550) return;
-    lastUndoPushMsRef.current = now;
-    const snap = {
-      channels: stateRef.current.channels.map((c) => ({
+  const cloneConsoleSnapshot = useCallback((): ConsoleUndoSnapshot => {
+    const s = stateRef.current;
+    return {
+      channels: s.channels.map((c) => ({
         ...c,
         eqBands: { ...c.eqBands },
         eq15Gains: [...c.eq15Gains],
@@ -901,46 +945,60 @@ export default function App() {
         fbeNotches: [...c.fbeNotches],
       })),
       geqState: {
-        ...stateRef.current.geqState,
-        bandsA: [...stateRef.current.geqState.bandsA],
-        bandsB: [...stateRef.current.geqState.bandsB],
+        ...s.geqState,
+        bandsA: [...s.geqState.bandsA],
+        bandsB: [...s.geqState.bandsB],
       },
+      muteGroups: [...s.muteGroups],
+      xtecState: {
+        ...s.xtecState,
+        A: { ...s.xtecState.A },
+        B: { ...s.xtecState.B },
+      },
+      fxRackState: hydrateFxRackState(s.fxRackState),
     };
+  }, []);
+
+  const recordUndoSnapshot = useCallback(() => {
+    const now = performance.now();
+    if (now - lastUndoPushMsRef.current < 550) return;
+    lastUndoPushMsRef.current = now;
+    const snap = cloneConsoleSnapshot();
     setConsoleUndoStack((prev) => [...prev.slice(-24), snap]);
     setConsoleRedoStack([]);
-  }, []);
+  }, [cloneConsoleSnapshot]);
 
   const handleUndoConsole = useCallback(() => {
     setConsoleUndoStack((prev) => {
       if (prev.length === 0) return prev;
       const last = prev[prev.length - 1];
-      const curSnap = {
-        channels: stateRef.current.channels,
-        geqState: stateRef.current.geqState,
-      };
+      const curSnap = cloneConsoleSnapshot();
       setConsoleRedoStack((r) => [...r.slice(-24), curSnap]);
       setChannels(last.channels);
       setGeqState(last.geqState);
+      setMuteGroups(last.muteGroups);
+      setXtecState(last.xtecState);
+      setFxRackState(last.fxRackState);
       showToast('Đã hoàn tác thao tác trước (Undo)');
       return prev.slice(0, -1);
     });
-  }, [showToast]);
+  }, [cloneConsoleSnapshot, showToast]);
 
   const handleRedoConsole = useCallback(() => {
     setConsoleRedoStack((prev) => {
       if (prev.length === 0) return prev;
       const next = prev[prev.length - 1];
-      const curSnap = {
-        channels: stateRef.current.channels,
-        geqState: stateRef.current.geqState,
-      };
+      const curSnap = cloneConsoleSnapshot();
       setConsoleUndoStack((u) => [...u.slice(-24), curSnap]);
       setChannels(next.channels);
       setGeqState(next.geqState);
+      setMuteGroups(next.muteGroups);
+      setXtecState(next.xtecState);
+      setFxRackState(next.fxRackState);
       showToast('Đã khôi phục thao tác (Redo)');
       return prev.slice(0, -1);
     });
-  }, [showToast]);
+  }, [cloneConsoleSnapshot, showToast]);
 
   // Channel Update Helpers (respecting Stereo Link + MIDI Motor Fader Feedback)
   const updateChannelWithLink = useCallback(
@@ -1109,28 +1167,32 @@ export default function App() {
     setSendsOnFaderIdx(null);
   }, []);
 
-  const handleToggleLink = useCallback((chId: number) => {
-    setChannels((prev) => {
-      const ch = prev.find((c) => c.id === chId);
-      const partner = getLinkPartner(prev, ch);
-      if (!ch || !partner) return prev;
-      const nextLinked = !ch.linked;
-      return prev.map((c) => {
-        if (c.id === ch.id) {
-          return { ...c, linked: nextLinked, pan: nextLinked ? (c.id < partner.id ? -100 : 100) : 0 };
-        }
-        if (c.id === partner.id) {
-          return {
-            ...c,
-            linked: nextLinked,
-            fader: nextLinked ? ch.fader : c.fader,
-            pan: nextLinked ? (partner.id < ch.id ? -100 : 100) : 0,
-          };
-        }
-        return c;
+  const handleToggleLink = useCallback(
+    (chId: number) => {
+      recordUndoSnapshot();
+      setChannels((prev) => {
+        const ch = prev.find((c) => c.id === chId);
+        const partner = getLinkPartner(prev, ch);
+        if (!ch || !partner) return prev;
+        const nextLinked = !ch.linked;
+        return prev.map((c) => {
+          if (c.id === ch.id) {
+            return { ...c, linked: nextLinked, pan: nextLinked ? (c.id < partner.id ? -100 : 100) : 0 };
+          }
+          if (c.id === partner.id) {
+            return {
+              ...c,
+              linked: nextLinked,
+              fader: nextLinked ? ch.fader : c.fader,
+              pan: nextLinked ? (partner.id < ch.id ? -100 : 100) : 0,
+            };
+          }
+          return c;
+        });
       });
-    });
-  }, []);
+    },
+    [recordUndoSnapshot],
+  );
 
   const handleToggleMuteGroup = useCallback((idx: number) => {
     recordUndoSnapshot();
@@ -1143,6 +1205,32 @@ export default function App() {
       return next;
     });
   }, [recordUndoSnapshot]);
+
+  const handleRenameScene = useCallback((slot: number, rawName: string) => {
+    const cleanTyping = String(rawName ?? '').slice(0, 16);
+    setSceneNames((prev) => {
+      const next = { ...prev, [slot]: cleanTyping };
+      try {
+        localStorage.setItem(SCENE_NAMES_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const handleDeleteScene = useCallback(
+    (slot: number) => {
+      try {
+        localStorage.removeItem(`x32_pro_scene_${slot}`);
+        setSavedSceneSlots((prev) => prev.filter((s) => s !== slot));
+        showToast(`Đã xóa bản lưu Scene SC0${slot}`);
+      } catch {
+        showToast('Không thể xóa Scene');
+      }
+    },
+    [showToast],
+  );
 
   const handleSaveCurrentScene = useCallback(() => {
     const payload = {
@@ -1162,11 +1250,12 @@ export default function App() {
       setSavedSceneSlots((prev) =>
         prev.includes(currentSceneSlot) ? prev : [...prev, currentSceneSlot].sort((a, b) => a - b),
       );
-      showToast(`Đã lưu Scene SC0${currentSceneSlot}`);
+      const sLabel = sceneNames[currentSceneSlot] || `Scene ${currentSceneSlot}`;
+      showToast(`Đã lưu SC0${currentSceneSlot} (${sLabel})`);
     } catch {
       showToast('Không thể lưu Scene vào localStorage');
     }
-  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, proQBands, autoFbeActive, autoDucking, bpm, currentSceneSlot, showToast]);
+  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, proQBands, autoFbeActive, autoDucking, bpm, currentSceneSlot, sceneNames, showToast]);
 
   const handleLoadScene = useCallback(
     (slot: number) => {
@@ -1207,12 +1296,13 @@ export default function App() {
           setBpm(parsed.bpm);
           audioEngine.updateDelayTime(parsed.bpm);
         }
-        showToast(`Đã gọi Scene SC0${slot} theo Recall Scope`);
+        const sLabel = sceneNames[slot] || `Scene ${slot}`;
+        showToast(`Đã gọi SC0${slot} (${sLabel}) theo Recall Scope`);
       } catch {
         showToast(`Lỗi khi đọc Scene SC0${slot}`);
       }
     },
-    [recallScope, recordUndoSnapshot, showToast],
+    [recallScope, recordUndoSnapshot, sceneNames, showToast],
   );
 
   const midiRuntimeRef = useRef({ midiLearnActive: false, midiBindings });
@@ -1802,6 +1892,7 @@ export default function App() {
     (chId: number, explicitSource?: 'fbe' | 'vocal') => {
       if (!requireLicense('Auto FBE')) return;
       ensureAudio();
+      recordUndoSnapshot();
       const s = stateRef.current;
       const source = explicitSource ?? (s.fbeSubTab === 'vocal' ? 'vocal' : 'fbe');
       const livePeak =
@@ -1833,7 +1924,7 @@ export default function App() {
       setLastFbeEvent(toastText);
       showToast(toastText);
     },
-    [ensureAudio, requireLicense, showToast],
+    [ensureAudio, recordUndoSnapshot, requireLicense, showToast],
   );
 
   const handleToggleChannelFbe = useCallback(
@@ -2561,6 +2652,8 @@ export default function App() {
           onStopBandSynth={handleStopBandSynth}
           onToggleUsbMic={() => void routeDeviceStreamToChannel(selectedAudioDeviceId || undefined, usbActiveLabel || 'USB MIC')}
           onOpenViewEq={() => setActiveLcdPage('HOME')}
+          onOpenEqRta={() => setActiveLcdPage('ROUTING')}
+          onSetUnitySelected={handleResetSelectedUnity}
           onToggleSoloSelected={() =>
             updateChannelWithLink(selectedChId, (c) => ({ solo: !c.solo }))
           }
@@ -2584,6 +2677,26 @@ export default function App() {
           clockText={clockText}
           usbAudioActive={usbAudioActive}
           isRecordingWav={isRecordingWav}
+          lcdPeakTextRef={lcdPeakTextRef}
+          lcdClipBadgeRef={lcdClipBadgeRef}
+          onResetPeakHold={() => {
+            masterPeakHoldDbRef.current = -60;
+            if (lcdPeakTextRef.current) lcdPeakTextRef.current.textContent = '-∞ dB';
+            if (lcdClipBadgeRef.current) lcdClipBadgeRef.current.dataset.clip = '0';
+          }}
+          onStepChannel={(delta) =>
+            setSelectedChId((cur) => {
+              if (cur > 32) return delta > 0 ? 1 : 32;
+              const next = cur + delta;
+              if (next < 1) return 32;
+              if (next > 32) return 1;
+              return next;
+            })
+          }
+          onOpenEqRta={() => setActiveLcdPage('ROUTING')}
+          sceneNames={sceneNames}
+          onRenameScene={handleRenameScene}
+          onDeleteScene={handleDeleteScene}
           channels={channels}
           selectedChannel={selectedChannel}
           activeEqBand={activeEqBand}
@@ -2896,6 +3009,7 @@ export default function App() {
           }}
           onClearFbeNotches={(chId) => {
             if (!requireLicense('Auto FBE')) return;
+            recordUndoSnapshot();
             setChannels((prev) =>
               prev.map((c) => (c.id === chId ? { ...c, ...clearChannelFbeAndRestoreEq15(c) } : c)),
             );
@@ -2903,6 +3017,7 @@ export default function App() {
           }}
           onToggleFbeNotch={(chId, idx) => {
             if (!requireLicense('Auto FBE')) return;
+            recordUndoSnapshot();
             setChannels((prev) =>
               prev.map((c) => (c.id === chId ? { ...c, ...toggleChannelFbeNotch(c, idx) } : c)),
             );
@@ -3142,6 +3257,7 @@ export default function App() {
         sendsOnFaderIdx={sendsOnFaderIdx}
         currentSceneSlot={currentSceneSlot}
         savedSceneSlots={savedSceneSlots}
+        sceneNames={sceneNames}
         muteGroups={muteGroups}
         onSelectBankLayer={setActiveBankLayer}
         onSelectChannel={setSelectedChId}

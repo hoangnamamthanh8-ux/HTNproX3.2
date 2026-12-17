@@ -11,6 +11,7 @@ interface MasterDockProps {
   sendsOnFaderIdx: number | null;
   currentSceneSlot: number;
   savedSceneSlots?: number[];
+  sceneNames?: Record<number, string>;
   muteGroups: boolean[];
   onSelectBankLayer: (layer: BankLayerId) => void;
   onSelectChannel: (chId: number) => void;
@@ -34,6 +35,7 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
   sendsOnFaderIdx,
   currentSceneSlot,
   savedSceneSlots = [],
+  sceneNames = {},
   muteGroups,
   onSelectBankLayer,
   onSelectChannel,
@@ -203,25 +205,27 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
               <div className="grid grid-cols-4 gap-0.5">
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((slot) => {
                   const hasSaved = savedSceneSlots.includes(slot);
+                  const sTitle = sceneNames[slot] || `Scene ${slot}`;
                   return (
                     <button
                       key={slot}
                       type="button"
                       onClick={() => onLoadScene(slot)}
                       aria-pressed={currentSceneSlot === slot}
-                      title={hasSaved ? `Scene SC0${slot} (Đã lưu • Alt+${slot})` : `Scene SC0${slot} (Trống • Alt+${slot})`}
-                      className={`hw-btn py-0.5 rounded text-[6px] font-bold flex items-center justify-center gap-0.5 ${
+                      title={
+                        hasSaved
+                          ? `SC0${slot}: ${sTitle} (Đã lưu • Alt+${slot})`
+                          : `SC0${slot}: ${sTitle} (Trống • Alt+${slot})`
+                      }
+                      className={`hw-btn py-0.5 rounded text-[6.5px] font-extrabold flex items-center justify-center ${
                         currentSceneSlot === slot
                           ? 'active-blue'
                           : hasSaved
-                            ? 'text-emerald-300'
-                            : ''
+                            ? 'text-emerald-300 border-b-2 border-b-emerald-400'
+                            : 'text-slate-400'
                       }`}
                     >
-                      <span>S{slot}</span>
-                      {hasSaved && (
-                        <span className="inline-block w-1 h-1 rounded-full bg-emerald-400" aria-hidden="true" />
-                      )}
+                      S{slot}
                     </button>
                   );
                 })}

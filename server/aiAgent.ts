@@ -246,7 +246,7 @@ const CONSOLE_TOOLS = [
         tapBpm: { type: 'number', description: 'Nhịp Tempo bài hát (55-200 BPM) để đồng bộ Delay.' },
         navigateLcdPage: {
           type: 'string',
-          description: 'Chuyển tab màn hình LCD: METERS, ROUTING, SETUP, LIBRARY, EFFECTS, AUTOFBE, CONNECT, MUTEG, UTILITY, AI_AGENT.',
+          description: 'Chuyển tab màn hình LCD: METERS, ROUTING, SETUP (Setup & Kết nối Soundcard/MIDI/OSC), LIBRARY, EFFECTS, AUTOFBE, MUTEG, UTILITY, AI_AGENT.',
         },
       },
     },

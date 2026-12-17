@@ -1632,4 +1632,224 @@ export function normalizeSceneName(raw: string, slot: number): string {
   return cleaned || `Scene ${slot}`;
 }
 
+export function validateOscHost(host: string): boolean {
+  const trimmed = String(host || '').trim();
+  if (!trimmed || trimmed.length > 253) return false;
+  if (/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(trimmed)) {
+    return true;
+  }
+  if (/^[\d.]+$/.test(trimmed)) {
+    return false;
+  }
+  return /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(
+    trimmed,
+  );
+}
+
+export function validateOscPort(port: number): boolean {
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+export interface ParsedOscParamUpdate {
+  kind: 'ch_fader' | 'ch_mute' | 'ch_pan' | 'master_fader' | 'master_mute';
+  chId?: number;
+  faderPct?: number;
+  muted?: boolean;
+  pan?: number;
+}
+
+export function parseOscParamUpdate(decoded: {
+  address: string;
+  args: (number | string)[];
+}): ParsedOscParamUpdate | null {
+  if (!decoded || typeof decoded.address !== 'string') return null;
+  const firstArg = decoded.args[0];
+  if (typeof firstArg !== 'number' || !Number.isFinite(firstArg)) return null;
+
+  const mFader = decoded.address.match(/^\/ch\/(\d{2})\/mix\/fader$/);
+  if (mFader) {
+    const chId = Number(mFader[1]);
+    if (chId >= 1 && chId <= 32) {
+      return {
+        kind: 'ch_fader',
+        chId,
+        faderPct: Math.max(0, Math.min(100, Math.round(firstArg * 100))),
+      };
+    }
+  }
+
+  const mOn = decoded.address.match(/^\/ch\/(\d{2})\/mix\/on$/);
+  if (mOn) {
+    const chId = Number(mOn[1]);
+    if (chId >= 1 && chId <= 32) {
+      return {
+        kind: 'ch_mute',
+        chId,
+        muted: firstArg === 0,
+      };
+    }
+  }
+
+  const mPan = decoded.address.match(/^\/ch\/(\d{2})\/mix\/pan$/);
+  if (mPan) {
+    const chId = Number(mPan[1]);
+    if (chId >= 1 && chId <= 32) {
+      const normalized = firstArg >= 0 && firstArg <= 1 ? (firstArg - 0.5) * 200 : firstArg;
+      return {
+        kind: 'ch_pan',
+        chId,
+        pan: Math.max(-100, Math.min(100, Math.round(normalized))),
+      };
+    }
+  }
+
+  if (decoded.address === '/main/st/mix/fader') {
+    return {
+      kind: 'master_fader',
+      faderPct: Math.max(0, Math.min(100, Math.round(firstArg * 100))),
+    };
+  }
+
+  if (decoded.address === '/main/st/mix/on') {
+    return {
+      kind: 'master_mute',
+      muted: firstArg === 0,
+    };
+  }
+
+  return null;
+}
+
+export function buildOscBridgeScript(
+  targetIp = '192.168.1.50',
+  targetPort = 10023,
+  wsPort = 8080,
+): string {
+  const safeIp = validateOscHost(targetIp) ? targetIp.trim() : '192.168.1.50';
+  const safeUdp = validateOscPort(targetPort) ? targetPort : 10023;
+  const safeWs = validateOscPort(wsPort) ? wsPort : 8080;
+  return `#!/usr/bin/env node
+// HTNproX X32 WebSocket <-> UDP OSC Bridge (Zero Dependencies)
+// Run: node osc_bridge.js [MIXER_IP] [MIXER_UDP_PORT] [WS_PORT]
+const http = require('http');
+const crypto = require('crypto');
+const dgram = require('dgram');
+
+const MIXER_IP = process.argv[2] || '${safeIp}';
+const MIXER_PORT = Number(process.argv[3] || ${safeUdp});
+const WS_PORT = Number(process.argv[4] || ${safeWs});
+
+const udp = dgram.createSocket('udp4');
+const clients = new Set();
+
+function encodeWsFrame(payload, opcode = 0x02) {
+  const len = payload.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.alloc(2);
+    header[0] = 0x80 | opcode;
+    header[1] = len;
+  } else if (len < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x80 | opcode;
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x80 | opcode;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  return Buffer.concat([header, payload]);
+}
+
+function decodeWsFrames(buffer, onFrame) {
+  let offset = 0;
+  while (offset + 2 <= buffer.length) {
+    const b0 = buffer[offset];
+    const b1 = buffer[offset + 1];
+    const opcode = b0 & 0x0f;
+    const masked = (b1 & 0x80) !== 0;
+    let payloadLen = b1 & 0x7f;
+    let pos = offset + 2;
+    if (payloadLen === 126) {
+      if (pos + 2 > buffer.length) break;
+      payloadLen = buffer.readUInt16BE(pos);
+      pos += 2;
+    } else if (payloadLen === 127) {
+      if (pos + 8 > buffer.length) break;
+      payloadLen = Number(buffer.readBigUInt64BE(pos));
+      pos += 8;
+    }
+    const maskLen = masked ? 4 : 0;
+    if (pos + maskLen + payloadLen > buffer.length) break;
+    const mask = masked ? buffer.subarray(pos, pos + 4) : null;
+    pos += maskLen;
+    const payload = Buffer.from(buffer.subarray(pos, pos + payloadLen));
+    if (mask) {
+      for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i % 4];
+    }
+    onFrame(opcode, payload);
+    offset = pos + payloadLen;
+  }
+  return buffer.subarray(offset);
+}
+
+udp.on('message', (msg) => {
+  const frame = encodeWsFrame(msg, 0x02);
+  for (const socket of clients) {
+    if (!socket.destroyed) socket.write(frame);
+  }
+});
+
+udp.bind(0, () => {
+  console.log('[OSC Bridge] UDP bound -> forwarding to ' + MIXER_IP + ':' + MIXER_PORT);
+});
+
+const server = http.createServer((_req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.end('HTNproX X32 OSC Bridge running\\n');
+});
+
+server.on('upgrade', (req, socket) => {
+  const key = req.headers['sec-websocket-key'];
+  if (!key) {
+    socket.destroy();
+    return;
+  }
+  const accept = crypto
+    .createHash('sha1')
+    .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+    .digest('base64');
+  socket.write(
+    'HTTP/1.1 101 Switching Protocols\\r\\n' +
+      'Upgrade: websocket\\r\\n' +
+      'Connection: Upgrade\\r\\n' +
+      'Sec-WebSocket-Accept: ' + accept + '\\r\\n\\r\\n'
+  );
+  clients.add(socket);
+  let rxBuf = Buffer.alloc(0);
+  socket.on('data', (chunk) => {
+    rxBuf = Buffer.concat([rxBuf, chunk]);
+    rxBuf = decodeWsFrames(rxBuf, (opcode, payload) => {
+      if (opcode === 0x08) {
+        socket.end();
+      } else if (opcode === 0x09) {
+        socket.write(encodeWsFrame(payload, 0x0a));
+      } else if (opcode === 0x02 || opcode === 0x01) {
+        udp.send(payload, MIXER_PORT, MIXER_IP);
+      }
+    });
+  });
+  socket.on('close', () => clients.delete(socket));
+  socket.on('error', () => clients.delete(socket));
+});
+
+server.listen(WS_PORT, '0.0.0.0', () => {
+  console.log('[OSC Bridge] WebSocket server ws://localhost:' + WS_PORT);
+});
+`;
+}
+
+
 

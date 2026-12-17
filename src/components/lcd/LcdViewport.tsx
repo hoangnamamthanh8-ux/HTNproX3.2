@@ -16,6 +16,7 @@ import {
   HeaterState,
   HwConnectionState,
   LcdPageId,
+  MidiBinding,
   MixerChannel,
   MultiInputRoute,
   MultiOutputRoute,
@@ -25,6 +26,7 @@ import {
   ScannedOutputDevice,
   SceneRecallScope,
   ScribbleColor,
+  SetupSubTab,
   StripIconKey,
   TestSignalMode,
   WinAudioProfile,
@@ -35,7 +37,6 @@ import {
 import { AiAgentView } from './AiAgentView';
 import { AutoFbeView } from './AutoFbeView';
 import { ChEqView } from './ChEqView';
-import { ConnectView } from './ConnectView';
 import { EffectsView } from './EffectsView';
 import { EqRtaView } from './EqRtaView';
 import { HeaterDynView } from './HeaterDynView';
@@ -46,6 +47,8 @@ import { UtilityView } from './UtilityView';
 
 interface LcdViewportProps {
   activeLcdPage: LcdPageId;
+  setupSubTab?: SetupSubTab;
+  setupSubTabSignal?: number;
   lcdExpanded: boolean;
   clockText: string;
   usbAudioActive: boolean;
@@ -170,6 +173,17 @@ interface LcdViewportProps {
   onLoadScene: (slot: number) => void;
   onSaveScene: () => void;
   midiBindingCount: number;
+  midiBindings: MidiBinding[];
+  midiLearnTarget: 'fader' | 'mute' | 'pan';
+  onChangeMidiLearnTarget: (target: 'fader' | 'mute' | 'pan') => void;
+  onDeleteMidiBinding: (idx: number) => void;
+  onClearMidiBindings: () => void;
+  onResumeAudio: () => void;
+  muteDefaultOut: boolean;
+  onToggleMuteDefaultOut: () => void;
+  onTestOutputDevice: (deviceId: string, label: string) => void;
+  onUpdateHwState: (patch: Partial<HwConnectionState>) => void;
+  onDownloadOscBridge: () => void;
   onScanMidi: () => void;
   onToggleMidiLearn: () => void;
   canUndoConsole?: boolean;
@@ -187,9 +201,13 @@ interface LcdViewportProps {
   audioTelemetry: {
     sampleRate: number;
     baseLatencyMs: number;
+    state?: string;
     activeInputCount: number;
     activeOutputCount: number;
     workletActive?: boolean;
+    setSinkIdSupported?: boolean;
+    midiSupported?: boolean;
+    defaultOutputMuted?: boolean;
   };
   onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
   onChangeWinSplitMode: (mode: WinSoundcardMode) => void;
@@ -236,11 +254,10 @@ interface LcdViewportProps {
 const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
   { page: 'METERS', label: 'HOME' },
   { page: 'ROUTING', label: 'EQ/RTA' },
-  { page: 'SETUP', label: 'SETUP' },
+  { page: 'SETUP', label: 'SETUP/IO' },
   { page: 'LIBRARY', label: 'COM/GATE' },
   { page: 'EFFECTS', label: 'EFFECTS' },
   { page: 'AUTOFBE', label: 'AUTO FBE' },
-  { page: 'CONNECT', label: 'CONNECT' },
   { page: 'MUTEG', label: 'IN/OUT' },
   { page: 'UTILITY', label: 'UTILITY' },
   { page: 'AI_AGENT', label: 'AI AGENT' },
@@ -249,6 +266,8 @@ const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
 export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
   const {
     activeLcdPage,
+    setupSubTab,
+    setupSubTabSignal,
     lcdExpanded,
     clockText,
     usbAudioActive,
@@ -465,22 +484,60 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
           />
         )}
 
-        {activeLcdPage === 'SETUP' && (
+        {(activeLcdPage === 'SETUP' || activeLcdPage === 'CONNECT') && (
           <SetupView
+            initialSubTab={activeLcdPage === 'CONNECT' ? 'connect' : setupSubTab || 'connect'}
+            subTabSignal={setupSubTabSignal}
             channels={props.channels}
             channel={selectedChannel}
+            licenseActivated={props.licenseActivated}
+            hwState={props.hwState}
             audioDevices={props.audioDevices}
             outputDevices={props.outputDevices}
+            multiInputRoutes={props.multiInputRoutes}
             multiOutputRoutes={props.multiOutputRoutes}
-            licenseActivated={props.licenseActivated}
+            selectedAudioDeviceId={props.selectedAudioDeviceId}
+            usbAudioActive={usbAudioActive}
+            winAudioProfile={props.winAudioProfile}
+            winSplitMode={props.winSplitMode}
+            autoHotplug={props.autoHotplug}
+            muteDefaultOut={props.muteDefaultOut}
+            audioTelemetry={props.audioTelemetry}
+            midiBindings={props.midiBindings}
+            midiLearnTarget={props.midiLearnTarget}
+            onChangeMidiLearnTarget={props.onChangeMidiLearnTarget}
+            onDeleteMidiBinding={props.onDeleteMidiBinding}
+            onClearMidiBindings={props.onClearMidiBindings}
+            onResumeAudio={props.onResumeAudio}
+            onToggleMuteDefaultOut={props.onToggleMuteDefaultOut}
+            onTestOutputDevice={props.onTestOutputDevice}
+            onUpdateHwState={props.onUpdateHwState}
+            onDownloadOscBridge={props.onDownloadOscBridge}
+            onChangeWinAudioProfile={props.onChangeWinAudioProfile}
+            onChangeWinSplitMode={props.onChangeWinSplitMode}
+            onToggleAutoHotplug={props.onToggleAutoHotplug}
+            onOpenWinSoundSettings={props.onOpenWinSoundSettings}
+            onScanUsbDevices={props.onScanUsbDevices}
+            onUnlockAndScanDevices={props.onUnlockAndScanDevices}
+            onSelectAudioDeviceId={props.onSelectAudioDeviceId}
+            onConnectSoundcardInput={props.onConnectSoundcardInput}
+            onAutoConnectSoundcardPair={props.onAutoConnectSoundcardPair}
+            onDisconnectAllSoundcards={props.onDisconnectAllSoundcards}
+            onScanMidi={props.onScanMidi}
+            onToggleMidiLearn={props.onToggleMidiLearn}
+            onToggleMultiInput={props.onToggleMultiInput}
+            onChangeMultiInputChannel={props.onChangeMultiInputChannel}
+            onToggleMultiOutput={props.onToggleMultiOutput}
+            onChangeMultiOutputBus={props.onChangeMultiOutputBus}
+            onRoutePreferredKind={(k) => props.onRoutePreferredKind(k)}
+            onToggleLan={props.onToggleLan}
+            onToggleWifi={props.onToggleWifi}
+            onOpenHwModal={props.onOpenHwModal}
+            onClearPacketLogs={props.onClearPacketLogs}
             onSelectChannel={props.onSelectChannel}
             onSetChannelInputSource={props.onSetChannelInputSource}
             onAssignDeviceToChannel={props.onAssignDeviceToChannel}
             onUploadFileToChannel={props.onUploadFileToChannel}
-            onScanUsbDevices={props.onScanUsbDevices}
-            onUnlockAndScanDevices={props.onUnlockAndScanDevices}
-            onToggleMultiOutput={props.onToggleMultiOutput}
-            onChangeMultiOutputBus={props.onChangeMultiOutputBus}
             onRenameChannel={props.onRenameChannel}
             onSetPresetColor={props.onSetPresetColor}
             onSetCustomColor={props.onSetCustomColor}
@@ -578,45 +635,6 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
           />
         )}
 
-        {activeLcdPage === 'CONNECT' && (
-          <ConnectView
-            hwState={props.hwState}
-            audioDevices={props.audioDevices}
-            outputDevices={props.outputDevices}
-            multiInputRoutes={props.multiInputRoutes}
-            multiOutputRoutes={props.multiOutputRoutes}
-            channels={props.channels}
-            selectedChId={selectedChannel.id}
-            selectedAudioDeviceId={props.selectedAudioDeviceId}
-            usbAudioActive={usbAudioActive}
-            winAudioProfile={props.winAudioProfile}
-            winSplitMode={props.winSplitMode}
-            autoHotplug={props.autoHotplug}
-            audioTelemetry={props.audioTelemetry}
-            onChangeWinAudioProfile={props.onChangeWinAudioProfile}
-            onChangeWinSplitMode={props.onChangeWinSplitMode}
-            onToggleAutoHotplug={props.onToggleAutoHotplug}
-            onOpenWinSoundSettings={props.onOpenWinSoundSettings}
-            onScanUsbDevices={props.onScanUsbDevices}
-            onUnlockAndScanDevices={props.onUnlockAndScanDevices}
-            onSelectAudioDeviceId={props.onSelectAudioDeviceId}
-            onConnectSoundcardInput={props.onConnectSoundcardInput}
-            onAutoConnectSoundcardPair={props.onAutoConnectSoundcardPair}
-            onDisconnectAllSoundcards={props.onDisconnectAllSoundcards}
-            midiBindingCount={props.midiBindingCount}
-            onScanMidi={props.onScanMidi}
-            onToggleMidiLearn={props.onToggleMidiLearn}
-            onToggleMultiInput={props.onToggleMultiInput}
-            onChangeMultiInputChannel={props.onChangeMultiInputChannel}
-            onToggleMultiOutput={props.onToggleMultiOutput}
-            onChangeMultiOutputBus={props.onChangeMultiOutputBus}
-            onRoutePreferredKind={(k) => props.onRoutePreferredKind(k)}
-            onToggleLan={props.onToggleLan}
-            onToggleWifi={props.onToggleWifi}
-            onOpenHwModal={props.onOpenHwModal}
-            onClearPacketLogs={props.onClearPacketLogs}
-          />
-        )}
 
         {activeLcdPage === 'MUTEG' && (
           <InOutPatchbayView
@@ -699,7 +717,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
         className="w-[68px] shrink-0 flex flex-col justify-between gap-1"
       >
         {BEZEL_TABS.map((t) => {
-          const isAct = activeLcdPage === t.page;
+          const isAct = activeLcdPage === t.page || (t.page === 'SETUP' && activeLcdPage === 'CONNECT');
           const isLocked =
             !props.licenseActivated &&
             (t.page === 'ROUTING' || t.page === 'EFFECTS' || t.page === 'AUTOFBE');

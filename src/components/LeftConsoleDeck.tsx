@@ -44,6 +44,7 @@ interface LeftConsoleDeckProps {
   onToggleMainStereo: () => void;
   onToggleAutoFbe: () => void;
   onCycleView: () => void;
+  onOpenConnectTab?: () => void;
 }
 
 export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
@@ -83,6 +84,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
   onToggleMainStereo,
   onToggleAutoFbe,
   onCycleView,
+  onOpenConnectTab,
 }) => {
   const curEqBand = ch.eqBands[activeEqBand];
   const panDisplay =
@@ -366,21 +368,30 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
               </span>
             </div>
             <div className="flex items-center gap-1 mb-1 text-[7px] font-mono-tech">
-              <span
-                className={`px-1 rounded ${usbConnected ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-900 text-slate-400'}`}
+              <button
+                type="button"
+                onClick={onOpenConnectTab}
+                title="Mở tab SETUP/IO -> Kết nối USB Soundcard"
+                className={`px-1 rounded cursor-pointer transition-colors ${usbConnected ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'}`}
               >
                 USB
-              </span>
-              <span
-                className={`px-1 rounded ${lanConnected ? 'bg-sky-500/20 text-sky-300' : 'bg-slate-900 text-slate-400'}`}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenConnectTab}
+                title="Mở tab SETUP/IO -> Kết nối LAN OSC"
+                className={`px-1 rounded cursor-pointer transition-colors ${lanConnected ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40' : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'}`}
               >
                 LAN
-              </span>
-              <span
-                className={`px-1 rounded ${wifiConnected ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-900 text-slate-400'}`}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenConnectTab}
+                title="Mở tab SETUP/IO -> Kết nối Wi-Fi WebSocket OSC"
+                className={`px-1 rounded cursor-pointer transition-colors ${wifiConnected ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'}`}
               >
                 WF
-              </span>
+              </button>
             </div>
             <div className="grid grid-cols-2 gap-1 mb-1">
               <button
@@ -402,6 +413,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
             <button
               type="button"
               onClick={onToggleUsbMic}
+              title={usbAudioActive ? 'Nhấn để ngắt kết nối USB Soundcard / Mic' : 'Kết nối tự động USB Soundcard / Mic'}
               className={`hw-btn w-full py-0.5 rounded text-[7.5px] font-bold truncate px-1 ${ch.inputSource === 'MIC' || usbAudioActive ? 'active-green' : ''}`}
             >
               {usbAudioActive && usbActiveLabel

@@ -173,6 +173,8 @@ export class MixerAudioEngine {
   usbAudioSplitter: ChannelSplitterNode | null = null;
   preferredSampleRate: 44100 | 48000 = 48000;
   preferredLatencyHint: AudioContextLatencyCategory | number = 'interactive';
+  defaultOutGain: GainNode | null = null;
+  defaultDestinationMuted = false;
   private duckIdleResetDone = true;
 
   isBandSynthPlaying = false;
@@ -331,7 +333,10 @@ export class MixerAudioEngine {
     this.masterMidSculpt.connect(this.masterExciterShelf);
     this.masterExciterShelf.connect(this.masterCompressor);
     this.masterCompressor.connect(this.masterAnalyser);
-    this.masterAnalyser.connect(ctx.destination);
+    this.defaultOutGain = ctx.createGain();
+    this.defaultOutGain.gain.value = this.defaultDestinationMuted ? 0 : 1;
+    this.masterAnalyser.connect(this.defaultOutGain);
+    this.defaultOutGain.connect(ctx.destination);
     this.masterAnalyser.connect(this.mtx1BusGain);
 
     this.masterSplitter = ctx.createChannelSplitter(2);
@@ -1201,12 +1206,68 @@ export class MixerAudioEngine {
     }
   }
 
+  async resumeAudio(): Promise<AudioContextState | 'uninitialized'> {
+    if (!this.ctx) return 'uninitialized';
+    if (this.ctx.state === 'suspended') {
+      try {
+        await this.ctx.resume();
+      } catch {
+        // ignore resume error
+      }
+    }
+    return this.ctx.state;
+  }
+
+  setMuteDefaultDestination(muted: boolean) {
+    this.defaultDestinationMuted = muted;
+    if (this.ctx && this.defaultOutGain) {
+      this.defaultOutGain.gain.setTargetAtTime(muted ? 0 : 1, this.ctx.currentTime, 0.015);
+    }
+  }
+
+  async resetContextForProfileIfIdle(profile: WinAudioProfile): Promise<{ recreated: boolean; sampleRate: number }> {
+    this.setWinAudioProfile(profile);
+    if (!this.ctx) {
+      return { recreated: false, sampleRate: this.preferredSampleRate };
+    }
+    if (this.isAudioRunning || this.outputSinks.size > 0 || this.isRecordingWav) {
+      return { recreated: false, sampleRate: this.ctx.sampleRate };
+    }
+    try {
+      this.fxChorusLfo?.stop();
+    } catch {
+      // ignore
+    }
+    try {
+      await this.ctx.close();
+    } catch {
+      // ignore
+    }
+    this.ctx = null;
+    this.chains.clear();
+    this.masterWorklet = null;
+    this.masterWorkletActive = false;
+    this.defaultOutGain = null;
+    return { recreated: true, sampleRate: this.preferredSampleRate };
+  }
+
+  getChannelSignalDb(chId: number): number {
+    const chain = this.chains.get(chId);
+    if (!chain || !this.ctx || !this.isAudioRunning) return -96;
+    chain.preAnalyser.getFloatTimeDomainData(chain.preTimeData);
+    return computeWaveformPeakRms(chain.preTimeData).rmsDb;
+  }
+
   getAudioTelemetry() {
     const baseMs = this.ctx && typeof this.ctx.baseLatency === 'number' ? this.ctx.baseLatency * 1000 : 10.6;
     const outMs =
       this.ctx && typeof (this.ctx as AudioContext & { outputLatency?: number }).outputLatency === 'number'
         ? ((this.ctx as AudioContext & { outputLatency?: number }).outputLatency || 0) * 1000
         : 0;
+    const setSinkIdSupported =
+      typeof document !== 'undefined' &&
+      typeof (document.createElement('audio') as HTMLAudioElement & { setSinkId?: unknown }).setSinkId === 'function';
+    const midiSupported = typeof navigator !== 'undefined' && 'requestMIDIAccess' in navigator;
     const splitSummary = Array.from(this.splitInputRoutes.values()).map((r) => ({
       deviceId: r.deviceId,
       label: r.label,
@@ -1221,6 +1282,9 @@ export class MixerAudioEngine {
       activeInputCount: this.micStreams.size,
       activeOutputCount: this.outputSinks.size,
       workletActive: this.masterWorkletActive,
+      setSinkIdSupported,
+      midiSupported,
+      defaultOutputMuted: this.defaultDestinationMuted,
       splitSummary,
     };
   }
@@ -1232,6 +1296,7 @@ export class MixerAudioEngine {
       label: string;
       targetChId: number;
       splitMode: WinSoundcardMode;
+      onEnded?: (deviceId: string, label: string) => void;
     },
   ): { routedChannels: number[]; channelCount: number; sampleRate: number; latencyMs: number } {
     if (!this.ctx) {
@@ -1296,6 +1361,14 @@ export class MixerAudioEngine {
       });
     }
 
+    if (track && opts.onEnded) {
+      const cb = opts.onEnded;
+      track.onended = () => {
+        this.stopInputDeviceByDeviceId(opts.deviceId);
+        cb(opts.deviceId, opts.label);
+      };
+    }
+
     this.usbAudioStream = stream;
     this.usbAudioSourceNode = source;
     this.splitInputRoutes.set(opts.deviceId, {
@@ -1327,7 +1400,10 @@ export class MixerAudioEngine {
     const stillUsed = Array.from(this.micStreams.values()).some((m) => m.stream === entry.stream);
     if (!stillUsed) {
       try {
-        entry.stream.getTracks().forEach((t) => t.stop());
+        entry.stream.getTracks().forEach((t) => {
+          t.onended = null;
+          t.stop();
+        });
       } catch {
         // ignore
       }
@@ -1352,7 +1428,10 @@ export class MixerAudioEngine {
         splitRoute.gains.forEach((g) => g.disconnect());
         splitRoute.splitter?.disconnect();
         splitRoute.source.disconnect();
-        splitRoute.stream.getTracks().forEach((t) => t.stop());
+        splitRoute.stream.getTracks().forEach((t) => {
+          t.onended = null;
+          t.stop();
+        });
       } catch {
         // ignore
       }
@@ -1371,7 +1450,10 @@ export class MixerAudioEngine {
     for (const [chId, entry] of this.micStreams.entries()) {
       if (entry.deviceId === deviceId) {
         try {
-          entry.stream.getTracks().forEach((t) => t.stop());
+          entry.stream.getTracks().forEach((t) => {
+            t.onended = null;
+            t.stop();
+          });
           entry.node.disconnect();
         } catch {
           // ignore
@@ -1392,10 +1474,10 @@ export class MixerAudioEngine {
   async startOutputSink(
     deviceId: string,
     bus: OutputBusTarget,
-  ): Promise<{ ok: boolean; sinkSupported: boolean }> {
+  ): Promise<{ ok: boolean; sinkSupported: boolean; error?: string }> {
     const sourceNode = this.getBusOutputNode(bus);
     if (!this.ctx || !sourceNode) {
-      return { ok: false, sinkSupported: false };
+      return { ok: false, sinkSupported: false, error: 'AudioContext chưa khởi tạo' };
     }
     this.stopOutputSink(deviceId);
     const dest = this.ctx.createMediaStreamDestination();
@@ -1410,23 +1492,91 @@ export class MixerAudioEngine {
     audioEl.srcObject = dest.stream;
     audioEl.autoplay = true;
     let sinkSupported = false;
+    let error: string | undefined;
     if (typeof audioEl.setSinkId === 'function' && deviceId && deviceId !== 'default') {
       try {
         await audioEl.setSinkId(deviceId);
         sinkSupported = true;
-      } catch {
+      } catch (err) {
         sinkSupported = false;
+        error = err instanceof Error ? err.message : 'Trình duyệt chặn setSinkId cho thiết bị này';
       }
-    } else if (deviceId === 'default') {
+    } else if (deviceId === 'default' || !deviceId) {
       sinkSupported = true;
+    } else {
+      error = 'Trình duyệt hiện tại chưa hỗ trợ xuất đa cổng setSinkId';
+    }
+    try {
+      await audioEl.play();
+    } catch (err) {
+      if (!error) error = err instanceof Error ? err.message : 'Autoplay bị chặn';
+    }
+    this.outputSinks.set(deviceId, { bus, dest, audioEl, gainNode });
+    return { ok: true, sinkSupported, error };
+  }
+
+  async playOutputTestChime(deviceId: string): Promise<{ ok: boolean; error?: string }> {
+    if (!this.ctx) return { ok: false, error: 'AudioContext chưa sẵn sàng' };
+    await this.resumeAudio();
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const existing = this.outputSinks.get(deviceId);
+    if (existing) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.setValueAtTime(783.99, now + 0.14);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+      osc.connect(g);
+      g.connect(existing.dest);
+      osc.start(now);
+      osc.stop(now + 0.38);
+      return { ok: true };
+    }
+
+    const tempDest = ctx.createMediaStreamDestination();
+    const audioEl = document.createElement('audio') as HTMLAudioElement & {
+      setSinkId?: (id: string) => Promise<void>;
+    };
+    audioEl.srcObject = tempDest.stream;
+    audioEl.autoplay = true;
+    if (typeof audioEl.setSinkId === 'function' && deviceId && deviceId !== 'default') {
+      try {
+        await audioEl.setSinkId(deviceId);
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Không thể chuyển loa đầu ra' };
+      }
     }
     try {
       await audioEl.play();
     } catch {
-      // ignore autoplay restriction if audio not triggered directly
+      // continue playing chime
     }
-    this.outputSinks.set(deviceId, { bus, dest, audioEl, gainNode });
-    return { ok: true, sinkSupported };
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(523.25, now);
+    osc.frequency.setValueAtTime(783.99, now + 0.14);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+    osc.connect(g);
+    g.connect(tempDest);
+    osc.start(now);
+    osc.stop(now + 0.38);
+    setTimeout(() => {
+      try {
+        audioEl.pause();
+        audioEl.srcObject = null;
+      } catch {
+        // ignore
+      }
+    }, 550);
+    return { ok: true };
   }
 
   stopOutputSink(deviceId: string) {

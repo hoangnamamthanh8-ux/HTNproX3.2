@@ -265,7 +265,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                   />
                 </label>
               </div>
-              <div className="flex items-center justify-between mt-1">
+              <div className="flex items-center justify-between gap-2 mt-1">
                 <button
                   type="button"
                   onClick={onDownloadOscBridge}
@@ -273,14 +273,32 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                 >
                   ⬇ Tải osc_bridge.js (Node.js)
                 </button>
-                <button
-                  type="button"
-                  onClick={onToggleLan}
-                  className={`hw-btn px-3 py-1 rounded text-xs font-extrabold ${hwState.lanConnected ? 'active-green' : 'active-blue'}`}
-                >
-                  {hwState.lanConnected ? 'Ngắt LAN OSC' : 'Kết nối LAN OSC'}
-                </button>
+                <div className="flex items-center gap-2">
+                  {hwState.lanLatencyMs !== null && (
+                    <span className="font-mono-tech text-[11px] text-emerald-300">
+                      {hwState.lanLatencyMs}ms
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onToggleLan}
+                    className={`hw-btn px-3 py-1 rounded text-xs font-extrabold ${
+                      hwState.lanConnected ? 'active-green' : hwState.lanStatus === 'error' ? 'active-red' : 'active-blue'
+                    }`}
+                  >
+                    {hwState.lanConnected
+                      ? 'Ngắt LAN OSC'
+                      : hwState.lanStatus === 'connecting'
+                        ? 'Đang Ping...'
+                        : 'Ping & Kết nối LAN OSC'}
+                  </button>
+                </div>
               </div>
+              {hwState.lanError && (
+                <div className="text-[11px] font-mono-tech text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded px-2 py-1">
+                  {hwState.lanError}
+                </div>
+              )}
             </div>
           )}
 
@@ -306,15 +324,35 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                   />
                 </label>
               </div>
-              <div className="flex justify-end">
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={hwState.wifiAutoReconnect}
+                    onChange={(e) => onUpdateHwState({ wifiAutoReconnect: e.target.checked })}
+                    className="accent-purple-400"
+                  />
+                  Tự động kết nối lại khi mất mạng (Auto-Reconnect)
+                </label>
                 <button
                   type="button"
                   onClick={onToggleWifi}
-                  className={`hw-btn px-3 py-1 rounded text-xs font-extrabold ${hwState.wifiConnected ? 'active-green' : 'active-blue'}`}
+                  className={`hw-btn px-3 py-1 rounded text-xs font-extrabold ${
+                    hwState.wifiConnected ? 'active-green' : hwState.wifiStatus === 'error' ? 'active-red' : 'active-blue'
+                  }`}
                 >
-                  {hwState.wifiConnected ? 'Ngắt Wi-Fi OSC' : 'Kết nối Wi-Fi OSC'}
+                  {hwState.wifiConnected
+                    ? `Ngắt Wi-Fi (${hwState.wifiLatencyMs ?? '?'}ms)`
+                    : hwState.wifiStatus === 'connecting'
+                      ? 'Đang kết nối WS...'
+                      : 'Kết nối Wi-Fi OSC'}
                 </button>
               </div>
+              {hwState.wifiError && (
+                <div className="text-[11px] font-mono-tech text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded px-2 py-1">
+                  {hwState.wifiError}
+                </div>
+              )}
             </div>
           )}
 
@@ -583,7 +621,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
             {[
-              ['F1 – F10', 'Chuyển nhanh 10 trang LCD (kể cả AI AGENT)'],
+              ['F1 – F9', 'Chuyển nhanh 9 trang LCD (gộp SETUP/IO + AI AGENT)'],
               ['Space', 'Bật / Tắt Live Band Synth 32CH'],
               ['← / →', 'Chọn kênh kế tiếp / trước đó'],
               ['M / S', 'Mute / Solo kênh đang chọn'],

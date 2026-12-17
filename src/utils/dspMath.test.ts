@@ -679,9 +679,51 @@ test('evalCombinedChannelEqDb sums 4-band PEQ, 15-band EQ/RTA, HPF, and FBE notc
   assert.ok(at40.totalDb < -10);
 });
 
+import {
+  validateOscHost,
+  validateOscPort,
+  parseOscParamUpdate,
+  buildOscBridgeScript,
+} from './dspMath';
+
 test('normalizeSceneName trims whitespace, caps at 16 chars, and falls back to Scene N', () => {
   assert.equal(normalizeSceneName('   ', 3), 'Scene 3');
   assert.equal(normalizeSceneName('  Bolero   Live  ', 1), 'Bolero Live');
   assert.equal(normalizeSceneName('12345678901234567890', 2), '1234567890123456');
 });
+
+test('OSC validators, incoming parameter parser, and bridge generator work accurately', () => {
+  assert.equal(validateOscHost('192.168.1.50'), true);
+  assert.equal(validateOscHost('x32.local'), true);
+  assert.equal(validateOscHost(''), false);
+  assert.equal(validateOscHost('999.999.1.1'), false);
+  assert.equal(validateOscPort(10023), true);
+  assert.equal(validateOscPort(0), false);
+  assert.equal(validateOscPort(70000), false);
+
+  assert.deepEqual(
+    parseOscParamUpdate({ address: '/ch/03/mix/fader', args: [0.82] }),
+    { kind: 'ch_fader', chId: 3, faderPct: 82 },
+  );
+  assert.deepEqual(
+    parseOscParamUpdate({ address: '/ch/05/mix/on', args: [0] }),
+    { kind: 'ch_mute', chId: 5, muted: true },
+  );
+  assert.deepEqual(
+    parseOscParamUpdate({ address: '/ch/01/mix/pan', args: [0.75] }),
+    { kind: 'ch_pan', chId: 1, pan: 50 },
+  );
+  assert.deepEqual(
+    parseOscParamUpdate({ address: '/main/st/mix/fader', args: [0.5] }),
+    { kind: 'master_fader', faderPct: 50 },
+  );
+  assert.equal(parseOscParamUpdate({ address: '/unknown', args: [1] }), null);
+
+  const script = buildOscBridgeScript('192.168.1.88', 10024, 8090);
+  assert.ok(script.includes('192.168.1.88'));
+  assert.ok(script.includes('10024'));
+  assert.ok(script.includes('8090'));
+  assert.ok(script.includes("require('dgram')"));
+});
+
 

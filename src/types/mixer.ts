@@ -27,6 +27,8 @@ export type LcdPageId =
   | 'UTILITY'
   | 'AI_AGENT';
 
+export type SetupSubTab = 'connect' | 'channels' | 'scenes';
+
 export type StripIconKey =
   | 'auto'
   | 'drums'
@@ -398,6 +400,7 @@ export interface MultiOutputRoute {
   bus: OutputBusTarget;
   enabled: boolean;
   sinkSupported: boolean;
+  error?: string;
 }
 
 export interface PacketLogEntry {
@@ -408,6 +411,8 @@ export interface PacketLogEntry {
   msg: string;
 }
 
+export type OscLinkStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
+
 export interface HwConnectionState {
   usbConnected: boolean;
   usbDevices: { name: string; vendorId: number; productId: number }[];
@@ -416,10 +421,14 @@ export interface HwConnectionState {
   midiLearnActive: boolean;
   lastMidiCc: string | null;
   lanConnected: boolean;
+  lanStatus?: OscLinkStatus;
+  lanError?: string | null;
   lanIp: string;
   lanPort: number;
   lanLatencyMs: number | null;
   wifiConnected: boolean;
+  wifiStatus?: OscLinkStatus;
+  wifiError?: string | null;
   wifiSsid: string;
   wifiHost: string;
   wifiAutoReconnect: boolean;
@@ -475,6 +484,12 @@ export interface FullShowPayload {
     autoHotplug: boolean;
     winProfile?: WinAudioProfile;
     splitMode?: WinSoundcardMode;
+    muteDefaultMasterOnExternalOut?: boolean;
+    lanIp?: string;
+    lanPort?: number;
+    wifiSsid?: string;
+    wifiHost?: string;
+    wifiAutoReconnect?: boolean;
   };
 }
 

@@ -15,12 +15,16 @@ type MidiCcCallback = (info: {
   pct: number;
 }) => void;
 
+type MidiStateChangeCallback = (devices: MidiScanResult) => void;
+
 class WebMidiController {
   private access: MIDIAccess | null = null;
   private onCcCallback: MidiCcCallback | null = null;
+  private onStateChangeCallback: MidiStateChangeCallback | null = null;
 
-  async connect(onCc: MidiCcCallback): Promise<MidiScanResult> {
+  async connect(onCc: MidiCcCallback, onStateChange?: MidiStateChangeCallback): Promise<MidiScanResult> {
     this.onCcCallback = onCc;
+    if (onStateChange) this.onStateChangeCallback = onStateChange;
     if (typeof navigator === 'undefined' || !('requestMIDIAccess' in navigator)) {
       return { supported: false, inputs: [], outputs: [] };
     }
@@ -29,6 +33,7 @@ class WebMidiController {
       this.bindInputs();
       this.access.onstatechange = () => {
         this.bindInputs();
+        this.onStateChangeCallback?.(this.getDevices());
       };
       return this.getDevices();
     } catch {

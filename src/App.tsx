@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
 import { midiController } from './audio/midiEngine';
+import { wifiOscClient } from './audio/oscClient';
 import { StripMeterHandles } from './components/FaderStrip';
 import { LeftConsoleDeck } from './components/LeftConsoleDeck';
 import { MasterDock } from './components/MasterDock';
@@ -46,6 +47,7 @@ import {
   ScannedOutputDevice,
   SceneRecallScope,
   ScribbleColor,
+  SetupSubTab,
   StripIconKey,
   TestSignalMode,
   WinAudioProfile,
@@ -61,6 +63,7 @@ declare global {
       platform?: string;
       arch?: string;
       sendOsc?: (ip: string, port: number, bytes: number[]) => Promise<{ ok: boolean; error?: string }>;
+      onOscRx?: (cb: (data: { ip: string; port: number; bytes: number[] }) => void) => () => void;
       openWinSoundSettings?: () => Promise<{ ok: boolean; error?: string }>;
       openMacAudioMidiSetup?: () => Promise<{ ok: boolean; error?: string }>;
       saveFile?: (payload: {
@@ -78,6 +81,7 @@ import {
   applyFeedbackCutToChannel,
   applySceneWithScope,
   buildChannelStripPresetPatch,
+  buildOscBridgeScript,
   buildVocalChainPatch,
   clearChannelFbeAndRestoreEq15,
   computeLogRtaSpectrum,
@@ -89,10 +93,13 @@ import {
   getLinkPartner,
   getMuteGroupChannelIds,
   normalizeSceneName,
+  parseOscParamUpdate,
   scoreAudioInputDevice,
   toggleChannelFbeNotch,
   upsertMultiInputRoute,
   upsertMultiOutputRoute,
+  validateOscHost,
+  validateOscPort,
   verifyOfflineLicenseKey,
 } from './utils/dspMath';
 import {
@@ -131,7 +138,6 @@ const LCD_PAGE_CYCLE: LcdPageId[] = [
   'LIBRARY',
   'EFFECTS',
   'AUTOFBE',
-  'CONNECT',
   'MUTEG',
   'UTILITY',
   'AI_AGENT',
@@ -238,6 +244,8 @@ export default function App() {
   );
   const [selectedChId, setSelectedChId] = useState<number>(savedShow?.selectedChId || 1);
   const [activeLcdPage, setActiveLcdPage] = useState<LcdPageId>('METERS');
+  const [setupSubTab, setSetupSubTab] = useState<SetupSubTab>('connect');
+  const [setupSubTabSignal, setSetupSubTabSignal] = useState<number>(0);
   const [lcdExpanded, setLcdExpanded] = useState(false);
   const [activeEqBand, setActiveEqBand] = useState<EqBandKey>('low');
   const [sendsOnFaderIdx, setSendsOnFaderIdx] = useState<number | null>(null);
@@ -253,6 +261,7 @@ export default function App() {
       return [];
     }
   });
+  const [midiLearnTarget, setMidiLearnTarget] = useState<'fader' | 'mute' | 'pan'>('fader');
   const armedMidiTargetRef = useRef<{ chId: number; target: 'fader' | 'mute' | 'pan' }>({
     chId: 1,
     target: 'fader',
@@ -396,6 +405,9 @@ export default function App() {
   );
   const [usbAudioActive, setUsbAudioActive] = useState(false);
   const [usbActiveLabel, setUsbActiveLabel] = useState('');
+  const [muteDefaultOut, setMuteDefaultOut] = useState<boolean>(
+    savedShow?.usbAudioPrefs?.muteDefaultMasterOnExternalOut ?? false,
+  );
   const [audioTelemetry, setAudioTelemetry] = useState(() => audioEngine.getAudioTelemetry());
 
   const [hwState, setHwState] = useState<HwConnectionState>({
@@ -406,13 +418,17 @@ export default function App() {
     midiLearnActive: false,
     lastMidiCc: null,
     lanConnected: false,
-    lanIp: '192.168.1.50',
-    lanPort: 10023,
+    lanStatus: 'disconnected',
+    lanError: null,
+    lanIp: savedShow?.usbAudioPrefs?.lanIp || '192.168.1.50',
+    lanPort: savedShow?.usbAudioPrefs?.lanPort || 10023,
     lanLatencyMs: null,
     wifiConnected: false,
-    wifiSsid: 'HTNproX-X32-5G',
-    wifiHost: 'ws://192.168.1.50:8080',
-    wifiAutoReconnect: true,
+    wifiStatus: 'disconnected',
+    wifiError: null,
+    wifiSsid: savedShow?.usbAudioPrefs?.wifiSsid || 'HTNproX-X32-5G',
+    wifiHost: savedShow?.usbAudioPrefs?.wifiHost || 'ws://192.168.1.50:8080',
+    wifiAutoReconnect: savedShow?.usbAudioPrefs?.wifiAutoReconnect ?? true,
     wifiLatencyMs: null,
     packetLogs: [],
   });
@@ -603,6 +619,12 @@ export default function App() {
             autoHotplug,
             winProfile: winAudioProfile,
             splitMode: winSplitMode,
+            muteDefaultMasterOnExternalOut: muteDefaultOut,
+            lanIp: hwState.lanIp,
+            lanPort: hwState.lanPort,
+            wifiSsid: hwState.wifiSsid,
+            wifiHost: hwState.wifiHost,
+            wifiAutoReconnect: hwState.wifiAutoReconnect,
           },
         };
         localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(payload));
@@ -611,7 +633,31 @@ export default function App() {
       }
     }, 1200);
     return () => clearTimeout(t);
-  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, autoFbeActive, autoDucking, proQBands, activeBankLayer, selectedChId, recallScope, selectedAudioDeviceId, usbActiveLabel, autoHotplug, winAudioProfile, winSplitMode]);
+  }, [
+    channels,
+    muteGroups,
+    xtecState,
+    geqState,
+    fxRackState,
+    globalParams,
+    autoFbeActive,
+    autoDucking,
+    proQBands,
+    activeBankLayer,
+    selectedChId,
+    recallScope,
+    selectedAudioDeviceId,
+    usbActiveLabel,
+    autoHotplug,
+    winAudioProfile,
+    winSplitMode,
+    muteDefaultOut,
+    hwState.lanIp,
+    hwState.lanPort,
+    hwState.wifiSsid,
+    hwState.wifiHost,
+    hwState.wifiAutoReconnect,
+  ]);
 
   // Clock & Uptime
   useEffect(() => {
@@ -1054,26 +1100,225 @@ export default function App() {
     [recordUndoSnapshot],
   );
 
+  const oscHttpThrottleRef = useRef<Map<string, number>>(new Map());
+
+  const applyIncomingOscMessage = useCallback(
+    (decoded: { address: string; typeTag: string; args: (number | string)[] }, transportLabel: string) => {
+      pushPacketLog('RX', transportLabel, `${decoded.address} ${decoded.args.join(',')}`);
+      const upd = parseOscParamUpdate(decoded);
+      if (!upd) return;
+      if (upd.kind === 'ch_fader' && upd.chId !== undefined && upd.faderPct !== undefined) {
+        const fader = upd.faderPct;
+        setChannels((prev) => prev.map((c) => (c.id === upd.chId ? { ...c, fader } : c)));
+      } else if (upd.kind === 'ch_mute' && upd.chId !== undefined && upd.muted !== undefined) {
+        const mute = upd.muted;
+        setChannels((prev) => prev.map((c) => (c.id === upd.chId ? { ...c, mute } : c)));
+      } else if (upd.kind === 'ch_pan' && upd.chId !== undefined && upd.pan !== undefined) {
+        const pan = upd.pan;
+        setChannels((prev) => prev.map((c) => (c.id === upd.chId ? { ...c, pan } : c)));
+      } else if (upd.kind === 'master_fader' && upd.faderPct !== undefined) {
+        const fader = upd.faderPct;
+        setChannels((prev) => prev.map((c) => (c.isMaster ? { ...c, fader } : c)));
+      } else if (upd.kind === 'master_mute' && upd.muted !== undefined) {
+        const mute = upd.muted;
+        setChannels((prev) => prev.map((c) => (c.isMaster ? { ...c, mute } : c)));
+      }
+    },
+    [pushPacketLog],
+  );
+
   const sendOscParam = useCallback(
     (addr: string, val?: number) => {
-      const bridge = (window as unknown as {
-        htnproxDesktop?: { sendOsc: (ip: string, port: number, bytes: number[]) => Promise<{ ok: boolean }> };
-      }).htnproxDesktop;
-      if (hwState.lanConnected && bridge?.sendOsc) {
-        const bytes = Array.from(encodeOscMessage(addr, val));
-        void bridge.sendOsc(hwState.lanIp, hwState.lanPort, bytes);
+      const bridge = window.htnproxDesktop;
+      const bytes = Array.from(encodeOscMessage(addr, val));
+
+      if (hwState.lanConnected) {
+        if (bridge?.sendOsc) {
+          void bridge.sendOsc(hwState.lanIp, hwState.lanPort, bytes);
+        } else if (typeof window !== 'undefined' && window.location?.protocol?.startsWith('http')) {
+          const now = performance.now();
+          const last = oscHttpThrottleRef.current.get(addr) ?? 0;
+          if (addr === '/xremote' || addr === '/xinfo' || now - last >= 45) {
+            oscHttpThrottleRef.current.set(addr, now);
+            void fetch('/api/osc/send', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ip: hwState.lanIp, port: hwState.lanPort, bytes }),
+            }).catch(() => {
+              // ignore transient HTTP UDP send error
+            });
+          }
+        }
+      }
+
+      if (wifiOscClient.isConnected) {
+        wifiOscClient.sendOsc(addr, val);
       }
     },
     [hwState.lanConnected, hwState.lanIp, hwState.lanPort],
   );
 
+  const handleToggleLan = useCallback(async () => {
+    if (hwState.lanConnected || hwState.lanStatus === 'connecting') {
+      setHwState((p) => ({
+        ...p,
+        lanConnected: false,
+        lanStatus: 'disconnected',
+        lanLatencyMs: null,
+        lanError: null,
+      }));
+      pushPacketLog('TX', 'LAN-OSC', `Ngắt kết nối LAN ${hwState.lanIp}:${hwState.lanPort}`);
+      showToast('Đã ngắt kết nối LAN OSC');
+      return;
+    }
+
+    const targetHost = hwState.lanIp.trim();
+    const targetPort = Number(hwState.lanPort);
+    if (!validateOscHost(targetHost) || !validateOscPort(targetPort)) {
+      const errMsg = !validateOscHost(targetHost)
+        ? 'Địa chỉ IP / Hostname mixer không hợp lệ.'
+        : 'Cổng UDP OSC phải nằm trong khoảng 1–65535.';
+      setHwState((p) => ({
+        ...p,
+        lanConnected: false,
+        lanStatus: 'error',
+        lanLatencyMs: null,
+        lanError: errMsg,
+      }));
+      showToast(errMsg);
+      return;
+    }
+
+    setHwState((p) => ({
+      ...p,
+      lanStatus: 'connecting',
+      lanError: null,
+    }));
+    pushPacketLog('TX', 'LAN-OSC', `Probe /xinfo -> ${targetHost}:${targetPort}`);
+
+    try {
+      const hasHttpApi = typeof window !== 'undefined' && window.location?.protocol?.startsWith('http');
+      if (hasHttpApi) {
+        const t0 = performance.now();
+        const res = await fetch('/api/osc/probe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ip: targetHost, port: targetPort, timeoutMs: 1200 }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          reachable?: boolean;
+          latencyMs?: number | null;
+          xinfo?: string;
+          error?: string;
+        };
+        if (data.reachable) {
+          const rtt = data.latencyMs ?? Math.max(1, Math.round(performance.now() - t0));
+          setHwState((p) => ({
+            ...p,
+            lanConnected: true,
+            lanStatus: 'connected',
+            lanLatencyMs: rtt,
+            lanError: null,
+          }));
+          pushPacketLog('RX', 'LAN-OSC', `Connected ${targetHost}:${targetPort} (${rtt}ms) ${data.xinfo || ''}`.trim());
+          showToast(`Đã kết nối LAN OSC -> ${targetHost}:${targetPort} (${rtt}ms)`);
+          return;
+        }
+        const reason =
+          data.error || `Không có phản hồi /xinfo từ ${targetHost}:${targetPort}`;
+        setHwState((p) => ({
+          ...p,
+          lanConnected: false,
+          lanStatus: 'error',
+          lanLatencyMs: null,
+          lanError: reason,
+        }));
+        pushPacketLog('RX', 'LAN-OSC', `Probe thất bại: ${reason}`);
+        showToast(reason);
+        return;
+      }
+
+      if (window.htnproxDesktop?.sendOsc) {
+        const bytes = Array.from(encodeOscMessage('/xinfo'));
+        const res = await window.htnproxDesktop.sendOsc(targetHost, targetPort, bytes);
+        if (res.ok) {
+          setHwState((p) => ({
+            ...p,
+            lanConnected: true,
+            lanStatus: 'connected',
+            lanLatencyMs: 2,
+            lanError: null,
+          }));
+          pushPacketLog('RX', 'LAN-OSC', `Electron UDP Ready -> ${targetHost}:${targetPort}`);
+          showToast(`Đã bật LAN UDP OSC -> ${targetHost}:${targetPort}`);
+        } else {
+          const errMsg = res.error || 'Không gửi được gói UDP LAN OSC.';
+          setHwState((p) => ({ ...p, lanConnected: false, lanStatus: 'error', lanLatencyMs: null, lanError: errMsg }));
+          showToast(errMsg);
+        }
+        return;
+      }
+
+      const fallbackErr = 'Chế độ file offline không thể mở socket UDP LAN trực tiếp; hãy dùng Electron Desktop hoặc Wi-Fi WS Bridge.';
+      setHwState((p) => ({ ...p, lanConnected: false, lanStatus: 'error', lanLatencyMs: null, lanError: fallbackErr }));
+      showToast(fallbackErr);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Lỗi kết nối LAN OSC.';
+      setHwState((p) => ({ ...p, lanConnected: false, lanStatus: 'error', lanLatencyMs: null, lanError: msg }));
+      pushPacketLog('RX', 'LAN-OSC', `Lỗi probe: ${msg}`);
+      showToast(msg);
+    }
+  }, [hwState.lanConnected, hwState.lanStatus, hwState.lanIp, hwState.lanPort, pushPacketLog, showToast]);
+
+  const handleToggleWifi = useCallback(() => {
+    if (hwState.wifiConnected || hwState.wifiStatus === 'connecting') {
+      wifiOscClient.disconnect(true);
+      setHwState((p) => ({
+        ...p,
+        wifiConnected: false,
+        wifiStatus: 'disconnected',
+        wifiLatencyMs: null,
+        wifiError: null,
+      }));
+      pushPacketLog('TX', 'WIFI-OSC', `Ngắt WebSocket ${hwState.wifiHost}`);
+      showToast('Đã ngắt Wi-Fi WebSocket OSC');
+      return;
+    }
+
+    wifiOscClient.connect(hwState.wifiHost, hwState.wifiAutoReconnect ?? true, {
+      onStatusChange: (status, latencyMs, error) => {
+        setHwState((p) => ({
+          ...p,
+          wifiConnected: status === 'connected',
+          wifiStatus: status,
+          wifiLatencyMs: latencyMs,
+          wifiError: error ?? null,
+        }));
+        if (status === 'connected' && !error) {
+          showToast(`Wi-Fi OSC đã kết nối -> ${hwState.wifiHost}`);
+        } else if (status === 'error' && error) {
+          pushPacketLog('RX', 'WIFI-OSC', error);
+        }
+      },
+      onOscMessage: (decoded) => {
+        applyIncomingOscMessage(decoded, 'WIFI-OSC');
+      },
+      onLog: (dir, transport, msg) => {
+        pushPacketLog(dir, transport, msg);
+      },
+    });
+  }, [applyIncomingOscMessage, hwState.wifiConnected, hwState.wifiStatus, hwState.wifiHost, hwState.wifiAutoReconnect, pushPacketLog, showToast]);
+
+  useEffect(() => {
+    return () => {
+      wifiOscClient.disconnect(true);
+    };
+  }, []);
+
   // Electron Bi-directional UDP OSC Listener + /xremote keep-alive
   useEffect(() => {
-    const bridge = (window as unknown as {
-      htnproxDesktop?: {
-        onOscRx?: (cb: (data: { ip: string; port: number; bytes: number[] }) => void) => () => void;
-      };
-    }).htnproxDesktop;
+    const bridge = window.htnproxDesktop;
     if (!hwState.lanConnected) return;
 
     sendOscParam('/xremote');
@@ -1084,28 +1329,14 @@ export default function App() {
     const unsub = bridge?.onOscRx?.((pkt) => {
       const decoded = decodeOscMessage(pkt.bytes);
       if (!decoded) return;
-      pushPacketLog('RX', 'LAN-OSC', `${decoded.address} ${decoded.args.join(',')}`);
-      const mFader = decoded.address.match(/^\/ch\/(\d{2})\/mix\/fader$/);
-      const mOn = decoded.address.match(/^\/ch\/(\d{2})\/mix\/on$/);
-      if (mFader && typeof decoded.args[0] === 'number') {
-        const chId = Number(mFader[1]);
-        const pct = Math.max(0, Math.min(100, Math.round(decoded.args[0] * 100)));
-        setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, fader: pct } : c)));
-      } else if (mOn && typeof decoded.args[0] === 'number') {
-        const chId = Number(mOn[1]);
-        const muted = decoded.args[0] === 0;
-        setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, mute: muted } : c)));
-      } else if (decoded.address === '/main/st/mix/fader' && typeof decoded.args[0] === 'number') {
-        const pct = Math.max(0, Math.min(100, Math.round(decoded.args[0] * 100)));
-        setChannels((prev) => prev.map((c) => (c.isMaster ? { ...c, fader: pct } : c)));
-      }
+      applyIncomingOscMessage(decoded, 'LAN-OSC');
     });
 
     return () => {
       clearInterval(keepAlive);
       unsub?.();
     };
-  }, [hwState.lanConnected, pushPacketLog, sendOscParam]);
+  }, [applyIncomingOscMessage, hwState.lanConnected, sendOscParam]);
 
   const handleFaderChange = useCallback(
     (chId: number, pct: number) => {
@@ -1309,43 +1540,49 @@ export default function App() {
   midiRuntimeRef.current = { midiLearnActive: hwState.midiLearnActive, midiBindings };
 
   const handleScanMidi = useCallback(async () => {
-    const res = await midiController.connect(({ deviceName, midiChannel, cc, value, pct }) => {
-      const ccLabel = `CH${midiChannel} CC${cc}:${value}`;
-      setHwState((p) => ({ ...p, lastMidiCc: ccLabel }));
-      pushPacketLog('RX', 'MIDI', `${deviceName} -> ${ccLabel}`);
+    const res = await midiController.connect(
+      ({ deviceName, midiChannel, cc, value, pct }) => {
+        const ccLabel = `CH${midiChannel} CC${cc}:${value}`;
+        setHwState((p) => ({ ...p, lastMidiCc: ccLabel }));
+        pushPacketLog('RX', 'MIDI', `${deviceName} -> ${ccLabel}`);
 
-      const rt = midiRuntimeRef.current;
-      if (rt.midiLearnActive) {
-        const target = armedMidiTargetRef.current;
-        const nextBinding: MidiBinding = { cc, midiChannel, chId: target.chId, target: target.target };
-        setMidiBindings((prev) => {
-          const filtered = prev.filter(
-            (b) => !(b.cc === cc && b.midiChannel === midiChannel) && !(b.chId === target.chId && b.target === target.target),
-          );
-          const updated = [...filtered, nextBinding];
-          try {
-            localStorage.setItem(MIDI_BINDINGS_KEY, JSON.stringify(updated));
-          } catch {
-            // ignore
-          }
-          return updated;
-        });
-        setHwState((p) => ({ ...p, midiLearnActive: false }));
-        showToast(`Đã gán MIDI CC${cc} (CH${midiChannel}) -> CH${target.chId} ${target.target.toUpperCase()}`);
-        return;
-      }
-
-      const matched = rt.midiBindings.find((b) => b.cc === cc && b.midiChannel === midiChannel);
-      if (matched) {
-        if (matched.target === 'fader') {
-          updateChannelWithLink(matched.chId, () => ({ fader: pct }));
-        } else if (matched.target === 'mute') {
-          updateChannelWithLink(matched.chId, () => ({ mute: value >= 64 }));
-        } else if (matched.target === 'pan') {
-          updateChannelWithLink(matched.chId, () => ({ pan: Math.round((pct - 50) * 2) }));
+        const rt = midiRuntimeRef.current;
+        if (rt.midiLearnActive) {
+          const target = armedMidiTargetRef.current;
+          const nextBinding: MidiBinding = { cc, midiChannel, chId: target.chId, target: target.target };
+          setMidiBindings((prev) => {
+            const filtered = prev.filter(
+              (b) => !(b.cc === cc && b.midiChannel === midiChannel) && !(b.chId === target.chId && b.target === target.target),
+            );
+            const updated = [...filtered, nextBinding];
+            try {
+              localStorage.setItem(MIDI_BINDINGS_KEY, JSON.stringify(updated));
+            } catch {
+              // ignore
+            }
+            return updated;
+          });
+          setHwState((p) => ({ ...p, midiLearnActive: false }));
+          showToast(`Đã gán MIDI CC${cc} (CH${midiChannel}) -> CH${target.chId} ${target.target.toUpperCase()}`);
+          return;
         }
-      }
-    });
+
+        const matched = rt.midiBindings.find((b) => b.cc === cc && b.midiChannel === midiChannel);
+        if (matched) {
+          if (matched.target === 'fader') {
+            updateChannelWithLink(matched.chId, () => ({ fader: pct }));
+          } else if (matched.target === 'mute') {
+            updateChannelWithLink(matched.chId, () => ({ mute: value >= 64 }));
+          } else if (matched.target === 'pan') {
+            updateChannelWithLink(matched.chId, () => ({ pan: Math.round((pct - 50) * 2) }));
+          }
+        }
+      },
+      ({ inputs, outputs }) => {
+        setHwState((p) => ({ ...p, midiInputs: inputs, midiOutputs: outputs }));
+        pushPacketLog('RX', 'MIDI-HP', `Cập nhật MIDI hotplug: ${inputs.length} In / ${outputs.length} Out`);
+      },
+    );
 
     setHwState((p) => ({
       ...p,
@@ -1360,7 +1597,38 @@ export default function App() {
     showToast(`Đã quét MIDI: ${res.inputs.length} Input, ${res.outputs.length} Output`);
   }, [pushPacketLog, showToast, updateChannelWithLink]);
 
-  // Sync Windows audio driver profile to audioEngine
+  const handleDeleteMidiBinding = useCallback(
+    (idx: number) => {
+      setMidiBindings((prev) => {
+        const updated = prev.filter((_, i) => i !== idx);
+        try {
+          localStorage.setItem(MIDI_BINDINGS_KEY, JSON.stringify(updated));
+        } catch {
+          // ignore
+        }
+        return updated;
+      });
+      showToast('Đã xóa ánh xạ MIDI');
+    },
+    [showToast],
+  );
+
+  const handleClearMidiBindings = useCallback(() => {
+    setMidiBindings([]);
+    try {
+      localStorage.removeItem(MIDI_BINDINGS_KEY);
+    } catch {
+      // ignore
+    }
+    showToast('Đã xóa toàn bộ ánh xạ MIDI');
+  }, [showToast]);
+
+  // Sync default output mute state and Windows audio driver profile to audioEngine
+  useEffect(() => {
+    audioEngine.setMuteDefaultDestination(muteDefaultOut);
+    setAudioTelemetry(audioEngine.getAudioTelemetry());
+  }, [muteDefaultOut]);
+
   useEffect(() => {
     audioEngine.setWinAudioProfile(winAudioProfile);
     setAudioTelemetry(audioEngine.getAudioTelemetry());
@@ -1516,6 +1784,19 @@ export default function App() {
           label: labelHint || 'USB Soundcard',
           targetChId: chId,
           splitMode: effectiveSplit,
+          onEnded: (endedId, endedLabel) => {
+            setMultiInputRoutes((prev) =>
+              upsertMultiInputRoute(prev, endedId, {
+                label: endedLabel,
+                chId,
+                enabled: false,
+              }),
+            );
+            setUsbAudioActive(audioEngine.micStreams.size > 0);
+            setAudioTelemetry(audioEngine.getAudioTelemetry());
+            pushPacketLog('RX', 'HOTPLUG', `Thiết bị Input đã ngắt kết nối: ${endedLabel}`);
+            showToast(`Thiết bị "${endedLabel}" đã ngắt kết nối`);
+          },
         });
 
         setUsbAudioActive(audioEngine.micStreams.size > 0);
@@ -1648,11 +1929,20 @@ export default function App() {
     [multiInputRoutes, routeDeviceStreamToChannel],
   );
 
+  // Silent initial audio device scan on startup (populates device list if permission already granted)
+  useEffect(() => {
+    void scanAudioDevices({ silent: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleToggleMultiOutput = useCallback(
     async (deviceId: string, label: string, bus: OutputBusTarget, enabled: boolean) => {
       if (!enabled) {
         audioEngine.stopOutputSink(deviceId);
-        setMultiOutputRoutes((prev) => upsertMultiOutputRoute(prev, deviceId, { label, bus, enabled: false }));
+        setMultiOutputRoutes((prev) =>
+          upsertMultiOutputRoute(prev, deviceId, { label, bus, enabled: false, error: undefined }),
+        );
+        setAudioTelemetry(audioEngine.getAudioTelemetry());
         pushPacketLog('TX', 'MULTI-OUT', `Ngắt Output ${label}`);
         return;
       }
@@ -1664,10 +1954,16 @@ export default function App() {
           bus,
           enabled: res.ok,
           sinkSupported: res.sinkSupported,
+          error: res.error,
         }),
       );
-      pushPacketLog('TX', 'MULTI-OUT', `Routed ${bus} -> ${label}`);
-      showToast(`Đã xuất ${bus} ra ${label}`);
+      setAudioTelemetry(audioEngine.getAudioTelemetry());
+      pushPacketLog('TX', 'MULTI-OUT', `Routed ${bus} -> ${label}${res.error ? ` (${res.error})` : ''}`);
+      if (!res.sinkSupported && deviceId !== 'default') {
+        showToast(res.error || `Trình duyệt chưa cho phép setSinkId tới "${label}" — phát qua loa mặc định`);
+      } else {
+        showToast(`Đã xuất ${bus} ra ${label}`);
+      }
     },
     [ensureAudio, pushPacketLog, showToast],
   );
@@ -1681,8 +1977,15 @@ export default function App() {
         ensureAudio();
         const res = await audioEngine.startOutputSink(deviceId, bus);
         setMultiOutputRoutes((prev) =>
-          upsertMultiOutputRoute(prev, deviceId, { label, bus, enabled: res.ok, sinkSupported: res.sinkSupported }),
+          upsertMultiOutputRoute(prev, deviceId, {
+            label,
+            bus,
+            enabled: res.ok,
+            sinkSupported: res.sinkSupported,
+            error: res.error,
+          }),
         );
+        setAudioTelemetry(audioEngine.getAudioTelemetry());
         pushPacketLog('TX', 'MULTI-OUT', `Chuyển Output ${label} -> ${bus}`);
       }
     },
@@ -2184,7 +2487,6 @@ export default function App() {
       'LIBRARY',
       'EFFECTS',
       'AUTOFBE',
-      'CONNECT',
       'MUTEG',
       'UTILITY',
       'AI_AGENT',
@@ -2203,7 +2505,7 @@ export default function App() {
         }
       }
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (/^F([1-9]|10)$/.test(e.key)) {
+      if (/^F[1-9]$/.test(e.key)) {
         const idx = Number(e.key.slice(1)) - 1;
         if (fKeyPages[idx]) {
           e.preventDefault();
@@ -2444,7 +2746,11 @@ export default function App() {
           }
           if (typeof p.navigateLcdPage === 'string') {
             const pg = p.navigateLcdPage as LcdPageId;
-            if (LCD_PAGE_CYCLE.includes(pg)) {
+            if (pg === 'CONNECT') {
+              setSetupSubTab('connect');
+              setSetupSubTabSignal((n) => n + 1);
+              setActiveLcdPage('SETUP');
+            } else if (LCD_PAGE_CYCLE.includes(pg)) {
               setActiveLcdPage(pg);
             }
           }
@@ -2650,7 +2956,13 @@ export default function App() {
           onTogglePinkNoise={handleTogglePinkNoise}
           onToggleBandSynth={handleToggleBandSynth}
           onStopBandSynth={handleStopBandSynth}
-          onToggleUsbMic={() => void routeDeviceStreamToChannel(selectedAudioDeviceId || undefined, usbActiveLabel || 'USB MIC')}
+          onToggleUsbMic={() => {
+            if (usbAudioActive) {
+              handleDisconnectAllSoundcards();
+            } else {
+              void handleAutoConnectSoundcardPair();
+            }
+          }}
           onOpenViewEq={() => setActiveLcdPage('HOME')}
           onOpenEqRta={() => setActiveLcdPage('ROUTING')}
           onSetUnitySelected={handleResetSelectedUnity}
@@ -2669,10 +2981,17 @@ export default function App() {
             const idx = LCD_PAGE_CYCLE.indexOf(activeLcdPage);
             setActiveLcdPage(LCD_PAGE_CYCLE[(idx + 1) % LCD_PAGE_CYCLE.length]);
           }}
+          onOpenConnectTab={() => {
+            setSetupSubTab('connect');
+            setSetupSubTabSignal((n) => n + 1);
+            setActiveLcdPage('SETUP');
+          }}
         />
 
         <LcdViewport
           activeLcdPage={activeLcdPage}
+          setupSubTab={setupSubTab}
+          setupSubTabSignal={setupSubTabSignal}
           lcdExpanded={lcdExpanded}
           clockText={clockText}
           usbAudioActive={usbAudioActive}
@@ -3062,22 +3381,8 @@ export default function App() {
               );
             }
           }}
-          onToggleLan={() => {
-            setHwState((p) => ({
-              ...p,
-              lanConnected: !p.lanConnected,
-              lanLatencyMs: !p.lanConnected ? 4 : null,
-            }));
-            pushPacketLog('TX', 'LAN-OSC', 'Handshake /xinfo -> 192.168.1.50:10023');
-          }}
-          onToggleWifi={() => {
-            setHwState((p) => ({
-              ...p,
-              wifiConnected: !p.wifiConnected,
-              wifiLatencyMs: !p.wifiConnected ? 7 : null,
-            }));
-            pushPacketLog('TX', 'WIFI-OSC', 'WS Subscribe /ch/*/mix/fader');
-          }}
+          onToggleLan={() => void handleToggleLan()}
+          onToggleWifi={handleToggleWifi}
           onToggleMuteGroup={handleToggleMuteGroup}
           onAllMuteToggle={() => {
             const allMuted = channels.filter((c) => c.kind === 'input').every((c) => c.mute);
@@ -3118,9 +3423,49 @@ export default function App() {
           onLoadScene={handleLoadScene}
           onSaveScene={handleSaveCurrentScene}
           midiBindingCount={midiBindings.length}
+          midiBindings={midiBindings}
+          midiLearnTarget={midiLearnTarget}
+          onChangeMidiLearnTarget={(t) => {
+            setMidiLearnTarget(t);
+            armedMidiTargetRef.current = { chId: selectedChId, target: t };
+          }}
+          onDeleteMidiBinding={handleDeleteMidiBinding}
+          onClearMidiBindings={handleClearMidiBindings}
+          onResumeAudio={() => {
+            ensureAudio();
+            void audioEngine.resumeAudio().then((state) => {
+              setAudioTelemetry(audioEngine.getAudioTelemetry());
+              showToast(`DSP AudioContext: ${state.toUpperCase()}`);
+            });
+          }}
+          muteDefaultOut={muteDefaultOut}
+          onToggleMuteDefaultOut={() => {
+            setMuteDefaultOut((v) => {
+              const next = !v;
+              audioEngine.setMuteDefaultDestination(next);
+              setAudioTelemetry(audioEngine.getAudioTelemetry());
+              showToast(next ? 'Đã tắt loa mặc định trình duyệt (Chỉ xuất External Soundcard)' : 'Đã bật lại loa mặc định trình duyệt');
+              return next;
+            });
+          }}
+          onTestOutputDevice={(deviceId, label) => {
+            ensureAudio();
+            void audioEngine.playOutputTestChime(deviceId).then((res) => {
+              if (res.ok) showToast(`Đang phát âm Ping thử ra ${label}`);
+              else showToast(res.error || `Không thể thử loa ${label}`);
+            });
+          }}
+          onUpdateHwState={(patch) => setHwState((p) => ({ ...p, ...patch }))}
+          onDownloadOscBridge={() => {
+            triggerTextDownload(
+              'osc_bridge.js',
+              buildOscBridgeScript(hwState.lanIp, hwState.lanPort, 8080),
+            );
+            showToast('Đã tải file osc_bridge.js (Node.js WS <-> UDP Bridge)');
+          }}
           onScanMidi={() => void handleScanMidi()}
           onToggleMidiLearn={() => {
-            armedMidiTargetRef.current = { chId: selectedChId, target: 'fader' };
+            armedMidiTargetRef.current = { chId: selectedChId, target: midiLearnTarget };
             setHwState((p) => ({ ...p, midiLearnActive: !p.midiLearnActive }));
             void handleScanMidi();
           }}
@@ -3160,7 +3505,14 @@ export default function App() {
           audioTelemetry={audioTelemetry}
           onChangeWinAudioProfile={(profile) => {
             setWinAudioProfile(profile);
-            showToast(`Windows Audio Profile: ${profile} (áp dụng cho kết nối kế tiếp)`);
+            void audioEngine.resetContextForProfileIfIdle(profile).then((r) => {
+              setAudioTelemetry(audioEngine.getAudioTelemetry());
+              showToast(
+                r.recreated
+                  ? `Audio Profile: ${profile} (${Math.round(r.sampleRate / 1000)}kHz sẵn sàng)`
+                  : `Audio Profile: ${profile} (áp dụng khi khởi động DSP mới)`,
+              );
+            });
           }}
           onChangeWinSplitMode={(mode) => {
             setWinSplitMode(mode);
@@ -3287,7 +3639,14 @@ export default function App() {
         audioTelemetry={audioTelemetry}
         onChangeWinAudioProfile={(profile) => {
           setWinAudioProfile(profile);
-          showToast(`Windows Audio Profile: ${profile}`);
+          void audioEngine.resetContextForProfileIfIdle(profile).then((r) => {
+            setAudioTelemetry(audioEngine.getAudioTelemetry());
+            showToast(
+              r.recreated
+                ? `Audio Profile: ${profile} (${Math.round(r.sampleRate / 1000)}kHz sẵn sàng)`
+                : `Audio Profile: ${profile}`,
+            );
+          });
         }}
         onChangeWinSplitMode={(mode) => {
           setWinSplitMode(mode);
@@ -3319,30 +3678,19 @@ export default function App() {
         onUpdateHwState={(patch) => {
           setHwState((p) => ({ ...p, ...patch }));
           if (patch.midiLearnActive) {
-            armedMidiTargetRef.current = { chId: selectedChId, target: 'fader' };
+            armedMidiTargetRef.current = { chId: selectedChId, target: midiLearnTarget };
             void handleScanMidi();
           }
         }}
-        onToggleLan={() =>
-          setHwState((p) => ({
-            ...p,
-            lanConnected: !p.lanConnected,
-            lanLatencyMs: !p.lanConnected ? 4 : null,
-          }))
-        }
-        onToggleWifi={() =>
-          setHwState((p) => ({
-            ...p,
-            wifiConnected: !p.wifiConnected,
-            wifiLatencyMs: !p.wifiConnected ? 7 : null,
-          }))
-        }
-        onDownloadOscBridge={() =>
+        onToggleLan={() => void handleToggleLan()}
+        onToggleWifi={handleToggleWifi}
+        onDownloadOscBridge={() => {
           triggerTextDownload(
             'osc_bridge.js',
-            `// HTNproX X32 WebSocket <-> UDP OSC Bridge\nconst dgram = require('dgram');\nconsole.log('X32 OSC Bridge ready on UDP ${hwState.lanPort}');\n`,
-          )
-        }
+            buildOscBridgeScript(hwState.lanIp, hwState.lanPort, 8080),
+          );
+          showToast('Đã tải file osc_bridge.js (Node.js WS <-> UDP Bridge)');
+        }}
         onDownloadMacCommand={() =>
           triggerTextDownload(
             'HTNproX_Build_Mac_DMG.command',

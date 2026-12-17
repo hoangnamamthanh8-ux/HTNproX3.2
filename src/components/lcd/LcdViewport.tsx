@@ -1,6 +1,10 @@
 import React from 'react';
 import { HEATER_PRESETS_ORDER } from '../../data/consolePresets';
 import {
+  AiChatMessage,
+  AiConsoleAction,
+  AiConsoleSnapshot,
+  AiThinkingLevel,
   BankLayerId,
   ChannelStripPresetId,
   EqBandKey,
@@ -28,6 +32,7 @@ import {
   XtecSideState,
   XtecState,
 } from '../../types/mixer';
+import { AiAgentView } from './AiAgentView';
 import { AutoFbeView } from './AutoFbeView';
 import { ChEqView } from './ChEqView';
 import { ConnectView } from './ConnectView';
@@ -194,6 +199,20 @@ interface LcdViewportProps {
   activeFileName?: string | null;
   onStopAudioFile?: (chId: number) => void;
   onOpenShortcutsModal?: () => void;
+  aiMessages: AiChatMessage[];
+  aiIsRunning: boolean;
+  aiThinkingLevel: AiThinkingLevel;
+  aiAutoApply: boolean;
+  aiCanUndo: boolean;
+  onChangeAiThinkingLevel: (level: AiThinkingLevel) => void;
+  onChangeAiAutoApply: (val: boolean) => void;
+  onSendAiPrompt: (prompt: string) => void;
+  onApplyLocalAiMacro: (profile: string) => void;
+  onApplyAiActions: (msgId: string, actions: AiConsoleAction[]) => void;
+  onInspectAiTarget: (target: string) => void;
+  onUndoAiMix: () => void;
+  onClearAiMessages: () => void;
+  getLiveAiTelemetry: () => AiConsoleSnapshot;
 }
 
 const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
@@ -206,6 +225,7 @@ const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
   { page: 'CONNECT', label: 'CONNECT' },
   { page: 'MUTEG', label: 'IN/OUT' },
   { page: 'UTILITY', label: 'UTILITY' },
+  { page: 'AI_AGENT', label: 'AI AGENT' },
 ];
 
 export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
@@ -277,6 +297,19 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                 ↷
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => onSelectLcdPage('AI_AGENT')}
+              aria-pressed={activeLcdPage === 'AI_AGENT'}
+              title="Mở Trợ lý Kỹ sư Âm thanh AI"
+              className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold ${
+                activeLcdPage === 'AI_AGENT'
+                  ? 'active-blue border-cyan-400 text-cyan-200'
+                  : 'text-cyan-300 border-cyan-500/40'
+              }`}
+            >
+              AI AGENT
+            </button>
             <button
               type="button"
               onClick={props.onOpenDesktopBuilder}
@@ -555,6 +588,34 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             activeFileName={props.activeFileName}
             onStopAudioFile={props.onStopAudioFile}
             onRoutePreferredKind={(k) => props.onRoutePreferredKind(k)}
+            registerTick={props.registerTick}
+          />
+        )}
+
+        {activeLcdPage === 'AI_AGENT' && (
+          <AiAgentView
+            selectedChannel={selectedChannel}
+            channels={props.channels}
+            fxRack={props.fxRack}
+            geq={geq}
+            bpm={props.bpm}
+            autoFbeActive={props.autoFbeActive}
+            autoDucking={props.autoDucking}
+            usbAudioActive={usbAudioActive}
+            messages={props.aiMessages}
+            isRunning={props.aiIsRunning}
+            thinkingLevel={props.aiThinkingLevel}
+            autoApply={props.aiAutoApply}
+            canUndoAi={props.aiCanUndo}
+            onChangeThinkingLevel={props.onChangeAiThinkingLevel}
+            onChangeAutoApply={props.onChangeAiAutoApply}
+            onSendPrompt={props.onSendAiPrompt}
+            onApplyLocalMacro={props.onApplyLocalAiMacro}
+            onApplyActions={props.onApplyAiActions}
+            onInspectTarget={props.onInspectAiTarget}
+            onUndoAiMix={props.onUndoAiMix}
+            onClearMessages={props.onClearAiMessages}
+            getLiveTelemetry={props.getLiveAiTelemetry}
             registerTick={props.registerTick}
           />
         )}

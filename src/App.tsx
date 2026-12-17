@@ -18,6 +18,10 @@ import {
   createInitialXtecState,
 } from './data/consolePresets';
 import {
+  AiChatMessage,
+  AiConsoleAction,
+  AiConsoleSnapshot,
+  AiThinkingLevel,
   BankLayerId,
   ChannelStripPresetId,
   EqBandKey,
@@ -73,6 +77,7 @@ import {
   applySceneWithScope,
   buildChannelStripPresetPatch,
   buildVocalChainPatch,
+  computeLogRtaSpectrum,
   computeSubAlignCorrelation,
   decodeOscMessage,
   encodeOscMessage,
@@ -84,11 +89,24 @@ import {
   upsertMultiOutputRoute,
   verifyOfflineLicenseKey,
 } from './utils/dspMath';
+import {
+  SHOW_MACRO_PRESETS,
+  applyFxSlotPatchFromAgent,
+  buildChannelDynamicsPatchFromAgent,
+  buildChannelMixPatchFromAgent,
+  buildChannelPeqPatchFromAgent,
+  buildConsoleSnapshot,
+  buildMasterGeqPatchFromAgent,
+  buildXtecPatchFromAgent,
+  clampNum,
+  createMacroActionList,
+} from './utils/aiConsoleAgent';
 
 const AUTOSAVE_KEY = 'htnprox_autosave_v1';
 const ECO_KEY = 'htnprox_eco_cpu_v1';
 const LICENSE_KEY = 'htnprox_offline_license_v1';
 const MIDI_BINDINGS_KEY = 'htnprox_midi_bindings_v1';
+const AI_CHAT_STORAGE_KEY = 'htnprox_ai_chat_v1';
 
 const LCD_PAGE_CYCLE: LcdPageId[] = [
   'METERS',
@@ -101,6 +119,7 @@ const LCD_PAGE_CYCLE: LcdPageId[] = [
   'CONNECT',
   'MUTEG',
   'UTILITY',
+  'AI_AGENT',
 ];
 
 function loadInitialLicense(): LicenseState {
@@ -284,6 +303,42 @@ export default function App() {
   const [consoleUndoStack, setConsoleUndoStack] = useState<{ channels: MixerChannel[]; geqState: GeqState }[]>([]);
   const [consoleRedoStack, setConsoleRedoStack] = useState<{ channels: MixerChannel[]; geqState: GeqState }[]>([]);
   const lastUndoPushMsRef = useRef<number>(0);
+  const [aiMessages, setAiMessages] = useState<AiChatMessage[]>(() => {
+    try {
+      const raw = localStorage.getItem(AI_CHAT_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as AiChatMessage[]).slice(-30) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [aiIsRunning, setAiIsRunning] = useState(false);
+  const [aiThinkingLevel, setAiThinkingLevel] = useState<AiThinkingLevel>('medium');
+  const [aiAutoApply, setAiAutoApply] = useState(true);
+
+  useEffect(() => {
+    try {
+      if (aiMessages.length === 0) {
+        localStorage.removeItem(AI_CHAT_STORAGE_KEY);
+      } else {
+        localStorage.setItem(AI_CHAT_STORAGE_KEY, JSON.stringify(aiMessages.slice(-30)));
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [aiMessages]);
+  const [aiUndoStack, setAiUndoStack] = useState<
+    {
+      channels: MixerChannel[];
+      fxRackState: FxRackState;
+      geqState: GeqState;
+      xtecState: XtecState;
+      autoFbeActive: boolean;
+      autoDucking: boolean;
+      bpm: number;
+    }[]
+  >([]);
   const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -1846,6 +1901,7 @@ export default function App() {
       'CONNECT',
       'MUTEG',
       'UTILITY',
+      'AI_AGENT',
     ];
     const onKeyDown = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -1861,7 +1917,7 @@ export default function App() {
         }
       }
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (/^F[1-9]$/.test(e.key)) {
+      if (/^F([1-9]|10)$/.test(e.key)) {
         const idx = Number(e.key.slice(1)) - 1;
         if (fKeyPages[idx]) {
           e.preventDefault();
@@ -1905,6 +1961,332 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeModal, lcdExpanded, handleToggleBandSynth, handleSaveCurrentScene, handleUndoConsole, handleRedoConsole, requireLicense, selectedChId, updateChannelWithLink]);
+
+  const getLiveAiTelemetry = useCallback((): AiConsoleSnapshot => {
+    const s = stateRef.current;
+    const stereo = audioEngine.getMasterStereoTelemetry();
+    let liveRtaSpectrum: number[] | undefined;
+    if (audioEngine.isAudioRunning && audioEngine.masterAnalyser) {
+      audioEngine.masterAnalyser.getFloatFrequencyData(audioEngine.masterFloatFft);
+      liveRtaSpectrum = computeLogRtaSpectrum(
+        audioEngine.masterFloatFft,
+        audioEngine.sampleRate,
+        audioEngine.masterAnalyser.fftSize,
+        31,
+      );
+    }
+    return buildConsoleSnapshot({
+      channels: s.channels,
+      selectedChId: s.selectedChId,
+      activeLcdPage: s.activeLcdPage,
+      bpm: s.bpm,
+      autoFbeActive: s.autoFbeActive,
+      autoDucking: s.autoDucking,
+      usbAudioActive,
+      fxRackState: s.fxRackState,
+      geqState: s.geqState,
+      xtecState: s.xtecState,
+      muteGroups,
+      liveRtaSpectrum,
+      mainPeakLDb: stereo.peakDb,
+      mainPeakRDb: stereo.peakDb,
+      phaseCorrelation: stereo.correlation,
+    });
+  }, [muteGroups, usbAudioActive]);
+
+  const pushAiUndoSnapshot = useCallback(() => {
+    const s = stateRef.current;
+    setAiUndoStack((prev) => [
+      ...prev.slice(-11),
+      {
+        channels: s.channels.map((c) => ({
+          ...c,
+          eqBands: { ...c.eqBands },
+          eq15Gains: [...c.eq15Gains],
+          sends: [...c.sends],
+          fbeNotches: [...c.fbeNotches],
+          heater: { ...c.heater, stages: { ...c.heater.stages } },
+        })),
+        fxRackState: {
+          ...s.fxRackState,
+          slots: { ...s.fxRackState.slots },
+        },
+        geqState: {
+          ...s.geqState,
+          bandsA: [...s.geqState.bandsA],
+          bandsB: [...s.geqState.bandsB],
+          subAlign: { ...s.geqState.subAlign },
+        },
+        xtecState: { ...s.xtecState, A: { ...s.xtecState.A }, B: { ...s.xtecState.B } },
+        autoFbeActive: s.autoFbeActive,
+        autoDucking: s.autoDucking,
+        bpm: s.bpm,
+      },
+    ]);
+  }, []);
+
+  const executeAiActions = useCallback(
+    (rawActions: AiConsoleAction[], markMsgId?: string) => {
+      if (!rawActions || rawActions.length === 0) return;
+      pushAiUndoSnapshot();
+
+      const expanded: AiConsoleAction[] = [];
+      for (const act of rawActions) {
+        if (act.type === 'APPLY_SHOW_MACRO') {
+          const prof = String(act.payload?.profile || 'live_band');
+          expanded.push(...createMacroActionList(prof));
+        } else {
+          expanded.push(act);
+        }
+      }
+
+      for (const act of expanded) {
+        const p = act.payload || {};
+        const chId = Math.max(1, Math.min(63, Math.round(clampNum(p.chId, 1, 63, selectedChId))));
+
+        if (act.type === 'SET_CHANNEL_MIX') {
+          updateChannelWithLink(chId, (c) => buildChannelMixPatchFromAgent(c, p));
+        } else if (act.type === 'SET_CHANNEL_DYNAMICS') {
+          updateChannelWithLink(chId, (c) => buildChannelDynamicsPatchFromAgent(c, p));
+        } else if (act.type === 'SET_CHANNEL_PEQ') {
+          updateChannelWithLink(chId, (c) => buildChannelPeqPatchFromAgent(c, p));
+        } else if (act.type === 'APPLY_CHANNEL_PRESET') {
+          updateChannelWithLink(chId, (c) => {
+            let next = { ...c };
+            if (typeof p.stripPreset === 'string') {
+              next = { ...next, ...buildChannelStripPresetPatch(p.stripPreset as ChannelStripPresetId) };
+            }
+            if (p.vocalStyle === 'pop' || p.vocalStyle === 'bolero' || p.vocalStyle === 'live') {
+              next = { ...next, ...buildVocalChainPatch(next, p.vocalStyle, stateRef.current.fxRackState.vocalStages) };
+            }
+            return next;
+          });
+        } else if (act.type === 'CONFIGURE_HEATER') {
+          setChannels((prev) =>
+            prev.map((c) => {
+              if (c.id !== chId) return c;
+              const hd = { ...c.heater, stages: { ...c.heater.stages } };
+              if (p.presetKey === 'vocalAir') {
+                hd.toneHi = 4.0; hd.deEss = 3.2; hd.compModel = 'Opto 2A'; hd.compPct = 44; hd.satDrive = 7.4;
+              } else if (p.presetKey === 'kickPunch') {
+                hd.toneLow = 3.5; hd.toneMid = -2.0; hd.compPct = 55; hd.satDrive = 11.2;
+              } else if (p.presetKey === 'snareCrack') {
+                hd.toneMid = 2.5; hd.toneHi = 3.0; hd.compModel = 'FET 76'; hd.compPct = 62;
+              } else if (p.presetKey === 'flatReset') {
+                hd.toneLow = 0; hd.toneMid = 0; hd.toneHi = 0; hd.satDrive = 0; hd.deEss = 0;
+              }
+              if (typeof p.satDrive === 'number') {
+                hd.satDrive = clampNum(p.satDrive, 0, 24, hd.satDrive);
+                hd.stages.sat = hd.satDrive > 0;
+              }
+              if (typeof p.toneLow === 'number') { hd.toneLow = clampNum(p.toneLow, -12, 12, hd.toneLow); hd.stages.tone = true; }
+              if (typeof p.toneMid === 'number') { hd.toneMid = clampNum(p.toneMid, -12, 12, hd.toneMid); hd.stages.tone = true; }
+              if (typeof p.toneHi === 'number') { hd.toneHi = clampNum(p.toneHi, -12, 12, hd.toneHi); hd.stages.tone = true; }
+              if (typeof p.deEss === 'number') { hd.deEss = clampNum(p.deEss, 0, 12, hd.deEss); hd.stages.cleaner = hd.deEss > 0; }
+              if (p.compModel === 'Diode Bridge' || p.compModel === 'VCA Punch' || p.compModel === 'Opto 2A' || p.compModel === 'FET 76') {
+                hd.compModel = p.compModel;
+              }
+              if (typeof p.clipperOn === 'boolean') hd.stages.clipper = p.clipperOn;
+              return { ...c, heater: hd };
+            }),
+          );
+        } else if (act.type === 'CONFIGURE_FX_SLOT') {
+          setFxRackState((prev) => applyFxSlotPatchFromAgent(prev, p));
+        } else if (act.type === 'CONFIGURE_XTEC') {
+          setXtecState((prev) => buildXtecPatchFromAgent(prev, p));
+        } else if (act.type === 'CONFIGURE_MASTER_GEQ') {
+          setGeqState((prev) => buildMasterGeqPatchFromAgent(prev, p));
+        } else if (act.type === 'CONFIGURE_FBE_DUCK') {
+          if (typeof p.autoFbeOn === 'boolean') setAutoFbeActive(p.autoFbeOn);
+          if (typeof p.autoDuckingOn === 'boolean') setAutoDucking(p.autoDuckingOn);
+          if (p.scanVocalFbe === true) {
+            [1, 2, 8].forEach((id) => handleFbeScanChannel(id));
+          }
+          if (typeof p.clearFbeChId === 'number') {
+            setChannels((prev) => prev.map((c) => (c.id === p.clearFbeChId ? { ...c, fbeNotches: [] } : c)));
+          }
+          if (typeof p.addNotchChId === 'number' && typeof p.notchFreqHz === 'number') {
+            const targetId = p.addNotchChId;
+            const freq = clampNum(p.notchFreqHz, 80, 16000, 2500);
+            const gain = clampNum(p.notchGainDb, -18, -1, -8);
+            setChannels((prev) =>
+              prev.map((c) =>
+                c.id === targetId && c.fbeNotches.length < 8
+                  ? { ...c, fbeNotches: [...c.fbeNotches, { freq, q: 12, gain, active: true }] }
+                  : c,
+              ),
+            );
+          }
+        } else if (act.type === 'CONTROL_MUTE_SCENE') {
+          if (typeof p.muteGroupIdx === 'number' && typeof p.muteState === 'boolean') {
+            const grpIdx = Math.max(0, Math.min(5, Math.round(p.muteGroupIdx) - 1));
+            const targetState = p.muteState;
+            setMuteGroups((prev) => prev.map((v, i) => (i === grpIdx ? targetState : v)));
+            const memberIds = getMuteGroupChannelIds(grpIdx);
+            setChannels((prev) =>
+              prev.map((c) => (memberIds.includes(c.id) ? { ...c, mute: targetState } : c)),
+            );
+          }
+          if (typeof p.tapBpm === 'number') {
+            const nextBpm = Math.round(clampNum(p.tapBpm, 55, 200, 124));
+            setBpm(nextBpm);
+            audioEngine.updateDelayTime(nextBpm);
+          }
+          if (typeof p.navigateLcdPage === 'string') {
+            const pg = p.navigateLcdPage as LcdPageId;
+            if (LCD_PAGE_CYCLE.includes(pg)) {
+              setActiveLcdPage(pg);
+            }
+          }
+        }
+      }
+
+      if (markMsgId) {
+        setAiMessages((prev) =>
+          prev.map((m) => (m.id === markMsgId ? { ...m, applied: true } : m)),
+        );
+      }
+      showToast(`AI Agent đã áp dụng ${expanded.length} thay đổi lên bàn mixer`);
+    },
+    [pushAiUndoSnapshot, selectedChId, updateChannelWithLink, handleFbeScanChannel, showToast],
+  );
+
+  const handleUndoAiMix = useCallback(() => {
+    setAiUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setChannels(last.channels);
+      setFxRackState(last.fxRackState);
+      setGeqState(last.geqState);
+      setXtecState(last.xtecState);
+      setAutoFbeActive(last.autoFbeActive);
+      setAutoDucking(last.autoDucking);
+      setBpm(last.bpm);
+      showToast('Đã hoàn tác toàn bộ chỉnh sửa của AI Agent');
+      return prev.slice(0, -1);
+    });
+  }, [showToast]);
+
+  const handleSendAiPrompt = useCallback(
+    async (prompt: string) => {
+      const ts = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+      const userMsg: AiChatMessage = {
+        id: `usr-${Date.now()}`,
+        role: 'user',
+        text: prompt,
+        ts,
+      };
+
+      const historyPayload = aiMessages
+        .filter((m): m is AiChatMessage & { role: 'user' | 'assistant' } => m.role === 'user' || m.role === 'assistant')
+        .slice(-6)
+        .map((m) => ({ role: m.role, text: m.text }));
+
+      setAiMessages((prev) => [...prev, userMsg]);
+      setAiIsRunning(true);
+
+      try {
+        const res = await fetch('/api/ai-agent/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt,
+            thinkingLevel: aiThinkingLevel,
+            snapshot: getLiveAiTelemetry(),
+            history: historyPayload,
+          }),
+        });
+        const data = (await res.json()) as {
+          replyText?: string;
+          thinkingSummary?: string;
+          toolNames?: string[];
+          actions?: AiConsoleAction[];
+          error?: string;
+        };
+
+        if (!res.ok) {
+          throw new Error(data?.error || `Lỗi máy chủ (${res.status})`);
+        }
+
+        const msgId = `ast-${Date.now()}`;
+        const actions = Array.isArray(data.actions) ? data.actions : [];
+        const shouldAutoApply = aiAutoApply && actions.length > 0;
+
+        if (shouldAutoApply) {
+          executeAiActions(actions);
+        }
+
+        const astMsg: AiChatMessage = {
+          id: msgId,
+          role: 'assistant',
+          text: data.replyText || 'Đã xử lý xong yêu cầu.',
+          ts: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
+          thinkingSummary: data.thinkingSummary || undefined,
+          toolNames: data.toolNames,
+          actions,
+          applied: shouldAutoApply,
+        };
+        setAiMessages((prev) => [...prev, astMsg]);
+      } catch (err: unknown) {
+        const errMsg = err instanceof Error ? err.message : 'Không thể kết nối tới AI Agent.';
+        setAiMessages((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: 'error',
+            text: errMsg,
+            ts: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
+          },
+        ]);
+      } finally {
+        setAiIsRunning(false);
+      }
+    },
+    [aiMessages, aiThinkingLevel, aiAutoApply, getLiveAiTelemetry, executeAiActions],
+  );
+
+  const handleApplyLocalAiMacro = useCallback(
+    (profile: string) => {
+      const title = SHOW_MACRO_PRESETS[profile]?.title || profile;
+      const actions = createMacroActionList(profile);
+      executeAiActions(actions);
+      showToast(`Đã áp dụng cấu hình cục bộ: ${title}`);
+    },
+    [executeAiActions, showToast],
+  );
+
+  const handleInspectAiTarget = useCallback(
+    (target: string) => {
+      const clean = target.trim().toUpperCase();
+      const chMatch = /^CH(\d{1,2})$/.exec(clean);
+      if (chMatch) {
+        const chId = Math.max(1, Math.min(63, Number(chMatch[1])));
+        setSelectedChId(chId);
+        setActiveLcdPage('HOME');
+        return;
+      }
+      const fxMatch = /^FX([1-8])$/.exec(clean);
+      if (fxMatch) {
+        const slot = Number(fxMatch[1]) as FxSlotId;
+        setFxRackState((p) => ({ ...p, activeSlot: slot }));
+        setActiveLcdPage('EFFECTS');
+        return;
+      }
+      if (clean === 'XTEC' || clean === 'MASTER') {
+        setFxRackState((p) => ({ ...p, activeSlot: 'XTEC' }));
+        setActiveLcdPage('EFFECTS');
+        return;
+      }
+      if (clean === 'MAIN') {
+        setActiveLcdPage('ROUTING');
+        return;
+      }
+      if (clean === 'SYSTEM' || clean === 'FBE') {
+        setActiveLcdPage('AUTOFBE');
+      }
+    },
+    [],
+  );
 
   return (
     <div className="mixer-chassis flex-1 flex flex-col gap-1.5 p-1.5 min-h-0 overflow-y-auto xl:overflow-hidden">
@@ -2505,6 +2887,20 @@ export default function App() {
             }
           }}
           onOpenShortcutsModal={() => setActiveModal('shortcuts')}
+          aiMessages={aiMessages}
+          aiIsRunning={aiIsRunning}
+          aiThinkingLevel={aiThinkingLevel}
+          aiAutoApply={aiAutoApply}
+          aiCanUndo={aiUndoStack.length > 0}
+          onChangeAiThinkingLevel={setAiThinkingLevel}
+          onChangeAiAutoApply={setAiAutoApply}
+          onSendAiPrompt={(prompt) => void handleSendAiPrompt(prompt)}
+          onApplyLocalAiMacro={handleApplyLocalAiMacro}
+          onApplyAiActions={(msgId, actions) => executeAiActions(actions, msgId)}
+          onInspectAiTarget={handleInspectAiTarget}
+          onUndoAiMix={handleUndoAiMix}
+          onClearAiMessages={() => setAiMessages([])}
+          getLiveAiTelemetry={getLiveAiTelemetry}
         />
       </div>
 

@@ -434,3 +434,80 @@ test('X32 Compact FX suite catalog, 8-slot rack, parameter clamping, and legacy 
   assert.equal(formatFxRouteBadge(6, 'BUS_GROUP'), 'Bus FX6');
 });
 
+import {
+  applyFxSlotPatchFromAgent,
+  buildChannelPeqPatchFromAgent,
+  buildConsoleSnapshot,
+  buildMasterGeqPatchFromAgent,
+  createMacroActionList,
+  findNearestGeqBandIndex,
+} from './aiConsoleAgent';
+import { createInitialGeqState, createInitialXtecState } from '../data/consolePresets';
+
+test('AI Console Agent telemetry builder, nearest GEQ index, FX/PEQ patchers, and macro builder work accurately', () => {
+  const channels = createInitialChannels();
+  const fxRack = createInitialFxRackState();
+  const geq = createInitialGeqState();
+  const xtec = createInitialXtecState();
+
+  const rta31 = new Array(31).fill(0.1);
+  rta31[21] = 0.91; // ~2500Hz feedback peak
+  const snap = buildConsoleSnapshot({
+    channels,
+    selectedChId: 1,
+    activeLcdPage: 'AI_AGENT',
+    bpm: 124,
+    autoFbeActive: false,
+    autoDucking: false,
+    usbAudioActive: true,
+    fxRackState: fxRack,
+    geqState: geq,
+    xtecState: xtec,
+    muteGroups: [false, false, false, false, false, false],
+    liveRtaSpectrum: rta31,
+    mainPeakLDb: -12.4,
+    mainPeakRDb: -12.1,
+    phaseCorrelation: 0.94,
+  });
+
+  assert.equal(snap.selectedChId, 1);
+  assert.equal(snap.fxSlots.length, 8);
+  assert.equal(snap.topRtaPeaks[0]?.freqHz, GEQ_31_FREQS[21]);
+
+  assert.equal(GEQ_31_FREQS[findNearestGeqBandIndex(2520)], 2500);
+
+  const patchedRack = applyFxSlotPatchFromAgent(fxRack, {
+    slotId: 7,
+    pluginName: 'X32 Stereo Exciter',
+    powerOn: true,
+    routeMode: 'INSERT_CH',
+    insertTargetChId: 63,
+    params: { harmonics: 72 },
+  });
+  assert.equal(patchedRack.slots[7].engine, 'X32 Stereo Exciter');
+  assert.equal(patchedRack.slots[7].pluginParams?.harmonics, 72);
+
+  const peqPatch = buildChannelPeqPatchFromAgent(channels[0], {
+    eqOn: true,
+    band: 'lomid',
+    freqHz: 315,
+    gainDb: -4.5,
+  });
+  assert.equal(peqPatch.eqBands?.lomid.freq, 315);
+  assert.equal(peqPatch.eqBands?.lomid.gain, -4.5);
+
+  const geqPatched = buildMasterGeqPatchFromAgent(geq, {
+    active: true,
+    bandAdjustments: [{ freqHz: 2500, gainDb: -6.0 }],
+    subAlignAuto: true,
+  });
+  assert.equal(geqPatched.active, true);
+  assert.equal(geqPatched.bandsA[21], -6.0);
+  assert.equal(geqPatched.subAlign.delayMs, 2.8);
+
+  const macroActs = createMacroActionList('karaoke_bolero');
+  assert.ok(macroActs.length >= 4);
+  assert.equal(macroActs[0].type, 'APPLY_CHANNEL_PRESET');
+});
+
+

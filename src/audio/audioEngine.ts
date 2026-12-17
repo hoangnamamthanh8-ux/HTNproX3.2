@@ -1127,6 +1127,9 @@ export class MixerAudioEngine {
           subShelfDb += (p.tiltLow ?? 0) * 0.5;
           midPeakDb += (p.lowMid ?? 0) * 0.5;
           hiShelfDb += ((p.air ?? 0) + (p.presence ?? 0)) * 0.35;
+        } else if (eng.includes('deesser')) {
+          midPeakHz = Math.max(2500, Math.min(12000, p.freqHi ?? 6800));
+          midPeakDb -= ((p.gainHi ?? 40) / 100) * 5.2;
         } else if (eng.includes('combinator') && this.masterCompressor) {
           this.masterCompressor.threshold.setTargetAtTime(
             Math.max(-30, Math.min(0, p.threshold ?? -12)),
@@ -1138,6 +1141,21 @@ export class MixerAudioEngine {
             now,
             0.02,
           );
+        } else if (eng.includes('fair comp') && this.masterCompressor) {
+          const thr = Math.max(-28, Math.min(0, p.threshold ?? -10));
+          const biasRatio = 2.0 + ((p.bias ?? 50) / 100) * 4.5;
+          this.masterCompressor.threshold.setTargetAtTime(thr, now, 0.02);
+          this.masterCompressor.ratio.setTargetAtTime(biasRatio, now, 0.02);
+        } else if (eng.includes('ultimo comp') && this.masterCompressor) {
+          const inPush = ((p.input ?? 24) - 24) * 0.45;
+          const thr = Math.max(-32, Math.min(-2, -14 - inPush));
+          const ratioNum = sl.ratio === 'ALL' ? 16 : Number.parseFloat(sl.ratio) || 4;
+          this.masterCompressor.threshold.setTargetAtTime(thr, now, 0.02);
+          this.masterCompressor.ratio.setTargetAtTime(ratioNum, now, 0.02);
+        } else if (eng.includes('leisure comp') && this.masterCompressor) {
+          const thr = Math.max(-28, Math.min(0, -((p.peakRed ?? 42) / 100) * 26));
+          this.masterCompressor.threshold.setTargetAtTime(thr, now, 0.025);
+          this.masterCompressor.ratio.setTargetAtTime(p.limitSw ? 8 : 3.2, now, 0.025);
         }
       });
     }

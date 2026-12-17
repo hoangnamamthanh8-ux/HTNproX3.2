@@ -126,10 +126,11 @@ mac_dmg_builder = ${JSON.stringify(macDmgBuilder)}
 win_exe_builder = ${JSON.stringify(winExeBuilder)}
 guide_txt = ${JSON.stringify(guideTxt)}
 
-include_dirs = ['src', 'electron', 'build', '.github', 'scripts']
+include_dirs = ['src', 'server', 'electron', 'build', '.github', 'scripts']
 include_files = [
     'README.md',
     'package.json',
+    'server.ts',
     'vite.config.ts',
     'tsconfig.json',
     'index.html',

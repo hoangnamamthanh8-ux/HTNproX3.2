@@ -514,7 +514,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
           </label>
 
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            Nhập đúng mã kích hoạt Offline khớp với Serial thiết bị để mở khóa vĩnh viễn EQ/RTA 31-Band, Effects FX1–FX4, Xtec EQ1 và Auto FBE trên máy này.
+            Nhập đúng mã kích hoạt Offline khớp với Serial thiết bị để mở khóa vĩnh viễn EQ/RTA 31-Band, Effects FX1–FX8 (23 Plugin X32), Xtec EQ1 và Auto FBE trên máy này.
           </p>
 
           {licMsg && (
@@ -583,7 +583,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
             {[
-              ['F1 – F9', 'Chuyển nhanh 9 trang LCD'],
+              ['F1 – F10', 'Chuyển nhanh 10 trang LCD (kể cả AI AGENT)'],
               ['Space', 'Bật / Tắt Live Band Synth 32CH'],
               ['← / →', 'Chọn kênh kế tiếp / trước đó'],
               ['M / S', 'Mute / Solo kênh đang chọn'],

@@ -24,7 +24,8 @@ export type LcdPageId =
   | 'AUTOFBE'
   | 'CONNECT'
   | 'MUTEG'
-  | 'UTILITY';
+  | 'UTILITY'
+  | 'AI_AGENT';
 
 export type StripIconKey =
   | 'auto'
@@ -470,3 +471,104 @@ export interface FullShowPayload {
     splitMode?: WinSoundcardMode;
   };
 }
+
+export type AiThinkingLevel = 'low' | 'medium' | 'high';
+
+export type AiConsoleActionType =
+  | 'SET_CHANNEL_MIX'
+  | 'SET_CHANNEL_DYNAMICS'
+  | 'SET_CHANNEL_PEQ'
+  | 'APPLY_CHANNEL_PRESET'
+  | 'CONFIGURE_HEATER'
+  | 'CONFIGURE_FX_SLOT'
+  | 'CONFIGURE_XTEC'
+  | 'CONFIGURE_MASTER_GEQ'
+  | 'CONFIGURE_FBE_DUCK'
+  | 'CONTROL_MUTE_SCENE'
+  | 'APPLY_SHOW_MACRO';
+
+export interface AiConsoleAction {
+  id: string;
+  type: AiConsoleActionType;
+  label: string;
+  target: string;
+  payload: Record<string, unknown>;
+}
+
+export interface AiTelemetryChannelSummary {
+  id: number;
+  code: string;
+  name: string;
+  kind: ChannelKind;
+  fader: number;
+  gain: number;
+  mute: boolean;
+  solo: boolean;
+  pan: number;
+  fxSend: number;
+  hpfOn: boolean;
+  hpfFreq: number;
+  eqOn: boolean;
+  eqModel: EqModel;
+  eqBands: Record<EqBandKey, EqBandParam>;
+  gateOn: boolean;
+  gateThr: number;
+  compOn: boolean;
+  compThr: number;
+  compRatio: string;
+  xtecInsert: boolean;
+  fbeNotchesCount: number;
+  inputSource: string;
+  meterPct: number;
+}
+
+export interface AiConsoleSnapshot {
+  selectedChId: number;
+  activeLcdPage: LcdPageId;
+  bpm: number;
+  autoFbeActive: boolean;
+  autoDucking: boolean;
+  usbAudioActive: boolean;
+  mainPeakLDb: number;
+  mainPeakRDb: number;
+  phaseCorrelation: number;
+  topRtaPeaks: { freqHz: number; db: number }[];
+  channels: AiTelemetryChannelSummary[];
+  master: {
+    fader: number;
+    mute: boolean;
+    geqActive: boolean;
+    geqAbSlot: 'A' | 'B';
+    subDelayMs: number;
+    subCorrPct: number;
+    xtecBypass: boolean;
+    xtecLoFreq: number;
+    xtecLoBoost: number;
+    xtecHiFreq: number;
+    xtecHiBoost: number;
+  };
+  fxSlots: {
+    slotId: FxSlotId;
+    engine: string;
+    power: boolean;
+    routeMode: FxRouteMode;
+    insertTargetChId?: number;
+    mix: number;
+    decay: number;
+    preDelay: number;
+    pluginParams?: Record<string, number>;
+  }[];
+  muteGroups: boolean[];
+}
+
+export interface AiChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'error';
+  text: string;
+  ts: string;
+  thinkingSummary?: string;
+  toolNames?: string[];
+  actions?: AiConsoleAction[];
+  applied?: boolean;
+}
+

@@ -89,6 +89,7 @@ export class MixerAudioEngine {
   masterCompressor: DynamicsCompressorNode | null = null;
   masterWorklet: AudioWorkletNode | null = null;
   masterWorkletActive = false;
+  masterLimiterGrDb = 0;
   masterAnalyser: AnalyserNode | null = null;
   masterSplitter: ChannelSplitterNode | null = null;
   masterAnalyserL: AnalyserNode | null = null;
@@ -369,6 +370,12 @@ export class MixerAudioEngine {
           }
           this.masterCompressor.connect(node);
           node.connect(this.masterAnalyser);
+          node.port.onmessage = (ev: MessageEvent) => {
+            const data = ev.data as { type?: string; limGrDb?: number } | null;
+            if (data?.type === 'telemetry' && typeof data.limGrDb === 'number' && Number.isFinite(data.limGrDb)) {
+              this.masterLimiterGrDb = Math.max(-24, Math.min(0, data.limGrDb));
+            }
+          };
           this.masterWorklet = node;
           this.masterWorkletActive = true;
         })
@@ -805,14 +812,14 @@ export class MixerAudioEngine {
         ? opts.anySolo
         : channels.some((c) => (c.kind === 'input' || c.kind === 'fx') && c.solo);
     const dcaCh =
-      ch.dcaIdx !== undefined
+      ch.dcaIdx !== undefined && ch.dcaIdx >= 0 && ch.dcaIdx <= 7
         ? opts.chMap
           ? opts.chMap.get(51 + ch.dcaIdx)
           : channels.find((c) => c.id === 51 + ch.dcaIdx)
         : null;
     const dcaMult = dcaCh ? (dcaCh.mute ? 0 : faderPctToLinearGain(dcaCh.fader)) : 1;
     const grpCh =
-      ch.grpIdx !== undefined
+      ch.grpIdx !== undefined && ch.grpIdx >= 0 && ch.grpIdx <= 7
         ? opts.chMap
           ? opts.chMap.get(37 + ch.grpIdx)
           : channels.find((c) => c.id === 37 + ch.grpIdx)
@@ -1247,6 +1254,7 @@ export class MixerAudioEngine {
     this.chains.clear();
     this.masterWorklet = null;
     this.masterWorkletActive = false;
+    this.masterLimiterGrDb = 0;
     this.defaultOutGain = null;
     return { recreated: true, sampleRate: this.preferredSampleRate };
   }
@@ -1644,6 +1652,7 @@ export class MixerAudioEngine {
     correlation: number;
     gateClosedMap: Map<number, boolean>;
     duckingActive: boolean;
+    masterLimiterGrDb: number;
   } {
     const gateClosedMap = new Map<number, boolean>();
     let peakDb = -48;
@@ -1653,6 +1662,7 @@ export class MixerAudioEngine {
     let correlation = 1;
     const autoDuckEnabled = Boolean(opts?.autoDucking);
     if (!this.ctx || !this.isAudioRunning) {
+      this.masterLimiterGrDb = 0;
       if (this.ctx && !this.duckIdleResetDone) {
         this.duckIdleResetDone = true;
         const nowIdle = this.ctx.currentTime;
@@ -1663,7 +1673,7 @@ export class MixerAudioEngine {
           }
         });
       }
-      return { peakDb, rmsDb, leftPct, rightPct, correlation, gateClosedMap, duckingActive: false };
+      return { peakDb, rmsDb, leftPct, rightPct, correlation, gateClosedMap, duckingActive: false, masterLimiterGrDb: 0 };
     }
     this.duckIdleResetDone = false;
     const now = this.ctx.currentTime;
@@ -1730,7 +1740,16 @@ export class MixerAudioEngine {
       }
     }
 
-    return { peakDb, rmsDb, leftPct, rightPct, correlation, gateClosedMap, duckingActive };
+    return {
+      peakDb,
+      rmsDb,
+      leftPct,
+      rightPct,
+      correlation,
+      gateClosedMap,
+      duckingActive,
+      masterLimiterGrDb: this.masterLimiterGrDb,
+    };
   }
 
   startBandSynth(bpm: number) {
@@ -2048,7 +2067,9 @@ export class MixerAudioEngine {
 
   updateDelayTime(bpm: number, mult = 0.75) {
     if (this.fxDelayNode && this.ctx) {
-      this.fxDelayNode.delayTime.setTargetAtTime((60 / bpm) * mult, this.ctx.currentTime, 0.02);
+      const delaySec = Math.max(0.04, Math.min(1.0, (60 / bpm) * mult));
+      this.fxDelayNode.delayTime.setTargetAtTime(delaySec, this.ctx.currentTime, 0.02);
+      this.fxDelayRNode?.delayTime.setTargetAtTime(delaySec, this.ctx.currentTime, 0.02);
     }
   }
 

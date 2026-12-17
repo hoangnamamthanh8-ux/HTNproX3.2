@@ -28,6 +28,8 @@ import {
   computeLogRtaSpectrum,
   computeWaveformPeakRms,
   evaluateGateEnvelope,
+  computeDelayMsFromBpm,
+  getBpmDivisionMultiplier,
 } from './dspMath';
 import { createInitialChannels } from '../data/consolePresets';
 
@@ -724,6 +726,25 @@ test('OSC validators, incoming parameter parser, and bridge generator work accur
   assert.ok(script.includes('10024'));
   assert.ok(script.includes('8090'));
   assert.ok(script.includes("require('dgram')"));
+});
+
+test('computeDelayMsFromBpm handles musical divisions and clamps within [40, 1000] ms', () => {
+  assert.equal(getBpmDivisionMultiplier('1/4'), 1.0);
+  assert.equal(getBpmDivisionMultiplier('1/8d'), 0.75);
+  assert.equal(getBpmDivisionMultiplier('1/8'), 0.5);
+  assert.equal(getBpmDivisionMultiplier('1/16'), 0.25);
+
+  assert.equal(computeDelayMsFromBpm(120, '1/4'), 500);
+  assert.equal(computeDelayMsFromBpm(120, '1/8d'), 375);
+  assert.equal(computeDelayMsFromBpm(120, '1/8'), 250);
+  assert.equal(computeDelayMsFromBpm(120, '1/16'), 125);
+  assert.equal(computeDelayMsFromBpm(40, '1/4'), 1000);
+  assert.equal(computeDelayMsFromBpm(300, '1/16'), 50);
+
+  const clamped = clampEchoParams({ bpmSync: true, bpmDivision: '1/8', delayMs: 250 });
+  assert.equal(clamped.bpmDivision, '1/8');
+  assert.equal(clamped.bpmSync, true);
+  assert.equal(clamped.delayMs, 250);
 });
 
 

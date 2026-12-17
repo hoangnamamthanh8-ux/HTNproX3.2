@@ -76,6 +76,16 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
           : '';
     const stripCls = `ch-strip-card${isSelected ? ' is-selected' : ''}${ch.isMaster ? ' is-master' : ''}${ch.linked ? ' is-linked' : ''}`;
 
+    const routeTag =
+      ch.kind === 'input'
+        ? [
+            ch.dcaIdx >= 0 && ch.dcaIdx <= 7 ? `D${ch.dcaIdx + 1}` : '',
+            ch.grpIdx >= 0 && ch.grpIdx <= 7 ? `B${ch.grpIdx + 1}` : '',
+          ]
+            .filter(Boolean)
+            .join('·')
+        : '';
+
     const srcTag = ch.inputSource &&
       (ch.inputSource.startsWith('USB ') ||
         ch.inputSource.startsWith('LPB') ||
@@ -93,9 +103,11 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
               ? 'FBE ON'
               : ch.xtecInsert
                 ? 'XTEC'
-                : ch.kind === 'fx'
-                  ? 'RET'
-                  : 'MAIN LR';
+                : routeTag
+                  ? routeTag
+                  : ch.kind === 'fx'
+                    ? 'RET'
+                    : 'MAIN LR';
 
     const panTag =
       ch.pan === 0

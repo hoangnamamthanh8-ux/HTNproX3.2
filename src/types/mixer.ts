@@ -278,6 +278,8 @@ export interface X32PluginDef {
   params: X32PluginParamDef[];
 }
 
+export type EchoBpmDivision = '1/4' | '1/8d' | '1/8' | '1/16';
+
 export interface EchoParams {
   levelPct: number;
   directPct: number;
@@ -290,6 +292,7 @@ export interface EchoParams {
   lpfHz: number;
   mode: 'STEREO' | 'PING_PONG' | 'MOD_TAPE';
   bpmSync: boolean;
+  bpmDivision?: EchoBpmDivision;
   modDepthPct: number;
 }
 

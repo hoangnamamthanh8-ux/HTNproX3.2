@@ -32,7 +32,7 @@ interface UtilityViewProps {
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
-type UtilitySubTab = 'CHANNEL' | 'MIXBUS' | 'AUXFX' | 'INOUT';
+type UtilitySubTab = 'CH1-16' | 'CH17-32' | 'MIXBUS' | 'AUXFX' | 'INOUT';
 
 export const UtilityView: React.FC<UtilityViewProps> = ({
   channels,
@@ -62,17 +62,19 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
   onRoutePreferredKind,
   registerTick,
 }) => {
-  const [subTab, setSubTab] = useState<UtilitySubTab>('CHANNEL');
+  const [subTab, setSubTab] = useState<UtilitySubTab>('CH1-16');
   const ledLevelRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const ledGrRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const tpRef = useRef<HTMLSpanElement | null>(null);
   const lufsRef = useRef<HTMLSpanElement | null>(null);
   const corrRef = useRef<HTMLSpanElement | null>(null);
+  const limRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
     let lastTp = '';
     let lastLufs = '';
     let lastCorr = '';
+    let lastLim = '';
     const lastLvls = new Map<number, number>();
     const lastGrs = new Map<number, number>();
 
@@ -84,6 +86,15 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
       if (lufsRef.current && info.lufsStr !== lastLufs) {
         lastLufs = info.lufsStr;
         lufsRef.current.textContent = info.lufsStr;
+      }
+      if (limRef.current) {
+        const gr = info.masterGrDb ?? 0;
+        const limTxt = `${gr <= -0.1 ? gr.toFixed(1) : '0.0'}dB`;
+        if (limTxt !== lastLim) {
+          lastLim = limTxt;
+          limRef.current.textContent = limTxt;
+          limRef.current.style.color = gr <= -4 ? '#fb7185' : gr <= -0.2 ? '#fbbf24' : '#94a3b8';
+        }
       }
       if (corrRef.current) {
         const corrText = `${info.phaseCorr >= 0 ? '+' : ''}${info.phaseCorr.toFixed(2)}`;
@@ -111,13 +122,15 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
   }, [registerTick]);
 
   const displayList =
-    subTab === 'CHANNEL'
+    subTab === 'CH1-16'
       ? channels.filter((c) => c.id >= 1 && c.id <= 16)
-      : subTab === 'MIXBUS'
-        ? channels.filter((c) => c.id >= 37 && c.id <= 44)
-        : subTab === 'AUXFX'
-          ? channels.filter((c) => (c.id >= 33 && c.id <= 36) || (c.id >= 45 && c.id <= 50))
-          : channels.filter((c) => c.id >= 51 && c.id <= 63);
+      : subTab === 'CH17-32'
+        ? channels.filter((c) => c.id >= 17 && c.id <= 32)
+        : subTab === 'MIXBUS'
+          ? channels.filter((c) => c.id >= 37 && c.id <= 44)
+          : subTab === 'AUXFX'
+            ? channels.filter((c) => (c.id >= 33 && c.id <= 36) || (c.id >= 45 && c.id <= 50))
+            : channels.filter((c) => c.id >= 51 && c.id <= 63);
 
   const bankButtons: { layer: BankLayerId; label: string }[] = [
     { layer: '1-8', label: 'CH1-8' },
@@ -134,13 +147,13 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
       {/* Top Overview + Sub-Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 pb-1">
         <div className="flex items-center gap-1">
-          {(['CHANNEL', 'MIXBUS', 'AUXFX', 'INOUT'] as const).map((tab) => (
+          {(['CH1-16', 'CH17-32', 'MIXBUS', 'AUXFX', 'INOUT'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               onClick={() => setSubTab(tab)}
               aria-pressed={subTab === tab}
-              className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold ${subTab === tab ? 'active-blue' : ''}`}
+              className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold whitespace-nowrap ${subTab === tab ? 'active-blue' : ''}`}
             >
               {tab}
             </button>
@@ -148,6 +161,9 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 text-[8px] font-mono-tech tabular-nums">
+          <span className="text-slate-400">
+            LIM: <span ref={limRef} className="font-bold">0.0dB</span>
+          </span>
           <span className="text-emerald-300">
             TP: <span ref={tpRef}>-14.2 dBTP</span>
           </span>

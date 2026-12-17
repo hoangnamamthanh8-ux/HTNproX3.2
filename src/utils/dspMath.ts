@@ -2,6 +2,7 @@ import {
   AutoFxModePreset,
   BankLayerId,
   ChannelStripPresetId,
+  EchoBpmDivision,
   EchoParams,
   EqBandKey,
   EqBandParam,
@@ -674,6 +675,26 @@ export function computeX32PluginCurve(
   return out;
 }
 
+export function getBpmDivisionMultiplier(division?: EchoBpmDivision): number {
+  switch (division) {
+    case '1/4':
+      return 1.0;
+    case '1/8':
+      return 0.5;
+    case '1/16':
+      return 0.25;
+    case '1/8d':
+    default:
+      return 0.75;
+  }
+}
+
+export function computeDelayMsFromBpm(bpm: number, division?: EchoBpmDivision): number {
+  const safeBpm = Number.isFinite(bpm) && bpm > 0 ? Math.max(30, Math.min(300, bpm)) : 120;
+  const rawMs = Math.round((60000 / safeBpm) * getBpmDivisionMultiplier(division));
+  return Math.max(40, Math.min(1000, rawMs));
+}
+
 export function clampEchoParams(raw: Partial<EchoParams>, fallback?: EchoParams): EchoParams {
   const base: EchoParams = fallback ?? {
     levelPct: 100,
@@ -687,10 +708,18 @@ export function clampEchoParams(raw: Partial<EchoParams>, fallback?: EchoParams)
     lpfHz: 12000,
     mode: 'STEREO',
     bpmSync: false,
+    bpmDivision: '1/8d',
     modDepthPct: 25,
   };
   const num = (v: number | undefined, d: number, min: number, max: number) =>
     Number.isFinite(v) ? Math.max(min, Math.min(max, v!)) : d;
+  const div =
+    raw.bpmDivision === '1/4' ||
+    raw.bpmDivision === '1/8d' ||
+    raw.bpmDivision === '1/8' ||
+    raw.bpmDivision === '1/16'
+      ? raw.bpmDivision
+      : base.bpmDivision ?? '1/8d';
   return {
     levelPct: Math.round(num(raw.levelPct, base.levelPct, 0, 100)),
     directPct: Math.round(num(raw.directPct, base.directPct, 0, 100)),
@@ -703,6 +732,7 @@ export function clampEchoParams(raw: Partial<EchoParams>, fallback?: EchoParams)
     lpfHz: Math.round(num(raw.lpfHz, base.lpfHz, 1500, 20000)),
     mode: raw.mode === 'PING_PONG' || raw.mode === 'MOD_TAPE' || raw.mode === 'STEREO' ? raw.mode : base.mode,
     bpmSync: raw.bpmSync ?? base.bpmSync,
+    bpmDivision: div,
     modDepthPct: Math.round(num(raw.modDepthPct, base.modDepthPct, 0, 100)),
   };
 }
@@ -729,6 +759,7 @@ export function parseAutoFxEchoParams(mode: AutoFxModePreset): EchoParams {
     lpfHz,
     mode: mode.id === 9 ? 'MOD_TAPE' : mode.id === 3 || mode.id === 6 ? 'PING_PONG' : 'STEREO',
     bpmSync: false,
+    bpmDivision: '1/8d',
     modDepthPct: mode.id === 9 ? 65 : mode.id === 5 ? 35 : 22,
   });
 }

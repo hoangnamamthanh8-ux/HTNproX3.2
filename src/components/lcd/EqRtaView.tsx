@@ -285,13 +285,13 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
     }
 
     for (let i = 0; i < N96; i++) {
-      const tPost = live96 ? live96[i] : 0.12 + 0.28 * Math.exp(-Math.pow((i - 28) / 22, 2));
+      const tPost = live96 ? live96[i] : 0.025;
       const pPost = smoothPostRef.current[i] || 0;
-      smoothPostRef.current[i] = tPost > pPost ? pPost + (tPost - pPost) * 0.56 : pPost * 0.85;
+      smoothPostRef.current[i] = tPost > pPost ? pPost + (tPost - pPost) * 0.56 : Math.max(0.025, pPost * 0.85);
 
-      const tPre = pre96 ? pre96[i] : Math.min(0.95, tPost * 1.12);
+      const tPre = pre96 ? pre96[i] : 0.025;
       const pPre = smoothPreRef.current[i] || 0;
-      smoothPreRef.current[i] = tPre > pPre ? pPre + (tPre - pPre) * 0.56 : pPre * 0.87;
+      smoothPreRef.current[i] = tPre > pPre ? pPre + (tPre - pPre) * 0.56 : Math.max(0.025, pPre * 0.87);
     }
 
     if (live31) {
@@ -401,38 +401,27 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
       });
     }
 
-    // Glowing White/Cyan ROOM AVG / TARGET Reference Curve + Active GEQ Contour
-    ctx.save();
-    ctx.beginPath();
-    for (let px = 0; px <= plotW; px += 3) {
-      const f = minHz * Math.pow(maxHz / minHz, px / plotW);
-      let eqSum = 0;
-      if (g.active && !ui.isHoldRaw) {
-        // Interpolate 31-band GEQ delta
+    // Active Master GEQ Contour (only drawn when GEQ is enabled and has non-flat adjustments; no stationary white wave)
+    if (g.active && !ui.isHoldRaw && bands.some((b) => Math.abs(b) > 0.05)) {
+      ctx.save();
+      ctx.beginPath();
+      for (let px = 0; px <= plotW; px += 3) {
+        const f = minHz * Math.pow(maxHz / minHz, px / plotW);
         const pos = (Math.log10(Math.max(20, Math.min(20000, f))) / 3) * 30;
         const i0 = Math.max(0, Math.min(30, Math.floor(pos)));
         const i1 = Math.max(0, Math.min(30, Math.ceil(pos)));
         const frac = pos - i0;
-        eqSum = (bands[i0] || 0) * (1 - frac) + (bands[i1] || 0) * frac;
+        const eqSum = (bands[i0] || 0) * (1 - frac) + (bands[i1] || 0) * frac;
+        const y = yFromDb(-30 + eqSum * 1.4);
+        if (px === 0) ctx.moveTo(padL + px, y);
+        else ctx.lineTo(padL + px, y);
       }
-      const targetVal = computeRoomTargetDb(f, ui.targetCurve);
-      const y = yFromDb(targetVal + eqSum * 0.55);
-      if (px === 0) ctx.moveTo(padL + px, y);
-      else ctx.lineTo(padL + px, y);
-    }
-    if (!ui.isHoldRaw) {
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
-      ctx.lineWidth = 4.8;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 2]);
       ctx.stroke();
+      ctx.restore();
     }
-    ctx.strokeStyle = ui.isHoldRaw ? '#64748b' : '#f8fafc';
-    ctx.lineWidth = 2.0;
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
-    ctx.font = '700 6.5px monospace';
-    ctx.fillText('ROOM AVG / TARGET', padL + 6, yFromDb(-30) - 4);
 
     // Highlighted Problem Nodes when `Problems` active
     if (ui.showProblems) {

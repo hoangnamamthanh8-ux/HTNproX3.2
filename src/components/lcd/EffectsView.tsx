@@ -12,6 +12,7 @@ import {
 } from '../../data/consolePresets';
 import {
   AutoFxModePreset,
+  EchoBpmDivision,
   EchoParams,
   FxActiveSlot,
   FxProcMode,
@@ -28,6 +29,7 @@ import {
 } from '../../types/mixer';
 import {
   clampEchoParams,
+  computeDelayMsFromBpm,
   computeX32PluginCurve,
   formatFxRouteBadge,
   getDefaultPluginParams,
@@ -1224,10 +1226,11 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                           type="button"
                           onClick={() => {
                             const nextSync = !echo.bpmSync;
-                            const syncedMs = Math.max(60, Math.min(1000, Math.round((60000 / bpm) * 0.75)));
+                            const div = echo.bpmDivision ?? '1/8d';
+                            const syncedMs = computeDelayMsFromBpm(bpm, div);
                             updateSlotEcho(
                               activeSlot,
-                              nextSync ? { bpmSync: true, delayMs: syncedMs } : { bpmSync: false },
+                              nextSync ? { bpmSync: true, bpmDivision: div, delayMs: syncedMs } : { bpmSync: false },
                             );
                           }}
                           aria-pressed={echo.bpmSync}
@@ -1237,6 +1240,35 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                         >
                           BPM SYNC
                         </button>
+                        {(
+                          [
+                            ['1/4', '1/4'],
+                            ['1/8d', '1/8D'],
+                            ['1/8', '1/8'],
+                            ['1/16', '1/16'],
+                          ] as [EchoBpmDivision, string][]
+                        ).map(([div, lbl]) => {
+                          const isActiveDiv = echo.bpmSync && (echo.bpmDivision ?? '1/8d') === div;
+                          return (
+                            <button
+                              key={div}
+                              type="button"
+                              onClick={() =>
+                                updateSlotEcho(activeSlot, {
+                                  bpmSync: true,
+                                  bpmDivision: div,
+                                  delayMs: computeDelayMsFromBpm(bpm, div),
+                                })
+                              }
+                              aria-pressed={isActiveDiv}
+                              className={`hw-btn px-1 py-0.5 rounded text-[6px] font-extrabold whitespace-nowrap ${
+                                isActiveDiv ? 'active-blue' : 'text-slate-400'
+                              }`}
+                            >
+                              {lbl}
+                            </button>
+                          );
+                        })}
                         <button
                           type="button"
                           onClick={() => updateSlotEcho(activeSlot, parseAutoFxEchoParams(curMode))}

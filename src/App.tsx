@@ -84,12 +84,14 @@ import {
   buildOscBridgeScript,
   buildVocalChainPatch,
   clearChannelFbeAndRestoreEq15,
+  computeDelayMsFromBpm,
   computeLogRtaSpectrum,
   computeSubAlignCorrelation,
   decodeOscMessage,
   encodeOscMessage,
   formatHzCompact,
   generateSerialFromDevice,
+  getBpmDivisionMultiplier,
   getLinkPartner,
   getMuteGroupChannelIds,
   normalizeSceneName,
@@ -775,6 +777,7 @@ export default function App() {
             correlation: 1,
             gateClosedMap: emptyGateMap,
             duckingActive: false,
+            masterLimiterGrDb: 0,
           };
 
       if (rtDyn.duckingActive !== duckingActiveRef.current) {
@@ -829,6 +832,7 @@ export default function App() {
         masterLPct: running ? rtDyn.leftPct : maxMasterPct,
         masterRPct: running ? rtDyn.rightPct : maxMasterPct,
         phaseCorr: running ? rtDyn.correlation : 1,
+        masterGrDb: running ? rtDyn.masterLimiterGrDb : 0,
         selectedInPct: Math.min(100, selLvl * 0.92),
         selectedOutPct: selLvl,
         selectedGrPct: selGr,
@@ -2426,12 +2430,17 @@ export default function App() {
       for (let i = 1; i < recent.length; i++) sum += recent[i] - recent[i - 1];
       const nextBpm = Math.max(55, Math.min(200, Math.round(60000 / (sum / (recent.length - 1)))));
       setBpm(nextBpm);
-      const syncedMs = Math.max(60, Math.min(1000, Math.round((60000 / nextBpm) * 0.75)));
+      let activeMult = 0.75;
       setFxRackState((prev) => {
         const nextSlots = { ...prev.slots };
         ([1, 2, 3, 4, 5, 6, 7, 8] as const).forEach((id) => {
           const sl = nextSlots[id];
           if (sl?.echo?.bpmSync) {
+            const div = sl.echo.bpmDivision ?? '1/8d';
+            const syncedMs = computeDelayMsFromBpm(nextBpm, div);
+            if (prev.activeSlot === id || activeMult === 0.75) {
+              activeMult = getBpmDivisionMultiplier(div);
+            }
             nextSlots[id] = {
               ...sl,
               echo: { ...sl.echo, delayMs: syncedMs },
@@ -2441,7 +2450,7 @@ export default function App() {
         });
         return { ...prev, slots: nextSlots };
       });
-      audioEngine.updateDelayTime(nextBpm);
+      audioEngine.updateDelayTime(nextBpm, activeMult);
       showToast(`Tap Tempo: ${nextBpm} BPM`);
     }
   }, [showToast]);

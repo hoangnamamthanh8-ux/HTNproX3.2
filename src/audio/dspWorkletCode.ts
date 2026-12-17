@@ -22,6 +22,9 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
     this.fastEnv = 0;
     this.slowEnv = 0;
     this.limGain = 1;
+    this.minLimGain = 1;
+    this.telemetrySamples = 0;
+    this.lastSentGrDb = 0;
   }
 
   process(inputs, outputs, parameters) {
@@ -93,13 +96,31 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
         const targetGain = peak > ceilingLin ? ceilingLin / (peak + 1e-9) : 1.0;
         const coef = targetGain < this.limGain ? 0.35 : 0.0025;
         this.limGain += (targetGain - this.limGain) * coef;
+        if (this.limGain < this.minLimGain) this.minLimGain = this.limGain;
         l *= this.limGain;
         r *= this.limGain;
+      } else {
+        this.limGain = 1;
       }
 
       outL[i] = l;
       if (outR !== outL) outR[i] = r;
     }
+
+    this.telemetrySamples += len;
+    if (this.telemetrySamples >= 1920) {
+      const grDb =
+        limiterOn && this.minLimGain < 0.9999
+          ? Math.max(-24, 20 * Math.log10(Math.max(1e-4, this.minLimGain)))
+          : 0;
+      if (Math.abs(grDb - this.lastSentGrDb) > 0.08 || (grDb === 0 && this.lastSentGrDb !== 0)) {
+        this.lastSentGrDb = grDb;
+        this.port.postMessage({ type: 'telemetry', limGrDb: Number(grDb.toFixed(2)) });
+      }
+      this.telemetrySamples = 0;
+      this.minLimGain = 1;
+    }
+
     return true;
   }
 }

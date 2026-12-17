@@ -672,6 +672,36 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
             >
               SOLO
             </button>
+            {activeChannel.kind === 'input' && (
+              <>
+                <select
+                  aria-label="Gán nhóm DCA cho kênh"
+                  value={activeChannel.dcaIdx >= 0 && activeChannel.dcaIdx <= 7 ? activeChannel.dcaIdx : -1}
+                  onChange={(e) => onUpdateChannel?.(activeChannel.id, { dcaIdx: Number(e.target.value) })}
+                  className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-bold text-amber-300"
+                >
+                  <option value={-1}>DCA: OFF</option>
+                  {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+                    <option key={i} value={i}>
+                      DCA {i + 1}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Gán MixBus / Subgroup cho kênh"
+                  value={activeChannel.grpIdx >= 0 && activeChannel.grpIdx <= 7 ? activeChannel.grpIdx : -1}
+                  onChange={(e) => onUpdateChannel?.(activeChannel.id, { grpIdx: Number(e.target.value) })}
+                  className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-bold text-cyan-300"
+                >
+                  <option value={-1}>BUS: DIRECT</option>
+                  {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+                    <option key={i} value={i}>
+                      BUS {i + 1}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">

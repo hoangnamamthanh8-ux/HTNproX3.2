@@ -13,7 +13,7 @@ import {
   normalizeSerialInput,
 } from '../utils/dspMath';
 
-export type ActiveModalType = 'hw' | 'mac' | 'license' | null;
+export type ActiveModalType = 'hw' | 'mac' | 'license' | 'shortcuts' | null;
 
 interface ConsoleModalsProps {
   activeModal: ActiveModalType;
@@ -556,6 +556,53 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
             >
               Xác thực &amp; Kích hoạt
             </button>
+          </div>
+        </div>
+      )}
+
+      {activeModal === 'shortcuts' && (
+        <div className="w-full max-w-lg mixer-module p-4 flex flex-col gap-3 max-h-[88vh] overflow-y-auto">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+            <div>
+              <h2 className="text-sm font-extrabold text-sky-300">
+                Phím tắt &amp; Điều khiển chính xác (Pro Console)
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Thao tác nhanh trên bàn mixer HTNproX X32 32CH.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Đóng hướng dẫn phím tắt"
+              className="hw-btn px-2.5 py-1 rounded text-xs font-bold"
+            >
+              ✕ Đóng
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            {[
+              ['F1 – F9', 'Chuyển nhanh 9 trang LCD'],
+              ['Space', 'Bật / Tắt Live Band Synth 32CH'],
+              ['← / →', 'Chọn kênh kế tiếp / trước đó'],
+              ['M / S', 'Mute / Solo kênh đang chọn'],
+              ['F', 'Bật / Tắt Auto FBE chống hú'],
+              ['Shift + Kéo / Lăn', 'Tinh chỉnh mịn 4x (Fader & Knob)'],
+              ['Double-Click Fader', 'Đưa về 0.0 dB Unity (hoặc 0% SOF)'],
+              ['Ctrl/Cmd + Z', 'Hoàn tác (Undo) thao tác mixer'],
+              ['Ctrl/Cmd + Shift + Z', 'Làm lại (Redo) thao tác mixer'],
+              ['Ctrl/Cmd + S', 'Lưu nhanh Scene hiện tại'],
+              ['? / Esc', 'Mở bảng phím tắt / Đóng hộp thoại'],
+            ].map(([keyLbl, desc]) => (
+              <div
+                key={keyLbl}
+                className="flex items-center justify-between gap-2 bg-[#080c14] border border-slate-800 rounded px-2.5 py-1.5"
+              >
+                <span className="font-mono-tech font-extrabold text-amber-300 shrink-0">{keyLbl}</span>
+                <span className="text-slate-300 text-right">{desc}</span>
+              </div>
+            ))}
           </div>
         </div>
       )}

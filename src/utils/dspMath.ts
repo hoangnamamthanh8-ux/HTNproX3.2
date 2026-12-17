@@ -8,6 +8,7 @@ import {
   EqModel,
   FbeNotch,
   FxRouteMode,
+  FxSlotId,
   MixerChannel,
   MultiInputRoute,
   MultiOutputRoute,
@@ -17,6 +18,7 @@ import {
   ScribbleColor,
   StripIconKey,
   VocalStage,
+  X32PluginDef,
 } from '../types/mixer';
 
 export function faderPctToLinearGain(pct: number): number {
@@ -480,11 +482,152 @@ export function upsertMultiOutputRoute(
   return routes.map((r, i) => (i === idx ? { ...r, ...patch } : r));
 }
 
-export function formatFxRouteBadge(slotId: 1 | 2 | 3 | 4, routeMode: FxRouteMode): string {
-  if (routeMode === 'INSERT_CH') return `Insert FX${slotId}`;
+export function formatFxRouteBadge(
+  slotId: FxSlotId,
+  routeMode: FxRouteMode,
+  insertTargetChId?: number,
+): string {
+  if (routeMode === 'INSERT_CH') {
+    if (insertTargetChId === 63) return `Insert MAIN`;
+    if (insertTargetChId && insertTargetChId >= 1 && insertTargetChId <= 32) {
+      return `Insert CH${String(insertTargetChId).padStart(2, '0')}`;
+    }
+    return `Insert FX${slotId}`;
+  }
   if (routeMode === 'BUS_GROUP') return `Bus FX${slotId}`;
   if (routeMode === 'PARALLEL') return `Parallel FX${slotId}`;
   return `Send/Return FX${slotId}`;
+}
+
+const LEGACY_ENGINE_ALIAS: Record<string, string> = {
+  'XR12 Ultimo / Studio 76': 'x32_ultimo_comp',
+  'XR12 Hall Reverb': 'x32_hall_reverb',
+  'XR12 Plate Reverb': 'x32_plate_reverb',
+  'XR12 Modulation Delay': 'x32_stereo_delay',
+  'XR12 Tap Delay': 'x32_rhythm_delay',
+  'XR12 Dimension Chorus': 'x32_stereo_chorus',
+  'XR12 Vocal Doubler': 'x32_dual_pitch',
+};
+
+export function resolveX32PluginDef(catalog: X32PluginDef[], engineName: string): X32PluginDef {
+  const lower = (engineName || '').trim().toLowerCase();
+  const aliasId = LEGACY_ENGINE_ALIAS[engineName];
+  const found =
+    catalog.find((p) => p.name.toLowerCase() === lower || p.id.toLowerCase() === lower) ||
+    (aliasId ? catalog.find((p) => p.id === aliasId) : undefined);
+  return found || catalog[0];
+}
+
+export function getDefaultPluginParams(plugin: X32PluginDef): Record<string, number> {
+  const out: Record<string, number> = {};
+  plugin.params.forEach((p) => {
+    out[p.key] = p.defaultVal;
+  });
+  return out;
+}
+
+export function mergePluginParams(
+  plugin: X32PluginDef,
+  existing?: Record<string, number>,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  plugin.params.forEach((p) => {
+    const val = existing?.[p.key];
+    out[p.key] =
+      typeof val === 'number' && Number.isFinite(val)
+        ? Math.max(p.min, Math.min(p.max, val))
+        : p.defaultVal;
+  });
+  return out;
+}
+
+export function isDelayPluginEngine(engineName: string): boolean {
+  const lower = (engineName || '').toLowerCase();
+  return lower.includes('delay') || lower.includes('echo');
+}
+
+export function computeX32PluginCurve(
+  plugin: X32PluginDef,
+  params: Record<string, number>,
+  points = 36,
+): number[] {
+  const n = Math.max(8, points);
+  const out = new Array<number>(n);
+  const p = (k: string, d: number) => (Number.isFinite(params[k]) ? params[k] : d);
+
+  if (plugin.category === 'REVERB') {
+    const decay = p('decay', 2.2);
+    const pre = p('preDelay', 20);
+    const preRatio = Math.min(0.28, pre / 500);
+    const damping = p('hiCut', 10000) / 20000;
+    const rate = 2.2 + (1 - Math.min(1, decay / 7)) * 3.5;
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      if (t < preRatio) {
+        out[i] = i === 0 ? 0.92 : 0.08;
+      } else {
+        const dt = (t - preRatio) / Math.max(0.1, 1 - preRatio);
+        out[i] = Math.max(0.03, Math.exp(-dt * rate) * (0.72 + damping * 0.28));
+      }
+    }
+    return out;
+  }
+
+  if (plugin.category === 'DELAY') {
+    const fb = Math.min(0.9, Math.max(0.05, p('feedback', 55) / 100));
+    const timeNorm = Math.max(0.12, Math.min(1, (p('timeL', p('baseMs', p('delayMs', 230))) || 230) / 600));
+    out.fill(0.04);
+    const stride = Math.max(2, Math.round(3 + timeNorm * 5));
+    let amp = 0.95;
+    for (let pos = 1; pos < n; pos += stride) {
+      out[pos] = Math.max(0.06, amp);
+      if (pos + 1 < n && plugin.id !== 'x32_stereo_delay') {
+        out[pos + 1] = Math.max(0.05, amp * 0.72);
+      }
+      amp *= fb;
+    }
+    return out;
+  }
+
+  if (plugin.category === 'MODULATION') {
+    const depth = Math.max(0.1, p('depth', p('mix', 60)) / 100);
+    const speed = Math.max(0.2, Math.min(4.5, p('speed', 0.85)));
+    const cycles = 1.2 + speed * 0.9;
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      out[i] = 0.5 + 0.44 * depth * Math.sin(t * Math.PI * 2 * cycles);
+    }
+    return out;
+  }
+
+  if (plugin.category === 'DYNAMICS') {
+    const thrNorm = Math.max(0.15, Math.min(0.88, 1 + p('threshold', -14) / 36));
+    const ratio =
+      plugin.id === 'x32_ultimo_comp'
+        ? 8
+        : plugin.id === 'x32_leisure_comp'
+          ? 3.5 + (p('limitMode', 35) / 100) * 6
+          : Math.max(1.5, p('ratio', 4));
+    for (let i = 0; i < n; i++) {
+      const x = i / (n - 1);
+      const y = x <= thrNorm ? x : thrNorm + (x - thrNorm) / ratio;
+      out[i] = Math.max(0.02, Math.min(0.98, y));
+    }
+    return out;
+  }
+
+  // EQ_ENHANCER
+  const tiltLo = p('tiltLow', p('bigBottom', p('sub1', p('loBoost', 40) * 8) / 12));
+  const hiLift = p('air', p('harmonics', p('hiBoost', p('spread', 50))) / 15);
+  const midCut = -Math.abs(p('midDipAtt', p('lowMid', 1.5)));
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1);
+    const lo = Math.exp(-Math.pow(t / 0.24, 2)) * (tiltLo * 0.045);
+    const mid = Math.exp(-Math.pow((t - 0.45) / 0.2, 2)) * (midCut * 0.035);
+    const hi = Math.exp(-Math.pow((1 - t) / 0.28, 2)) * (hiLift * 0.042);
+    out[i] = Math.max(0.08, Math.min(0.95, 0.5 + lo + mid + hi));
+  }
+  return out;
 }
 
 export function clampEchoParams(raw: Partial<EchoParams>, fallback?: EchoParams): EchoParams {
@@ -708,6 +851,8 @@ export function decodeOscMessage(
   return { address, typeTag, args };
 }
 
+const LN10_DIV_10 = Math.LN10 / 10;
+
 export function computeLogRtaSpectrum(
   freqDbData: Float32Array,
   sampleRate: number,
@@ -717,31 +862,35 @@ export function computeLogRtaSpectrum(
   maxHz = 20000,
   minDb = -88,
   maxDb = -6,
+  targetOut?: number[],
 ): number[] {
-  const out = new Array<number>(barCount).fill(0);
+  const out = targetOut && targetOut.length === barCount ? targetOut : new Array<number>(barCount);
   if (!freqDbData || freqDbData.length === 0 || barCount <= 0 || sampleRate <= 0 || fftSize <= 0) {
+    out.fill(0);
     return out;
   }
-  const nyquist = sampleRate / 2;
+  const nyquist = sampleRate * 0.5;
   const binHz = sampleRate / fftSize;
+  const invBinHz = 1 / binHz;
   const maxIdx = freqDbData.length - 1;
-  const dbSpan = Math.max(12, maxDb - minDb);
+  const invDbSpan = 1 / Math.max(12, maxDb - minDb);
+  const ratioLog = Math.log(maxHz / minHz);
 
   for (let i = 0; i < barCount; i++) {
-    const fLow = minHz * Math.pow(maxHz / minHz, i / barCount);
-    const fHigh = minHz * Math.pow(maxHz / minHz, (i + 1) / barCount);
+    const fLow = minHz * Math.exp((i / barCount) * ratioLog);
+    const fHigh = minHz * Math.exp(((i + 1) / barCount) * ratioLog);
     const fCenter = Math.sqrt(fLow * fHigh);
     if (fCenter >= nyquist) {
       out[i] = 0;
       continue;
     }
 
-    const binStart = Math.floor(fLow / binHz);
-    const binEnd = Math.min(maxIdx, Math.ceil(fHigh / binHz));
+    const binStart = Math.floor(fLow * invBinHz);
+    const binEnd = Math.min(maxIdx, Math.ceil(fHigh * invBinHz));
 
     let bandDb = minDb;
     if (binEnd <= binStart) {
-      const exactBin = Math.max(0, Math.min(maxIdx, fCenter / binHz));
+      const exactBin = Math.max(0, Math.min(maxIdx, fCenter * invBinHz));
       const b0 = Math.floor(exactBin);
       const b1 = Math.min(maxIdx, b0 + 1);
       const frac = exactBin - b0;
@@ -752,10 +901,10 @@ export function computeLogRtaSpectrum(
       let maxLin = 0;
       let sumLin = 0;
       let cnt = 0;
-      for (let b = Math.max(1, binStart); b <= binEnd; b++) {
+      for (let b = binStart < 1 ? 1 : binStart; b <= binEnd; b++) {
         const v = freqDbData[b];
         if (!Number.isFinite(v)) continue;
-        const p = Math.pow(10, Math.max(-110, v) / 10);
+        const p = Math.exp((v < -110 ? -110 : v) * LN10_DIV_10);
         sumLin += p;
         if (p > maxLin) maxLin = p;
         cnt++;
@@ -766,7 +915,8 @@ export function computeLogRtaSpectrum(
       }
     }
 
-    out[i] = Math.max(0, Math.min(1, (bandDb - minDb) / dbSpan));
+    const norm = (bandDb - minDb) * invDbSpan;
+    out[i] = norm <= 0 ? 0 : norm >= 1 ? 1 : norm;
   }
   return out;
 }
@@ -1172,6 +1322,89 @@ export function buildVocalChainPatch(
     },
   };
 }
+
+export function linearGainToMeterPct(peakLin: number, minDb = -60, maxDb = 0): number {
+  if (!Number.isFinite(peakLin) || peakLin <= 0.0001) return 4;
+  const db = 20 * Math.log10(peakLin);
+  const norm = (db - minDb) / Math.max(1, maxDb - minDb);
+  return Math.max(4, Math.min(100, norm * 100));
+}
+
+export function computeStereoPeakRmsAndCorrelation(
+  left: Float32Array,
+  right: Float32Array,
+): {
+  peakLDb: number;
+  peakRDb: number;
+  rmsLDb: number;
+  rmsRDb: number;
+  leftPct: number;
+  rightPct: number;
+  correlation: number;
+} {
+  const n = Math.min(left.length, right.length);
+  if (n === 0) {
+    return {
+      peakLDb: -60,
+      peakRDb: -60,
+      rmsLDb: -60,
+      rmsRDb: -60,
+      leftPct: 4,
+      rightPct: 4,
+      correlation: 1,
+    };
+  }
+  let peakL = 0;
+  let peakR = 0;
+  let sumLL = 0;
+  let sumRR = 0;
+  let sumLR = 0;
+  for (let i = 0; i < n; i++) {
+    const l = left[i];
+    const r = right[i];
+    const al = Math.abs(l);
+    const ar = Math.abs(r);
+    if (al > peakL) peakL = al;
+    if (ar > peakR) peakR = ar;
+    sumLL += l * l;
+    sumRR += r * r;
+    sumLR += l * r;
+  }
+  const rmsL = Math.sqrt(sumLL / n);
+  const rmsR = Math.sqrt(sumRR / n);
+  const toDb = (lin: number) => (lin > 1e-5 ? Math.max(-72, Math.min(6, 20 * Math.log10(lin))) : -72);
+  const denom = Math.sqrt(sumLL * sumRR);
+  const correlation = denom > 1e-9 ? Math.max(-1, Math.min(1, sumLR / denom)) : 1;
+  return {
+    peakLDb: toDb(peakL),
+    peakRDb: toDb(peakR),
+    rmsLDb: toDb(rmsL),
+    rmsRDb: toDb(rmsR),
+    leftPct: linearGainToMeterPct(Math.max(peakL * 0.72, rmsL * 1.45)),
+    rightPct: linearGainToMeterPct(Math.max(peakR * 0.72, rmsR * 1.45)),
+    correlation: Number(correlation.toFixed(2)),
+  };
+}
+
+export function computeReverbIrParams(
+  p1DecayPct: number,
+  p3TonePct: number,
+  isPlate: boolean,
+): {
+  seconds: number;
+  decayExp: number;
+  preDelaySec: number;
+  lpfHz: number;
+} {
+  const dNorm = Math.max(0, Math.min(100, Number.isFinite(p1DecayPct) ? p1DecayPct : 50)) / 100;
+  const tNorm = Math.max(0, Math.min(100, Number.isFinite(p3TonePct) ? p3TonePct : 60)) / 100;
+  const seconds = Number((isPlate ? 0.65 + dNorm * 2.15 : 0.9 + dNorm * 3.1).toFixed(2));
+  const decayExp = Number((isPlate ? 3.4 - dNorm * 1.1 : 3.0 - dNorm * 1.0).toFixed(2));
+  const preDelaySec = Number((isPlate ? 0.008 + dNorm * 0.022 : 0.014 + dNorm * 0.036).toFixed(4));
+  const lpfHz = Math.round(2800 + tNorm * 13200);
+  return { seconds, decayExp, preDelaySec, lpfHz };
+}
+
 
 
 

@@ -43,7 +43,7 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
     const telRef = useRef<HTMLDivElement | null>(null);
     const railRef = useRef<HTMLDivElement | null>(null);
     const slotRef = useRef<HTMLDivElement | null>(null);
-    const draggingRef = useRef(false);
+    const draggingRef = useRef<{ lastY: number; val: number } | null>(null);
 
     const setMeterRefs = () => {
       onRegisterMeterRef(ch.id, {
@@ -110,11 +110,11 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
         }
       : undefined;
 
-    const updateFromClientY = (clientY: number) => {
+    const pctFromClientY = (clientY: number) => {
       const rect = trackRef.current?.getBoundingClientRect();
-      if (!rect || !rect.height) return;
+      if (!rect || !rect.height) return valPct;
       const pct = 100 - ((clientY - rect.top) / rect.height) * 100;
-      onFaderChange(ch.id, Math.max(0, Math.min(100, pct)));
+      return Math.max(0, Math.min(100, pct));
     };
 
     return (
@@ -254,15 +254,30 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
               onPointerDown={(e) => {
                 e.preventDefault();
                 e.currentTarget.setPointerCapture(e.pointerId);
-                draggingRef.current = true;
-                updateFromClientY(e.clientY);
+                const next = e.shiftKey ? valPct : pctFromClientY(e.clientY);
+                draggingRef.current = { lastY: e.clientY, val: next };
+                if (!e.shiftKey) onFaderChange(ch.id, next);
               }}
               onPointerMove={(e) => {
-                if (draggingRef.current) updateFromClientY(e.clientY);
+                if (!draggingRef.current) return;
+                if (e.shiftKey) {
+                  const rect = trackRef.current?.getBoundingClientRect();
+                  const h = rect?.height || 140;
+                  const dy = draggingRef.current.lastY - e.clientY;
+                  draggingRef.current.lastY = e.clientY;
+                  const next = Math.max(0, Math.min(100, draggingRef.current.val + (dy / h) * 25));
+                  draggingRef.current.val = next;
+                  onFaderChange(ch.id, next);
+                } else {
+                  const next = pctFromClientY(e.clientY);
+                  draggingRef.current.lastY = e.clientY;
+                  draggingRef.current.val = next;
+                  onFaderChange(ch.id, next);
+                }
               }}
               onPointerUp={(e) => {
                 if (draggingRef.current) {
-                  draggingRef.current = false;
+                  draggingRef.current = null;
                   try {
                     e.currentTarget.releasePointerCapture(e.pointerId);
                   } catch {
@@ -272,22 +287,24 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
               }}
               onWheel={(e) => {
                 e.preventDefault();
+                const step = e.shiftKey ? 0.5 : 2.5;
                 onFaderChange(
                   ch.id,
-                  Math.max(0, Math.min(100, valPct + (e.deltaY < 0 ? 2.5 : -2.5))),
+                  Math.max(0, Math.min(100, valPct + (e.deltaY < 0 ? step : -step))),
                 );
               }}
-              onDoubleClick={() => onFaderChange(ch.id, 82)}
+              onDoubleClick={() => onFaderChange(ch.id, isSof ? 0 : 82)}
               onKeyDown={(e) => {
+                const step = e.shiftKey ? 0.5 : 2.5;
                 if (e.key === 'ArrowUp') {
                   e.preventDefault();
-                  onFaderChange(ch.id, Math.min(100, valPct + 2.5));
+                  onFaderChange(ch.id, Math.min(100, valPct + step));
                 } else if (e.key === 'ArrowDown') {
                   e.preventDefault();
-                  onFaderChange(ch.id, Math.max(0, valPct - 2.5));
+                  onFaderChange(ch.id, Math.max(0, valPct - step));
                 } else if (e.key === 'Home') {
                   e.preventDefault();
-                  onFaderChange(ch.id, 82);
+                  onFaderChange(ch.id, isSof ? 0 : 82);
                 }
               }}
             >

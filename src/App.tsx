@@ -23,6 +23,7 @@ import {
   EqBandKey,
   FullShowPayload,
   FxRackState,
+  FxSlotId,
   FxSlotState,
   GeqState,
   GlobalParams,
@@ -163,14 +164,30 @@ function hydrateChannelList(
 function hydrateFxRackState(saved?: Partial<FxRackState>): FxRackState {
   const def = createInitialFxRackState();
   if (!saved) return def;
+  const legacySavedSlots = saved.slots as Partial<Record<FxSlotId, Partial<FxSlotState>>> | undefined;
+  const wasLegacyXtec = (saved.activeSlot as number | string) === 5 && !legacySavedSlots?.[5];
+  const hydrateSlot = (id: FxSlotId): FxSlotState => ({
+    ...def.slots[id],
+    ...(legacySavedSlots?.[id] || {}),
+    echo: legacySavedSlots?.[id]?.echo || def.slots[id].echo,
+    pluginParams: {
+      ...(def.slots[id].pluginParams || {}),
+      ...(legacySavedSlots?.[id]?.pluginParams || {}),
+    },
+  });
   return {
     ...def,
     ...saved,
+    activeSlot: wasLegacyXtec ? 'XTEC' : (saved.activeSlot ?? def.activeSlot),
     slots: {
-      1: { ...def.slots[1], ...(saved.slots?.[1] || {}), echo: saved.slots?.[1]?.echo || def.slots[1].echo },
-      2: { ...def.slots[2], ...(saved.slots?.[2] || {}), echo: saved.slots?.[2]?.echo || def.slots[2].echo },
-      3: { ...def.slots[3], ...(saved.slots?.[3] || {}), echo: saved.slots?.[3]?.echo || def.slots[3].echo },
-      4: { ...def.slots[4], ...(saved.slots?.[4] || {}), echo: saved.slots?.[4]?.echo || def.slots[4].echo },
+      1: hydrateSlot(1),
+      2: hydrateSlot(2),
+      3: hydrateSlot(3),
+      4: hydrateSlot(4),
+      5: hydrateSlot(5),
+      6: hydrateSlot(6),
+      7: hydrateSlot(7),
+      8: hydrateSlot(8),
     },
   };
 }
@@ -241,6 +258,7 @@ export default function App() {
   const [vocalActivityDetected, setVocalActivityDetected] = useState(false);
   const [isBandSynthPlaying, setIsBandSynthPlaying] = useState(false);
   const [isRecordingWav, setIsRecordingWav] = useState(false);
+  const [activeFilesByCh, setActiveFilesByCh] = useState<Record<number, string>>({});
   const [bpm, setBpm] = useState(124);
   const [savedSceneSlots, setSavedSceneSlots] = useState<number[]>(() => {
     const slots: number[] = [];
@@ -336,6 +354,8 @@ export default function App() {
   const stateRef = useRef({
     channels,
     selectedChId,
+    activeBankLayer,
+    activeLcdPage,
     xtecState,
     fxRackState,
     geqState,
@@ -351,6 +371,8 @@ export default function App() {
   stateRef.current = {
     channels,
     selectedChId,
+    activeBankLayer,
+    activeLcdPage,
     xtecState,
     fxRackState,
     geqState,
@@ -364,10 +386,77 @@ export default function App() {
     ecoCpuMode,
   };
 
-  // Sync audio DSP whenever mixer state changes
+  const prevAudioSyncRef = useRef<{
+    channels: MixerChannel[];
+    xtec: XtecState;
+    fxRack: FxRackState;
+    geq: GeqState;
+    global: GlobalParams;
+    talkback: boolean;
+    monoSum: boolean;
+    licenseActivated: boolean;
+  } | null>(null);
+
+  // Sync audio DSP selectively whenever mixer state changes
   useEffect(() => {
-    if (!audioEngine.ctx) return;
-    audioEngine.updateAllChannels(channels, {
+    if (!audioEngine.ctx) {
+      prevAudioSyncRef.current = null;
+      return;
+    }
+    const prev = prevAudioSyncRef.current;
+    const xtecOrFxChanged =
+      !prev ||
+      prev.xtec !== xtecState ||
+      prev.fxRack !== fxRackState ||
+      prev.monoSum !== monoSumActive ||
+      prev.licenseActivated !== licenseState.activated;
+
+    const prevMasterCh = prev?.channels.find((c) => c.isMaster);
+    const curMasterCh = channels.find((c) => c.isMaster);
+    const masterChanged = !prev || prevMasterCh !== curMasterCh;
+    const busAuxChanged =
+      !prev ||
+      prev.channels.some((pc, idx) => {
+        const cc = channels[idx];
+        return cc && (cc.id === 45 || cc.id === 46 || cc.id === 47 || cc.id === 59) && cc !== pc;
+      });
+
+    audioEngine.updateAllChannels(
+      channels,
+      {
+        xtec: xtecState,
+        fxRack: fxRackState,
+        geq: geqState,
+        global: globalParams,
+        talkback: talkbackActive,
+        monoSum: monoSumActive,
+        licenseActivated: licenseState.activated,
+      },
+      {
+        prevChannels: prev?.channels,
+        forceAllChannels: xtecOrFxChanged,
+        skipMaster:
+          Boolean(prev) &&
+          !masterChanged &&
+          !busAuxChanged &&
+          prev!.geq === geqState &&
+          prev!.global === globalParams &&
+          prev!.talkback === talkbackActive &&
+          prev!.licenseActivated === licenseState.activated,
+        skipWorklet:
+          Boolean(prev) &&
+          !masterChanged &&
+          prev!.monoSum === monoSumActive &&
+          prev!.licenseActivated === licenseState.activated,
+        skipFxRack:
+          Boolean(prev) &&
+          prev!.fxRack === fxRackState &&
+          prev!.licenseActivated === licenseState.activated,
+      },
+    );
+
+    prevAudioSyncRef.current = {
+      channels,
       xtec: xtecState,
       fxRack: fxRackState,
       geq: geqState,
@@ -375,7 +464,7 @@ export default function App() {
       talkback: talkbackActive,
       monoSum: monoSumActive,
       licenseActivated: licenseState.activated,
-    });
+    };
   }, [channels, xtecState, fxRackState, geqState, globalParams, talkbackActive, monoSumActive, licenseState.activated]);
 
   // Body ECO class sync
@@ -388,7 +477,7 @@ export default function App() {
     }
   }, [ecoCpuMode]);
 
-  // Debounced localStorage autosave
+  // Debounced localStorage autosave (1200ms to prevent JSON serialization hitches during active fader drags)
   useEffect(() => {
     const t = setTimeout(() => {
       try {
@@ -418,7 +507,7 @@ export default function App() {
       } catch {
         // ignore quota errors
       }
-    }, 650);
+    }, 1200);
     return () => clearTimeout(t);
   }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, autoFbeActive, autoDucking, proQBands, activeBankLayer, selectedChId, recallScope, selectedAudioDeviceId, usbActiveLabel, autoHotplug, winAudioProfile, winSplitMode]);
 
@@ -438,28 +527,51 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
-  // 60FPS / 15FPS Imperative Meter & Canvas RAF Loop (0 React state churn)
+  // 60FPS / 15FPS Imperative Meter & Canvas RAF Loop (0 React state churn + DOM write cache)
   useEffect(() => {
     let rafId = 0;
     let lastDraw = 0;
     const chLevels = new Map<number, number>();
     const chGrs = new Map<number, number>();
+    const lastDomPct = new Map<number, number>();
+    let lastPreampPct = -1;
+    let lastGatePct = '';
+    let lastDynPct = -1;
+    const emptyGateMap = new Map<number, boolean>();
 
     const loop = (ts: number) => {
       rafId = requestAnimationFrame(loop);
-      const minInterval = stateRef.current.ecoCpuMode ? 66 : 16;
+      const s = stateRef.current;
+      const running = audioEngine.isAudioRunning;
+      const minInterval = s.ecoCpuMode ? 66 : running ? 16 : 50;
       if (ts - lastDraw < minInterval) return;
       lastDraw = ts;
 
-      const s = stateRef.current;
-      const running = audioEngine.isAudioRunning;
-      const tSec = ts / 1000;
+      const tSec = ts * 0.001;
       let maxMasterPct = 6;
+      const pollAllForLcd = s.activeLcdPage === 'UTILITY';
+      let masterUnmuted = false;
+      for (let i = s.channels.length - 1; i >= 0; i--) {
+        if (s.channels[i].isMaster) {
+          masterUnmuted = !s.channels[i].mute;
+          break;
+        }
+      }
 
-      s.channels.forEach((ch) => {
+      for (let idx = 0; idx < s.channels.length; idx++) {
+        const ch = s.channels[idx];
+        const handles = stripMeterRefs.current.get(ch.id);
+        const isNeededForLcd =
+          pollAllForLcd ||
+          ch.id === s.selectedChId ||
+          ch.isMaster ||
+          (s.activeLcdPage === 'EFFECTS' && ch.id >= 33 && ch.id <= 36);
+
+        if (!handles && !isNeededForLcd) continue;
+
         let lvl = 6;
         let gr = 0;
-        const chain = audioEngine.chains.get(ch.id);
+        const chain = running ? audioEngine.chains.get(ch.id) : undefined;
         if (running && chain && !ch.mute) {
           chain.analyser.getByteFrequencyData(chain.fftData);
           let sum = 0;
@@ -471,9 +583,10 @@ export default function App() {
           }
         } else if (running && !ch.mute && ch.kind !== 'input' && ch.kind !== 'fx') {
           lvl = Math.min(92, (ch.fader / 100) * 62 + Math.sin(tSec * 4 + ch.id) * 6);
-        } else if (!ch.mute && ch.id <= 16 && s.channels.some((x) => x.isMaster && !x.mute)) {
-          lvl = 6 + ((ch.fader / 100) * 4 + Math.sin(tSec * 2.1 + ch.id) * 2);
+        } else if (!running && !ch.mute && ch.id <= 16 && masterUnmuted) {
+          lvl = 6 + (ch.fader / 100) * 4;
         }
+
         if (ch.isMaster) {
           if (running && audioEngine.masterAnalyser && !ch.mute) {
             audioEngine.masterAnalyser.getByteFrequencyData(audioEngine.masterFft);
@@ -489,21 +602,32 @@ export default function App() {
         chLevels.set(ch.id, lvl);
         chGrs.set(ch.id, gr);
 
-        const handles = stripMeterRefs.current.get(ch.id);
         if (handles) {
-          const pctStr = `${Math.max(4, Math.min(100, Math.round(lvl)))}%`;
-          if (handles.tel) handles.tel.style.height = pctStr;
-          if (handles.rail) handles.rail.style.height = pctStr;
-          if (handles.slot) handles.slot.style.height = pctStr;
+          const rounded = Math.max(4, Math.min(100, Math.round(lvl)));
+          if (lastDomPct.get(ch.id) !== rounded) {
+            lastDomPct.set(ch.id, rounded);
+            const pctStr = `${rounded}%`;
+            if (handles.tel) handles.tel.style.height = pctStr;
+            if (handles.rail) handles.rail.style.height = pctStr;
+            if (handles.slot) handles.slot.style.height = pctStr;
+          }
         }
-      });
+      }
 
       const rtDyn = running
         ? audioEngine.processRealtimeDynamics(s.channels, ts, {
             autoDucking: s.autoDucking,
             duckDepthDb: 10,
           })
-        : { peakDb: -36, rmsDb: -38.4, gateClosedMap: new Map<number, boolean>(), duckingActive: false };
+        : {
+            peakDb: -36,
+            rmsDb: -38.4,
+            leftPct: 6,
+            rightPct: 6,
+            correlation: 1,
+            gateClosedMap: emptyGateMap,
+            duckingActive: false,
+          };
 
       if (rtDyn.duckingActive !== duckingActiveRef.current) {
         duckingActiveRef.current = rtDyn.duckingActive;
@@ -514,14 +638,21 @@ export default function App() {
       const selGr = chGrs.get(s.selectedChId) ?? 0;
       const selCh = s.channels.find((c) => c.id === s.selectedChId);
       const selGateClosed = rtDyn.gateClosedMap.get(s.selectedChId) ?? false;
-      if (preampMeterRef.current) {
-        preampMeterRef.current.style.height = `${Math.max(6, Math.round(selLvl))}%`;
+
+      const prePct = Math.max(6, Math.round(selLvl));
+      if (preampMeterRef.current && prePct !== lastPreampPct) {
+        lastPreampPct = prePct;
+        preampMeterRef.current.style.height = `${prePct}%`;
       }
-      if (gateGrRef.current) {
-        gateGrRef.current.style.height = selCh?.gateOn && (!running || selGateClosed) ? '72%' : '0%';
+      const gateStr = selCh?.gateOn && (!running || selGateClosed) ? '72%' : '0%';
+      if (gateGrRef.current && gateStr !== lastGatePct) {
+        lastGatePct = gateStr;
+        gateGrRef.current.style.height = gateStr;
       }
-      if (dynGrRef.current) {
-        dynGrRef.current.style.height = `${Math.round(selGr)}%`;
+      const dynPct = Math.round(selGr);
+      if (dynGrRef.current && dynPct !== lastDynPct) {
+        lastDynPct = dynPct;
+        dynGrRef.current.style.height = `${dynPct}%`;
       }
 
       const tpDbNum = running ? Math.max(-60, Math.min(0.5, rtDyn.peakDb)) : -36;
@@ -532,6 +663,9 @@ export default function App() {
         lufsStr: lufsNum.toFixed(1),
         isClip: tpDbNum > -0.3,
         masterLevelPct: maxMasterPct,
+        masterLPct: running ? rtDyn.leftPct : maxMasterPct,
+        masterRPct: running ? rtDyn.rightPct : maxMasterPct,
+        phaseCorr: running ? rtDyn.correlation : 1,
         selectedInPct: Math.min(100, selLvl * 0.92),
         selectedOutPct: selLvl,
         selectedGrPct: selGr,
@@ -780,6 +914,40 @@ export default function App() {
     },
     [sendsOnFaderIdx, updateChannelWithLink, sendOscParam],
   );
+
+  const handleToggleMute = useCallback(
+    (id: number) => {
+      armedMidiTargetRef.current = { chId: id, target: 'mute' };
+      const curCh = stateRef.current.channels.find((c) => c.id === id);
+      if (curCh) {
+        const addr =
+          id === MASTER_CH_ID ? '/main/st/mix/on' : `/ch/${String(id).padStart(2, '0')}/mix/on`;
+        sendOscParam(addr, curCh.mute ? 1 : 0);
+      }
+      updateChannelWithLink(id, (c) => ({ mute: !c.mute }));
+    },
+    [sendOscParam, updateChannelWithLink],
+  );
+
+  const handleToggleSolo = useCallback(
+    (id: number) => {
+      updateChannelWithLink(id, (c) => ({ solo: !c.solo }));
+    },
+    [updateChannelWithLink],
+  );
+
+  const handleClearSolo = useCallback(() => {
+    setChannels((prev) => prev.map((c) => (c.solo ? { ...c, solo: false } : c)));
+    showToast('Đã tắt toàn bộ SOLO');
+  }, [showToast]);
+
+  const handleToggleSof = useCallback((idx: number) => {
+    setSendsOnFaderIdx((cur) => (cur === idx ? null : idx));
+  }, []);
+
+  const handleExitSof = useCallback(() => {
+    setSendsOnFaderIdx(null);
+  }, []);
 
   const handleToggleLink = useCallback((chId: number) => {
     setChannels((prev) => {
@@ -1395,6 +1563,10 @@ export default function App() {
   const handleResetConsole = useCallback(() => {
     audioEngine.stopBandSynth();
     audioEngine.stopTestSignal();
+    for (const chId of Array.from(audioEngine.fileSources.keys())) {
+      audioEngine.stopFileOnChannel(chId);
+    }
+    setActiveFilesByCh({});
     setIsBandSynthPlaying(false);
     setPinkNoiseActive(false);
     setTestSignalMode(null);
@@ -1613,9 +1785,9 @@ export default function App() {
       const syncedMs = Math.max(60, Math.min(1000, Math.round((60000 / nextBpm) * 0.75)));
       setFxRackState((prev) => {
         const nextSlots = { ...prev.slots };
-        ([1, 2, 3, 4] as const).forEach((id) => {
+        ([1, 2, 3, 4, 5, 6, 7, 8] as const).forEach((id) => {
           const sl = nextSlots[id];
-          if (sl.echo?.bpmSync) {
+          if (sl?.echo?.bpmSync) {
             nextSlots[id] = {
               ...sl,
               echo: { ...sl.echo, delayMs: syncedMs },
@@ -1725,6 +1897,9 @@ export default function App() {
       } else if (e.key === 'f' || e.key === 'F') {
         if (!requireLicense('Auto FBE')) return;
         setAutoFbeActive((v) => !v);
+      } else if (e.key === '?') {
+        e.preventDefault();
+        setActiveModal((cur) => (cur === 'shortcuts' ? null : 'shortcuts'));
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1996,9 +2171,10 @@ export default function App() {
           onUploadFileToChannel={(chId, file) => {
             ensureAudio();
             void file.arrayBuffer().then(async (buf) => {
-              const ok = await audioEngine.decodeAndPlayFile(chId, buf);
+              const ok = await audioEngine.decodeAndPlayFile(chId, buf, file.name);
               if (ok) {
                 const target = channels.find((c) => c.id === chId);
+                setActiveFilesByCh((prev) => ({ ...prev, [chId]: file.name }));
                 updateChannelWithLink(chId, () => ({ inputSource: 'FILE' }));
                 showToast(`Đang phát loop file "${file.name}" trên ${target?.code || `CH${chId}`}`);
               }
@@ -2064,7 +2240,7 @@ export default function App() {
             }));
           }}
           onUpdateFxSlot={(
-            slot: 1 | 2 | 3 | 4,
+            slot: FxSlotId,
             patch: Partial<FxSlotState> | ((prev: FxSlotState) => Partial<FxSlotState>),
           ) => {
             if (!requireLicense('Effects')) return;
@@ -2193,8 +2369,9 @@ export default function App() {
           onUploadAudioFile={(file) => {
             ensureAudio();
             void file.arrayBuffer().then(async (buf) => {
-              const ok = await audioEngine.decodeAndPlayFile(selectedChId, buf);
+              const ok = await audioEngine.decodeAndPlayFile(selectedChId, buf, file.name);
               if (ok) {
+                setActiveFilesByCh((prev) => ({ ...prev, [selectedChId]: file.name }));
                 updateChannelWithLink(selectedChId, () => ({ inputSource: 'FILE' }));
                 showToast(`Đang phát loop file "${file.name}" trên ${selectedChannel.code}`);
               }
@@ -2316,6 +2493,18 @@ export default function App() {
             });
           }}
           onClearPacketLogs={() => setHwState((p) => ({ ...p, packetLogs: [] }))}
+          activeFileName={activeFilesByCh[selectedChId] || null}
+          onStopAudioFile={(chId) => {
+            if (audioEngine.stopFileOnChannel(chId)) {
+              setActiveFilesByCh((prev) => {
+                const next = { ...prev };
+                delete next[chId];
+                return next;
+              });
+              showToast(`Đã dừng phát file trên CH${chId}`);
+            }
+          }}
+          onOpenShortcutsModal={() => setActiveModal('shortcuts')}
         />
       </div>
 
@@ -2330,25 +2519,13 @@ export default function App() {
         muteGroups={muteGroups}
         onSelectBankLayer={setActiveBankLayer}
         onSelectChannel={setSelectedChId}
-        onToggleMute={(id) => {
-          armedMidiTargetRef.current = { chId: id, target: 'mute' };
-          const curCh = channels.find((c) => c.id === id);
-          if (curCh) {
-            const addr =
-              id === MASTER_CH_ID ? '/main/st/mix/on' : `/ch/${String(id).padStart(2, '0')}/mix/on`;
-            sendOscParam(addr, curCh.mute ? 1 : 0);
-          }
-          updateChannelWithLink(id, (c) => ({ mute: !c.mute }));
-        }}
-        onToggleSolo={(id) => updateChannelWithLink(id, (c) => ({ solo: !c.solo }))}
-        onClearSolo={() => {
-          setChannels((prev) => prev.map((c) => ({ ...c, solo: false })));
-          showToast('Đã tắt toàn bộ SOLO');
-        }}
+        onToggleMute={handleToggleMute}
+        onToggleSolo={handleToggleSolo}
+        onClearSolo={handleClearSolo}
         onToggleLink={handleToggleLink}
         onFaderChange={handleFaderChange}
-        onToggleSof={(idx) => setSendsOnFaderIdx((cur) => (cur === idx ? null : idx))}
-        onExitSof={() => setSendsOnFaderIdx(null)}
+        onToggleSof={handleToggleSof}
+        onExitSof={handleExitSof}
         onSaveCurrentScene={handleSaveCurrentScene}
         onLoadScene={handleLoadScene}
         onToggleMuteGroup={handleToggleMuteGroup}

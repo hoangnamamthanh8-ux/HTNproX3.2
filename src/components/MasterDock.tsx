@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { BANK_LAYERS, SOF_LABELS } from '../data/consolePresets';
 import { BankLayerId, MixerChannel } from '../types/mixer';
 import { getActiveBankLayout, getLinkPartner } from '../utils/dspMath';
@@ -27,7 +27,7 @@ interface MasterDockProps {
   onRegisterMeterRef: (chId: number, handles: StripMeterHandles | null) => void;
 }
 
-export const MasterDock: React.FC<MasterDockProps> = ({
+export const MasterDock: React.FC<MasterDockProps> = React.memo(({
   channels,
   activeBankLayer,
   selectedChId,
@@ -49,11 +49,23 @@ export const MasterDock: React.FC<MasterDockProps> = ({
   onToggleMuteGroup,
   onRegisterMeterRef,
 }) => {
-  const bank = getActiveBankLayout(channels, activeBankLayer);
-  const rightChannels = channels.filter((c) => c.id >= 33 && c.id <= 36);
-  const masterChannel = channels.find((c) => c.isMaster) || channels[channels.length - 1];
+  const bank = useMemo(
+    () => getActiveBankLayout(channels, activeBankLayer),
+    [channels, activeBankLayer],
+  );
+  const rightChannels = useMemo(
+    () => channels.filter((c) => c.id >= 33 && c.id <= 36),
+    [channels],
+  );
+  const masterChannel = useMemo(
+    () => channels.find((c) => c.isMaster) || channels[channels.length - 1],
+    [channels],
+  );
   const is12Fx = activeBankLayer === '1-12fx';
-  const soloCount = channels.filter((c) => c.solo).length;
+  const soloCount = useMemo(
+    () => channels.reduce((cnt, c) => (c.solo ? cnt + 1 : cnt), 0),
+    [channels],
+  );
 
   const renderStrip = (ch: MixerChannel) => (
     <FaderStrip
@@ -238,4 +250,4 @@ export const MasterDock: React.FC<MasterDockProps> = ({
       </div>
     </section>
   );
-};
+});

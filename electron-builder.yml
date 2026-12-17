@@ -1,5 +1,3 @@
-
-cat << 'EOF' > electron-builder.yml
 appId: com.htnprox.x32console
 productName: HTNproX X32
 copyright: Copyright © 2026 HTNproX Audio
@@ -92,5 +90,6 @@ dmg:
       type: link
       path: /Applications
   artifactName: ${productName}-${version}-mac-${arch}.${ext}
-EOF
-npx electron-builder --mac dmg
+
+zip:
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ATT_SELS,
   AUTO_FX_9_MODES,
@@ -7,19 +7,35 @@ import {
   FX_ROUTE_MODES,
   HI_FREQS,
   LO_FREQS,
+  MASTER_CH_ID,
+  X32_PLUGIN_CATALOG,
 } from '../../data/consolePresets';
 import {
   AutoFxModePreset,
   EchoParams,
+  FxActiveSlot,
   FxProcMode,
   FxRackState,
   FxRouteMode,
+  FxSlotId,
   FxSlotState,
   MixerChannel,
+  X32FaceplateTheme,
+  X32PluginCategory,
+  X32PluginDef,
   XtecSideState,
   XtecState,
 } from '../../types/mixer';
-import { clampEchoParams, formatFxRouteBadge, parseAutoFxEchoParams } from '../../utils/dspMath';
+import {
+  clampEchoParams,
+  computeX32PluginCurve,
+  formatFxRouteBadge,
+  getDefaultPluginParams,
+  isDelayPluginEngine,
+  mergePluginParams,
+  parseAutoFxEchoParams,
+  resolveX32PluginDef,
+} from '../../utils/dspMath';
 import { RotaryKnob } from '../Knob';
 import { LcdLockedOverlay } from '../LcdLockedOverlay';
 import { MeterTickPayload } from './MetersHomeView';
@@ -33,10 +49,10 @@ interface EffectsViewProps {
   licenseActivated: boolean;
   licenseSerial: string;
   onOpenLicenseModal: () => void;
-  onSelectSlot: (slot: 1 | 2 | 3 | 4 | 5) => void;
-  onToggleSlotPower: (slot: 1 | 2 | 3 | 4) => void;
+  onSelectSlot: (slot: FxActiveSlot) => void;
+  onToggleSlotPower: (slot: FxSlotId) => void;
   onUpdateSlot: (
-    slot: 1 | 2 | 3 | 4,
+    slot: FxSlotId,
     patch: Partial<FxSlotState> | ((prev: FxSlotState) => Partial<FxSlotState>),
   ) => void;
   onSelectVocalPreset: (preset: 'pop' | 'bolero' | 'live') => void;
@@ -54,6 +70,80 @@ const PROC_BADGE_MAP: Record<FxProcMode, string> = {
   DUAL_MONO: 'DUAL',
   PARALLEL: 'PAR',
 };
+
+const PLUGIN_CATEGORY_TABS: { id: 'ALL' | X32PluginCategory; label: string }[] = [
+  { id: 'ALL', label: 'Tất cả (23)' },
+  { id: 'REVERB', label: 'Reverb' },
+  { id: 'DELAY', label: 'Delay / Echo' },
+  { id: 'MODULATION', label: 'Mod / Pitch' },
+  { id: 'DYNAMICS', label: 'Comp / Limiter' },
+  { id: 'EQ_ENHANCER', label: 'EQ / Exciter' },
+];
+
+const FACEPLATE_STYLE: Record<
+  X32FaceplateTheme,
+  { shell: string; accent: string; stroke: string; fill: string }
+> = {
+  'emerald-rev': {
+    shell: 'bg-gradient-to-b from-[#0a1c19] via-[#071312] to-[#050b0b] border-emerald-700/60',
+    accent: 'text-emerald-300',
+    stroke: '#34d399',
+    fill: 'rgba(52, 211, 153, 0.2)',
+  },
+  'amber-delay': {
+    shell: 'bg-gradient-to-b from-[#1b1408] via-[#120d06] to-[#080705] border-amber-600/60',
+    accent: 'text-amber-300',
+    stroke: '#f59e0b',
+    fill: 'rgba(245, 158, 11, 0.2)',
+  },
+  'violet-mod': {
+    shell: 'bg-gradient-to-b from-[#151026] via-[#0e0b1a] to-[#07060d] border-purple-600/60',
+    accent: 'text-purple-300',
+    stroke: '#a855f7',
+    fill: 'rgba(168, 85, 247, 0.22)',
+  },
+  'gunmetal-76': {
+    shell: 'bg-gradient-to-b from-[#1a1f28] via-[#11151c] to-[#080b0f] border-slate-600/70',
+    accent: 'text-sky-300',
+    stroke: '#38bdf8',
+    fill: 'rgba(56, 189, 248, 0.18)',
+  },
+  'tube-fair': {
+    shell: 'bg-gradient-to-b from-[#211812] via-[#16100c] to-[#0a0806] border-orange-700/60',
+    accent: 'text-orange-300',
+    stroke: '#fb923c',
+    fill: 'rgba(251, 146, 60, 0.2)',
+  },
+  'opto-la2a': {
+    shell: 'bg-gradient-to-b from-[#1e2228] via-[#14171c] to-[#0a0c10] border-slate-500/60',
+    accent: 'text-amber-200',
+    stroke: '#fbbf24',
+    fill: 'rgba(251, 191, 36, 0.18)',
+  },
+  'cobalt-xtec': {
+    shell: 'bg-gradient-to-b from-[#0d2238] via-[#091828] to-[#050d18] border-sky-600/70',
+    accent: 'text-cyan-300',
+    stroke: '#22d3ee',
+    fill: 'rgba(34, 211, 238, 0.2)',
+  },
+  'ruby-exciter': {
+    shell: 'bg-gradient-to-b from-[#240e14] via-[#17090e] to-[#0b0508] border-rose-600/60',
+    accent: 'text-rose-300',
+    stroke: '#f43f5e',
+    fill: 'rgba(244, 63, 94, 0.2)',
+  },
+  'gold-combinator': {
+    shell: 'bg-gradient-to-b from-[#1d190b] via-[#131107] to-[#090804] border-yellow-600/60',
+    accent: 'text-yellow-300',
+    stroke: '#eab308',
+    fill: 'rgba(234, 179, 8, 0.2)',
+  },
+};
+
+function formatParamValue(val: number, unit: string, step: number): string {
+  const numStr = step < 1 ? val.toFixed(step <= 0.1 ? 1 : 2) : String(Math.round(val));
+  return unit ? `${numStr}${unit}` : numStr;
+}
 
 export const EffectsView: React.FC<EffectsViewProps> = ({
   channels,
@@ -75,40 +165,95 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   onUpdateXtecSide,
   registerTick,
 }) => {
-  const [show9Modes, setShow9Modes] = useState(false);
-  const [targetFxFor9, setTargetFxFor9] = useState<1 | 2 | 3 | 4>(
-    fxRack.activeSlot === 5 ? 1 : fxRack.activeSlot,
+  const [drawerMode, setDrawerMode] = useState<'NONE' | 'NINE_MODES' | 'PLUGIN_RACK'>('NONE');
+  const [pluginCatFilter, setPluginCatFilter] = useState<'ALL' | X32PluginCategory>('ALL');
+  const [targetFxFor9, setTargetFxFor9] = useState<FxSlotId>(
+    fxRack.activeSlot === 'XTEC' ? 1 : fxRack.activeSlot,
   );
-  const meterRefs = useRef<Record<number, { inEl: HTMLDivElement | null; outEl: HTMLDivElement | null }>>({});
+  const meterRefs = useRef<
+    Record<number, { inEl: HTMLDivElement | null; outEl: HTMLDivElement | null }>
+  >({});
+
   const targetOptions = channels.filter((c) => c.kind === 'input' && c.id <= 16);
   const vocalTarget = targetOptions.some((c) => c.id === selectedChId) ? selectedChId : 8;
   const xSide = xtec[xtec.activeSide];
 
   useEffect(() => {
+    const lastIn = [0, 0, 0, 0, 0, 0, 0, 0];
+    const lastOut = [0, 0, 0, 0, 0, 0, 0, 0];
     registerTick((info) => {
-      [1, 2, 3, 4].forEach((slotIdx) => {
-        const chId = 32 + slotIdx;
-        const lvl = info.chLevels.get(chId) ?? 12;
+      for (let i = 0; i < 8; i++) {
+        const slotIdx = i + 1;
+        // FX1-FX4 map to channels 33-36; FX5-FX8 track master / insert target energy
+        const mappedChId = slotIdx <= 4 ? 32 + slotIdx : MASTER_CH_ID;
+        const baseLvl = info.chLevels.get(mappedChId) ?? 12;
+        const lvl = slotIdx <= 4 ? baseLvl : Math.max(8, Math.round(baseLvl * (0.82 + i * 0.03)));
+        const inPct = Math.max(6, Math.round(lvl * 0.9));
+        const outPct = Math.max(6, Math.round(lvl));
         const m = meterRefs.current[slotIdx];
-        if (m?.inEl) m.inEl.style.height = `${Math.max(6, Math.round(lvl * 0.9))}%`;
-        if (m?.outEl) m.outEl.style.height = `${Math.max(6, Math.round(lvl))}%`;
-      });
+        if (m?.inEl && lastIn[i] !== inPct) {
+          lastIn[i] = inPct;
+          m.inEl.style.height = `${inPct}%`;
+        }
+        if (m?.outEl && lastOut[i] !== outPct) {
+          lastOut[i] = outPct;
+          m.outEl.style.height = `${outPct}%`;
+        }
+      }
     });
     return () => registerTick(null);
   }, [registerTick]);
 
   const activeSlot = fxRack.activeSlot;
-  const slotObj = activeSlot !== 5 ? fxRack.slots[activeSlot] : null;
+  const slotObj = activeSlot !== 'XTEC' ? fxRack.slots[activeSlot] : null;
+  const activePluginDef: X32PluginDef | null = useMemo(
+    () => (slotObj ? resolveX32PluginDef(X32_PLUGIN_CATALOG, slotObj.engine) : null),
+    [slotObj],
+  );
+  const activePluginParams = useMemo(
+    () => (activePluginDef && slotObj ? mergePluginParams(activePluginDef, slotObj.pluginParams) : {}),
+    [activePluginDef, slotObj],
+  );
+  const activeCurvePts = useMemo(
+    () => (activePluginDef ? computeX32PluginCurve(activePluginDef, activePluginParams, 36) : []),
+    [activePluginDef, activePluginParams],
+  );
 
+  const targetSlotForRack: FxSlotId = activeSlot === 'XTEC' ? 5 : activeSlot;
   const active9ModeId = fxRack.slots[targetFxFor9]?.presetModeId ?? 1;
   const selected9Mode =
     AUTO_FX_9_MODES.find((m) => m.id === active9ModeId) || AUTO_FX_9_MODES[0];
 
-  const handleApply9ModeToSlot = (slotId: 1 | 2 | 3 | 4, mode: AutoFxModePreset) => {
+  const handleLoadX32Plugin = (slotId: FxSlotId, plugin: X32PluginDef) => {
     if (!licenseActivated) {
       onOpenLicenseModal();
       return;
     }
+    const defaults = getDefaultPluginParams(plugin);
+    const nextRouteMode: FxRouteMode =
+      plugin.isInsertPreferred && slotId >= 5 ? 'INSERT_CH' : slotId >= 5 ? 'INSERT_CH' : 'SEND_RETURN';
+    const nextInsertTarget =
+      plugin.isInsertPreferred ? fxRack.slots[slotId]?.insertTargetChId || MASTER_CH_ID : undefined;
+    onUpdateSlot(slotId, {
+      power: true,
+      engine: plugin.name,
+      routeMode: nextRouteMode,
+      insertTargetChId: nextInsertTarget,
+      route: formatFxRouteBadge(slotId, nextRouteMode, nextInsertTarget),
+      pluginParams: defaults,
+      title: `${plugin.name.toUpperCase()} • ${plugin.hardwareModel.toUpperCase()}`,
+      sub: plugin.summary,
+    });
+    onSelectSlot(slotId);
+    setDrawerMode('NONE');
+  };
+
+  const handleApply9ModeToSlot = (slotId: FxSlotId, mode: AutoFxModePreset) => {
+    if (!licenseActivated) {
+      onOpenLicenseModal();
+      return;
+    }
+    const resolved = resolveX32PluginDef(X32_PLUGIN_CATALOG, mode.recommendedEngine);
     onUpdateSlot(slotId, {
       power: true,
       presetModeId: mode.id,
@@ -116,13 +261,14 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
       p1: mode.p1,
       p2: mode.p2,
       p3: mode.p3,
+      pluginParams: getDefaultPluginParams(resolved),
       echo: parseAutoFxEchoParams(mode),
       title: `MODE ${mode.id}: ${mode.name.toUpperCase()} • FX${slotId}`,
       sub: mode.desc,
     });
   };
 
-  const updateSlotEcho = (slotId: 1 | 2 | 3 | 4, patch: Partial<EchoParams>) => {
+  const updateSlotEcho = (slotId: FxSlotId, patch: Partial<EchoParams>) => {
     if (!licenseActivated) {
       onOpenLicenseModal();
       return;
@@ -141,129 +287,216 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
     });
   };
 
+  const updatePluginParam = (slotId: FxSlotId, paramKey: string, val: number) => {
+    if (!licenseActivated) {
+      onOpenLicenseModal();
+      return;
+    }
+    onUpdateSlot(slotId, (cur) => {
+      const def = resolveX32PluginDef(X32_PLUGIN_CATALOG, cur.engine);
+      const nextParams = { ...mergePluginParams(def, cur.pluginParams), [paramKey]: val };
+      const firstP = def.params[0];
+      const secondP = def.params[1];
+      const normP1 = firstP ? Math.round(((nextParams[firstP.key] - firstP.min) / Math.max(0.001, firstP.max - firstP.min)) * 100) : cur.p1;
+      const normP2 = secondP ? Math.round(((nextParams[secondP.key] - secondP.min) / Math.max(0.001, secondP.max - secondP.min)) * 100) : cur.p2;
+      return {
+        pluginParams: nextParams,
+        p1: Math.max(0, Math.min(100, normP1)),
+        p2: Math.max(0, Math.min(100, normP2)),
+      };
+    });
+  };
+
+  const renderSlotCard = (slotId: FxSlotId) => {
+    const s = fxRack.slots[slotId];
+    if (!s) return null;
+    const isSel = activeSlot === slotId && drawerMode === 'NONE';
+    const procMode = s.procMode || 'INDEPENDENT';
+    const routeMode = s.routeMode || (slotId >= 5 ? 'INSERT_CH' : 'SEND_RETURN');
+    const shortEng = s.engine
+      .replace(/^X32\s+/i, '')
+      .replace(/^XR12\s+/i, '')
+      .trim();
+
+    return (
+      <div
+        key={slotId}
+        className={`rounded border p-1 flex flex-col justify-between gap-0.5 ${
+          isSel
+            ? 'bg-slate-800/90 border-amber-400'
+            : slotId >= 5
+              ? 'bg-[#090e19] border-slate-800'
+              : 'bg-[#080c14] border-slate-800'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              onSelectSlot(slotId);
+              setTargetFxFor9(slotId);
+              setDrawerMode('NONE');
+            }}
+            aria-pressed={isSel}
+            className="text-left text-[7.5px] font-extrabold text-sky-300 truncate flex-1 cursor-pointer"
+          >
+            FX{slotId} {shortEng}
+          </button>
+          <button
+            type="button"
+            onClick={() => onToggleSlotPower(slotId)}
+            aria-pressed={s.power}
+            className={`px-1 rounded text-[6.5px] font-extrabold cursor-pointer ${
+              s.power ? 'bg-emerald-500 text-black' : 'bg-slate-800 text-slate-400'
+            }`}
+          >
+            {s.power ? 'ON' : 'OFF'}
+          </button>
+        </div>
+        <div className="flex items-end justify-between gap-1 h-5">
+          <div className="flex gap-0.5 h-full items-end">
+            <div className="w-1 h-full bg-black rounded-sm overflow-hidden flex flex-col justify-end">
+              <div
+                ref={(el) => {
+                  meterRefs.current[slotId] = {
+                    inEl: el,
+                    outEl: meterRefs.current[slotId]?.outEl || null,
+                  };
+                }}
+                className="w-full bg-emerald-400"
+                style={{ height: '14%' }}
+              />
+            </div>
+            <div className="w-1 h-full bg-black rounded-sm overflow-hidden flex flex-col justify-end">
+              <div
+                ref={(el) => {
+                  meterRefs.current[slotId] = {
+                    inEl: meterRefs.current[slotId]?.inEl || null,
+                    outEl: el,
+                  };
+                }}
+                className="w-full bg-sky-400"
+                style={{ height: '16%' }}
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onSelectSlot(slotId);
+              setTargetFxFor9(slotId);
+              setDrawerMode('NONE');
+            }}
+            className="text-[6.5px] font-mono-tech text-slate-300 hover:text-white truncate text-right cursor-pointer flex flex-col items-end leading-tight"
+          >
+            <span className="text-amber-300 font-bold">
+              {PROC_BADGE_MAP[procMode]} · {slotId === 6 || s.engine.includes('Ultimo') ? s.ratio : `${Math.round(s.p1)}/${Math.round(s.p2)}%`}
+            </span>
+            <span className="truncate max-w-full text-slate-400">
+              {formatFxRouteBadge(slotId, routeMode, s.insertTargetChId)}
+            </span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const filteredCatalog = useMemo(() => {
+    if (pluginCatFilter === 'ALL') return X32_PLUGIN_CATALOG;
+    return X32_PLUGIN_CATALOG.filter((p) => p.category === pluginCatFilter);
+  }, [pluginCatFilter]);
+
+  const categorizedSelectGroups = useMemo(
+    () => [
+      { label: 'X32 Compact · Reverb', items: X32_PLUGIN_CATALOG.filter((p) => p.category === 'REVERB') },
+      { label: 'X32 Compact · Delay & Echo', items: X32_PLUGIN_CATALOG.filter((p) => p.category === 'DELAY') },
+      { label: 'X32 Compact · Modulation & Pitch', items: X32_PLUGIN_CATALOG.filter((p) => p.category === 'MODULATION') },
+      { label: 'X32 Compact · Dynamics & Limiter', items: X32_PLUGIN_CATALOG.filter((p) => p.category === 'DYNAMICS') },
+      { label: 'X32 Compact · EQ & Enhancers', items: X32_PLUGIN_CATALOG.filter((p) => p.category === 'EQ_ENHANCER') },
+      {
+        label: 'XR12 Legacy Engines',
+        items: FX_ENGINE_OPTIONS.filter((e) => e.startsWith('XR12')).map((name) => ({ id: name, name })),
+      },
+    ],
+    [],
+  );
+
   return (
     <div className="relative flex-1 min-h-0 flex flex-col gap-1.5 overflow-y-auto pr-0.5">
       {!licenseActivated && (
         <LcdLockedOverlay
-          title="Effects Rack FX1–FX4, Xtec EQ1 & 9 Mode Pro"
-          subtitle="Kho hiệu ứng XR12 FX1–FX4, 9 chế độ Echo/Reverb Pro, Dual Xtec EQ1 và Chuỗi Vocal 11 tầng yêu cầu kích hoạt Key Offline."
+          title="X32 Compact Plugin Rack FX1–FX8, Xtec EQ1 & 9 Mode Pro"
+          subtitle="Bộ 23 plugin Mixer X32 Compact (FX1–FX8), 9 chế độ Echo/Reverb Pro, Dual Xtec EQ1 và Chuỗi Vocal 11 tầng yêu cầu kích hoạt Key Offline."
           serial={licenseSerial}
           onUnlockClick={onOpenLicenseModal}
         />
       )}
-      {/* Top 4 XR12 FX Cards + Rack 5 Xtec Card */}
-      <div className="grid grid-cols-5 gap-1 shrink-0">
-        {([1, 2, 3, 4] as const).map((slotId) => {
-          const s = fxRack.slots[slotId];
-          const isSel = activeSlot === slotId;
-          const procMode = s.procMode || 'INDEPENDENT';
-          const routeMode = s.routeMode || 'SEND_RETURN';
-          const modeInfo = AUTO_FX_9_MODES.find((m) => m.id === s.presetModeId);
-          return (
-            <div
-              key={slotId}
-              className={`rounded border p-1 flex flex-col justify-between gap-1 ${isSel ? 'bg-slate-800/80 border-amber-400' : 'bg-[#080c14] border-slate-800'}`}
-            >
-              <div className="flex items-center justify-between gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectSlot(slotId);
-                    setTargetFxFor9(slotId);
-                    setShow9Modes(false);
-                  }}
-                  aria-pressed={isSel}
-                  className="text-left text-[8px] font-extrabold text-sky-300 truncate flex-1 cursor-pointer"
-                >
-                  FX{slotId} {modeInfo ? `M${modeInfo.id}:${modeInfo.name}` : s.engine.replace('XR12 ', '')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleSlotPower(slotId)}
-                  aria-pressed={s.power}
-                  className={`px-1 rounded text-[6.5px] font-extrabold ${s.power ? 'bg-emerald-500 text-black' : 'bg-slate-800 text-slate-400'}`}
-                >
-                  {s.power ? 'ON' : 'OFF'}
-                </button>
-              </div>
-              <div className="flex items-end justify-between gap-1 h-7">
-                <div className="flex gap-0.5 h-full items-end">
-                  <div className="w-1.5 h-full bg-black rounded-sm overflow-hidden flex flex-col justify-end">
-                    <div
-                      ref={(el) => {
-                        meterRefs.current[slotId] = {
-                          inEl: el,
-                          outEl: meterRefs.current[slotId]?.outEl || null,
-                        };
-                      }}
-                      className="w-full bg-emerald-400"
-                      style={{ height: '14%' }}
-                    />
-                  </div>
-                  <div className="w-1.5 h-full bg-black rounded-sm overflow-hidden flex flex-col justify-end">
-                    <div
-                      ref={(el) => {
-                        meterRefs.current[slotId] = {
-                          inEl: meterRefs.current[slotId]?.inEl || null,
-                          outEl: el,
-                        };
-                      }}
-                      className="w-full bg-sky-400"
-                      style={{ height: '16%' }}
-                    />
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectSlot(slotId);
-                    setTargetFxFor9(slotId);
-                    setShow9Modes(false);
-                  }}
-                  className="text-[7px] font-mono-tech text-slate-300 hover:text-white truncate text-right cursor-pointer flex flex-col items-end"
-                >
-                  <span className="text-amber-300 font-bold">
-                    {PROC_BADGE_MAP[procMode]} • {slotId === 1 ? s.ratio : `${Math.round(s.p1)}/${Math.round(s.p2)}%`}
-                  </span>
-                  <span className="truncate max-w-full text-slate-400">
-                    {formatFxRouteBadge(slotId, routeMode)}
-                  </span>
-                </button>
-              </div>
-            </div>
-          );
-        })}
 
-        {/* Rack 5: Dual Xtec EQ1 */}
+      {/* Top 8-Slot X32 Compact FX Rack (FX1-FX4 Send/Ret + FX5-FX8 Insert) + XTEC Card */}
+      <div className="grid grid-cols-5 gap-1 shrink-0">
+        {([1, 2, 3, 4] as const).map(renderSlotCard)}
+
+        {/* Dual Xtec EQ1 Quick Card */}
         <button
           type="button"
           onClick={() => {
-            onSelectSlot(5);
-            setShow9Modes(false);
+            onSelectSlot('XTEC');
+            setDrawerMode('NONE');
           }}
-          aria-pressed={activeSlot === 5 && !show9Modes}
-          className={`rounded border p-1 flex flex-col justify-between text-left ${activeSlot === 5 && !show9Modes ? 'bg-sky-900/50 border-sky-400' : 'bg-[#081526] border-sky-900'}`}
+          aria-pressed={activeSlot === 'XTEC' && drawerMode === 'NONE'}
+          className={`rounded border p-1 flex flex-col justify-between text-left cursor-pointer ${
+            activeSlot === 'XTEC' && drawerMode === 'NONE'
+              ? 'bg-sky-900/55 border-sky-400'
+              : 'bg-[#081526] border-sky-900'
+          }`}
         >
           <div className="flex items-center justify-between w-full">
-            <span className="text-[8px] font-extrabold text-sky-300">RACK 5 • XTEC</span>
+            <span className="text-[7.5px] font-extrabold text-sky-300">TUBE XTEC</span>
             <span
-              className={`px-1 rounded text-[6.5px] font-extrabold ${xtec.active ? 'bg-emerald-500 text-black' : 'bg-slate-800 text-slate-400'}`}
+              className={`px-1 rounded text-[6.5px] font-extrabold ${
+                xtec.active ? 'bg-emerald-500 text-black' : 'bg-slate-800 text-slate-400'
+              }`}
             >
               {xtec.active ? 'IN' : 'BYP'}
             </span>
           </div>
-          <div className="text-[8px] font-extrabold text-white">Dual Xtec EQ1</div>
-          <div className="text-[6.5px] font-mono-tech text-sky-200">
-            SIDE {xtec.activeSide} • {xtec.transformer ? 'TRAFO' : 'CLEAN'}
+          <div className="text-[8px] font-extrabold text-white truncate">Dual Xtec EQ1</div>
+          <div className="text-[6.5px] font-mono-tech text-sky-200 truncate">
+            SIDE {xtec.activeSide} · {xtec.transformer ? 'TRAFO' : 'CLEAN'}
+          </div>
+        </button>
+
+        {([5, 6, 7, 8] as const).map(renderSlotCard)}
+
+        {/* X32 Plugin Catalog Toggle Card */}
+        <button
+          type="button"
+          onClick={() =>
+            setDrawerMode((m) => (m === 'PLUGIN_RACK' ? 'NONE' : 'PLUGIN_RACK'))
+          }
+          aria-pressed={drawerMode === 'PLUGIN_RACK'}
+          className={`rounded border p-1 flex flex-col justify-between text-left cursor-pointer ${
+            drawerMode === 'PLUGIN_RACK'
+              ? 'bg-amber-900/45 border-amber-400'
+              : 'bg-[#111724] border-slate-700 hover:border-amber-400/60'
+          }`}
+        >
+          <div className="flex items-center justify-between w-full">
+            <span className="text-[7.5px] font-extrabold text-amber-300">X32 COMPACT</span>
+            <span className="text-[6.5px] font-mono-tech font-bold text-slate-300">23 FX</span>
+          </div>
+          <div className="text-[8px] font-extrabold text-white truncate">Kho Plugin FX</div>
+          <div className="text-[6.5px] text-slate-300 truncate">
+            {drawerMode === 'PLUGIN_RACK' ? 'Đang mở danh sách' : 'Chon plugin FX1–FX8'}
           </div>
         </button>
       </div>
 
-      {/* Quick Bar: Toggle between Slot Inspector & 9-Mode Effect Selector (Ảnh 2) */}
+      {/* Quick Bar: 9 Auto Effects + X32 Plugin Suite Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 bg-[#080c14] border border-slate-800 rounded px-2 py-1 shrink-0">
-        <div className="flex items-center gap-1.5">
-          <span className="text-[8px] font-extrabold text-amber-300 uppercase">
-            9 Bộ Effects Tự Động (FX1–FX4):
+        <div className="flex items-center gap-1">
+          <span className="text-[7.5px] font-extrabold text-amber-300 whitespace-nowrap shrink-0">
+            9 Mode Tự Động:
           </span>
           {([1, 2, 3, 4] as const).map((sId) => {
             const mId = fxRack.slots[sId]?.presetModeId ?? 1;
@@ -275,28 +508,141 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                 onClick={() => {
                   setTargetFxFor9(sId);
                   onSelectSlot(sId);
-                  setShow9Modes(true);
+                  setDrawerMode('NINE_MODES');
                 }}
-                aria-pressed={show9Modes && isTarget}
-                className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold ${show9Modes && isTarget ? 'active-orange' : ''}`}
+                aria-pressed={drawerMode === 'NINE_MODES' && isTarget}
+                className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold whitespace-nowrap shrink-0 ${
+                  drawerMode === 'NINE_MODES' && isTarget ? 'active-orange' : ''
+                }`}
               >
                 FX{sId}: M{mId}
               </button>
             );
           })}
         </div>
-        <button
-          type="button"
-          onClick={() => setShow9Modes((v) => !v)}
-          aria-pressed={show9Modes}
-          className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold ${show9Modes ? 'active-blue' : 'text-emerald-300'}`}
-        >
-          {show9Modes ? '🎛 Đóng bảng 9 Mode' : '✨ Mở 9 Bộ Effects (Ảnh 2)'}
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() =>
+              setDrawerMode((m) => (m === 'PLUGIN_RACK' ? 'NONE' : 'PLUGIN_RACK'))
+            }
+            aria-pressed={drawerMode === 'PLUGIN_RACK'}
+            className={`hw-btn px-2 py-0.5 rounded text-[7px] font-extrabold whitespace-nowrap shrink-0 ${
+              drawerMode === 'PLUGIN_RACK' ? 'active-orange' : 'text-amber-300'
+            }`}
+          >
+            {drawerMode === 'PLUGIN_RACK' ? 'Đóng Kho Plugin' : 'Bộ Plugin X32 Compact'}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setDrawerMode((m) => (m === 'NINE_MODES' ? 'NONE' : 'NINE_MODES'))
+            }
+            aria-pressed={drawerMode === 'NINE_MODES'}
+            className={`hw-btn px-2 py-0.5 rounded text-[7px] font-extrabold whitespace-nowrap shrink-0 ${
+              drawerMode === 'NINE_MODES' ? 'active-blue' : 'text-emerald-300'
+            }`}
+          >
+            {drawerMode === 'NINE_MODES' ? 'Đóng 9 Mode' : 'Mở 9 Bộ Effects'}
+          </button>
+        </div>
       </div>
 
-      {/* 9-Mode Auto Effect Matrix (Image 2) */}
-      {show9Modes ? (
+      {/* X32 COMPACT PLUGIN RACK BROWSER */}
+      {drawerMode === 'PLUGIN_RACK' ? (
+        <div className="bg-[#0b0e14] border border-slate-700 rounded-md p-2 flex flex-col gap-1.5 flex-1 min-h-0 overflow-y-auto">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 pb-1">
+            <div>
+              <div className="text-[9.5px] font-extrabold text-white">
+                Kho Plugin Mixer X32 Compact — Nạp vào{' '}
+                <span className="text-amber-300">FX{targetSlotForRack}</span>
+              </div>
+              <div className="text-[7px] text-slate-400">
+                Chọn 1 trong 8 khe FX1–FX8 phía trên rồi bấm vào plugin bên dưới để nạp thuật toán DSP.
+              </div>
+            </div>
+            <div className="flex items-center gap-1">
+              {([1, 2, 3, 4, 5, 6, 7, 8] as const).map((sId) => (
+                <button
+                  key={sId}
+                  type="button"
+                  onClick={() => onSelectSlot(sId)}
+                  aria-pressed={targetSlotForRack === sId}
+                  className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold ${
+                    targetSlotForRack === sId ? 'active-blue' : ''
+                  }`}
+                >
+                  FX{sId}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setDrawerMode('NONE')}
+                className="hw-btn px-2 py-0.5 rounded text-[7px] font-extrabold active-red"
+              >
+                Xong
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1 bg-[#070a10] p-1 rounded border border-slate-800">
+            {PLUGIN_CATEGORY_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setPluginCatFilter(tab.id)}
+                aria-pressed={pluginCatFilter === tab.id}
+                className={`px-2 py-0.5 rounded text-[7px] font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  pluginCatFilter === tab.id
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5">
+            {filteredCatalog.map((plugin) => {
+              const curEng = fxRack.slots[targetSlotForRack]?.engine;
+              const isLoaded =
+                curEng === plugin.name ||
+                resolveX32PluginDef(X32_PLUGIN_CATALOG, curEng || '').id === plugin.id;
+              const theme = FACEPLATE_STYLE[plugin.faceplateTheme];
+              return (
+                <button
+                  key={plugin.id}
+                  type="button"
+                  onClick={() => handleLoadX32Plugin(targetSlotForRack, plugin)}
+                  aria-pressed={isLoaded}
+                  className={`rounded border text-left p-1.5 flex flex-col justify-between gap-1 cursor-pointer transition ${
+                    isLoaded
+                      ? 'bg-slate-800/90 border-amber-400 ring-1 ring-amber-400/50'
+                      : 'bg-[#121620] border-slate-800 hover:border-slate-500'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-1">
+                    <span className={`text-[8.5px] font-extrabold truncate ${theme.accent}`}>
+                      {plugin.name}
+                    </span>
+                    <span className="text-[6.5px] font-mono-tech text-slate-400 shrink-0">
+                      {plugin.isInsertPreferred ? 'INS' : 'SR'}
+                    </span>
+                  </div>
+                  <div className="text-[6.5px] font-mono-tech text-slate-300 truncate">
+                    {plugin.hardwareModel} · {plugin.category}
+                  </div>
+                  <div className="text-[6.5px] text-slate-400 line-clamp-2 leading-snug">
+                    {plugin.summary}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : drawerMode === 'NINE_MODES' ? (
+        /* 9-Mode Auto Effect Matrix */
         <div className="bg-[#0b0e14] border border-slate-700 rounded-md p-2 flex flex-col gap-1.5 flex-1 min-h-0 overflow-y-auto">
           <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-800 pb-1">
             <div>
@@ -305,12 +651,12 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                 <span className="text-amber-300">FX{targetFxFor9}</span>
               </div>
               <div className="text-[7px] text-slate-400">
-                Bấm vào một mode để nạp ngay thông số Echo/Reverb cho FX{targetFxFor9}. Sau đó có thể chỉnh tinh từng FX1–FX4.
+                Bấm vào một mode để nạp ngay thông số Echo/Reverb cho FX{targetFxFor9}. Sau đó có thể chỉnh tinh từng FX1–FX8.
               </div>
             </div>
             <button
               type="button"
-              onClick={() => setShow9Modes(false)}
+              onClick={() => setDrawerMode('NONE')}
               className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold active-red"
             >
               Xong
@@ -326,7 +672,11 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                   type="button"
                   onClick={() => handleApply9ModeToSlot(targetFxFor9, m)}
                   aria-pressed={isSel}
-                  className={`rounded border text-left p-1.5 flex flex-col gap-1 transition cursor-pointer ${isSel ? 'bg-[#1f2633] ring-1 ring-amber-400 border-amber-400' : 'bg-[#161a22] border-slate-700/80 hover:border-slate-500'}`}
+                  className={`rounded border text-left p-1.5 flex flex-col gap-1 transition cursor-pointer ${
+                    isSel
+                      ? 'bg-[#1f2633] ring-1 ring-amber-400 border-amber-400'
+                      : 'bg-[#161a22] border-slate-700/80 hover:border-slate-500'
+                  }`}
                   style={{ borderTopWidth: '3px', borderTopColor: m.accentColor }}
                 >
                   <div className="flex items-center gap-1.5">
@@ -366,10 +716,9 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
             })}
           </div>
 
-          {/* Selected Mode Detailed Parameters (Bottom panel of Image 2) */}
           <div
             className="bg-[#12161f] border border-slate-700 rounded p-2 text-[7.5px]"
-            style={{ borderLeftWidth: '3px', borderLeftColor: selected9Mode.accentColor }}
+            style={{ borderTopWidth: '2px', borderTopColor: selected9Mode.accentColor }}
           >
             <div className="font-extrabold text-white text-[8.5px]">
               Mode {selected9Mode.id}: {selected9Mode.name} (Đang gắn cho FX{targetFxFor9})
@@ -387,7 +736,8 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
             </div>
           </div>
         </div>
-      ) : activeSlot === 5 ? (
+      ) : activeSlot === 'XTEC' || activePluginDef?.id === 'x32_dual_xtec_eq1' ? (
+        /* Authentic Blue Pultec Dual Xtec EQ1 Faceplate */
         <div className="xtec-faceplate rounded-md p-2 flex flex-col gap-2 shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-300/30 pb-1">
             <div className="flex items-center gap-2">
@@ -573,32 +923,56 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
           </div>
         </div>
       ) : (
-        slotObj && (
-          <div className="bg-[#080c14] border border-slate-800 rounded p-2 flex flex-col gap-1.5 shrink-0">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-1">
-              <div>
-                <div className="text-[9.5px] font-extrabold text-amber-300">
-                  FX{activeSlot} • {slotObj.engine}
+        slotObj &&
+        activePluginDef && (
+          /* X32 COMPACT PLUGIN HARDWARE FACEPLATE & TELEMETRY */
+          <div
+            className={`rounded-md border p-2 flex flex-col gap-1.5 shrink-0 ${
+              FACEPLATE_STYLE[activePluginDef.faceplateTheme].shell
+            }`}
+          >
+            {/* Header Row */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-1">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-[9.5px] font-extrabold tracking-wide ${
+                      FACEPLATE_STYLE[activePluginDef.faceplateTheme].accent
+                    }`}
+                  >
+                    FX{activeSlot} · {activePluginDef.name}
+                  </span>
+                  <span className="text-[7px] font-mono-tech text-slate-300">
+                    {activePluginDef.hardwareModel} · {activePluginDef.category}
+                  </span>
                 </div>
-                <div className="text-[7.5px] text-slate-400">{slotObj.sub}</div>
+                <div className="text-[7px] text-slate-300 truncate">{activePluginDef.summary}</div>
               </div>
+
               <div className="flex flex-wrap items-center gap-1">
                 <select
                   aria-label={`Thuật toán FX${activeSlot}`}
                   value={slotObj.engine}
                   onChange={(e) => {
                     const eng = e.target.value;
+                    const resolved = resolveX32PluginDef(X32_PLUGIN_CATALOG, eng);
                     onUpdateSlot(activeSlot, {
                       engine: eng,
+                      pluginParams: getDefaultPluginParams(resolved),
                       title: `${eng.toUpperCase()} • FX${activeSlot}`,
+                      sub: resolved.summary,
                     });
                   }}
                   className="bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-bold text-sky-300"
                 >
-                  {FX_ENGINE_OPTIONS.map((eng) => (
-                    <option key={eng} value={eng}>
-                      {eng}
-                    </option>
+                  {categorizedSelectGroups.map((grp) => (
+                    <optgroup key={grp.label} label={grp.label}>
+                      {grp.items.map((item) => (
+                        <option key={item.id} value={item.name}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
 
@@ -607,9 +981,12 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                   value={slotObj.routeMode || 'SEND_RETURN'}
                   onChange={(e) => {
                     const rm = e.target.value as FxRouteMode;
+                    const insId =
+                      rm === 'INSERT_CH' ? slotObj.insertTargetChId || MASTER_CH_ID : undefined;
                     onUpdateSlot(activeSlot, {
                       routeMode: rm,
-                      route: formatFxRouteBadge(activeSlot, rm),
+                      insertTargetChId: insId,
+                      route: formatFxRouteBadge(activeSlot, rm, insId),
                     });
                   }}
                   className="bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-bold text-emerald-300"
@@ -620,12 +997,47 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                     </option>
                   ))}
                 </select>
+
+                {slotObj.routeMode === 'INSERT_CH' && (
+                  <select
+                    aria-label={`Kênh Insert FX${activeSlot}`}
+                    value={slotObj.insertTargetChId ?? MASTER_CH_ID}
+                    onChange={(e) => {
+                      const chId = Number(e.target.value);
+                      onUpdateSlot(activeSlot, {
+                        insertTargetChId: chId,
+                        route: formatFxRouteBadge(activeSlot, 'INSERT_CH', chId),
+                      });
+                    }}
+                    className="bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-bold text-amber-300"
+                  >
+                    <option value={MASTER_CH_ID}>MAIN L/R</option>
+                    {targetOptions.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} {c.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSlot(activeSlot, {
+                      pluginParams: getDefaultPluginParams(activePluginDef),
+                    })
+                  }
+                  className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-emerald-300"
+                >
+                  Reset
+                </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/70 border border-slate-800/80 rounded px-2 py-1">
+            {/* Processing Mode & 1176 Ratio Row */}
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-black/45 border border-white/10 rounded px-2 py-1">
               <div className="flex items-center gap-1">
-                <span className="text-[7.5px] font-extrabold text-slate-400 uppercase mr-1">
+                <span className="text-[7px] font-extrabold text-slate-400 mr-1">
                   Chế độ FX{activeSlot}:
                 </span>
                 {FX_PROC_MODES.map((m) => {
@@ -636,7 +1048,9 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                       type="button"
                       onClick={() => onUpdateSlot(activeSlot, { procMode: m.id })}
                       aria-pressed={isAct}
-                      className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold ${isAct ? 'active-blue' : ''}`}
+                      className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold ${
+                        isAct ? 'active-blue' : ''
+                      }`}
                     >
                       {m.label}
                     </button>
@@ -644,16 +1058,19 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                 })}
               </div>
 
-              {(activeSlot === 1 || slotObj.engine.includes('Studio 76')) && (
+              {(activePluginDef.id === 'x32_ultimo_comp' ||
+                slotObj.engine.includes('Studio 76')) && (
                 <div className="flex items-center gap-1">
-                  <span className="text-[7px] font-bold text-slate-400">RATIO:</span>
+                  <span className="text-[7px] font-bold text-slate-400">1176 RATIO:</span>
                   {(['4:1', '8:1', '12:1', 'ALL'] as const).map((r) => (
                     <button
                       key={r}
                       type="button"
                       onClick={() => onUpdateSlot(activeSlot, { ratio: r })}
                       aria-pressed={slotObj.ratio === r}
-                      className={`hw-btn px-1.5 py-0.5 rounded text-[7.5px] font-extrabold ${slotObj.ratio === r ? 'active-orange' : ''}`}
+                      className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold ${
+                        slotObj.ratio === r ? 'active-orange' : ''
+                      }`}
                     >
                       {r}
                     </button>
@@ -662,169 +1079,214 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
               )}
             </div>
 
-            {/* Master FX Slot Knobs */}
-            <div className="grid grid-cols-3 gap-2 items-center border-b border-slate-800/80 pb-1.5">
-              <div className="flex flex-col items-center">
-                <RotaryKnob
-                  label="FX PARAM 1"
-                  value={slotObj.p1}
-                  min={0}
-                  max={100}
-                  defVal={60}
-                  size="md"
-                  ringColor="cyan"
-                  onChange={(v) => onUpdateSlot(activeSlot, { p1: v })}
-                />
-                <span className="text-[7px] font-mono-tech text-sky-300 mt-0.5">
-                  INPUT / TIME: {Math.round(slotObj.p1)}%
-                </span>
+            {/* Main Hardware Interior: SVG Visualizer + 6 Dedicated Plugin Rotary Knobs */}
+            <div className="grid grid-cols-1 md:grid-cols-[200px_1fr] gap-2 items-center border-b border-white/10 pb-1.5">
+              {/* Hardware Telemetry Graph */}
+              <div className="bg-[#05080f] border border-slate-800 rounded p-1.5 flex flex-col gap-1">
+                <div className="flex items-center justify-between text-[6.5px] font-mono-tech text-slate-400">
+                  <span>{activePluginDef.category} RESPONSE</span>
+                  <span className={slotObj.power ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                    {slotObj.power ? 'ACTIVE' : 'BYPASS'}
+                  </span>
+                </div>
+                <svg
+                  viewBox="0 0 180 62"
+                  className="w-full h-[58px] bg-[#04060b] rounded border border-slate-900"
+                  aria-hidden="true"
+                >
+                  <line x1="0" y1="31" x2="180" y2="31" stroke="rgba(148,163,184,0.14)" strokeWidth="1" />
+                  <line x1="60" y1="0" x2="60" y2="62" stroke="rgba(148,163,184,0.1)" strokeWidth="1" />
+                  <line x1="120" y1="0" x2="120" y2="62" stroke="rgba(148,163,184,0.1)" strokeWidth="1" />
+                  {activePluginDef.category === 'DELAY' ? (
+                    activeCurvePts.map((v, idx) => {
+                      const x = 4 + (idx / activeCurvePts.length) * 172;
+                      const h = Math.max(2, v * 52);
+                      return (
+                        <rect
+                          key={idx}
+                          x={x}
+                          y={58 - h}
+                          width="3"
+                          height={h}
+                          rx="1"
+                          fill={FACEPLATE_STYLE[activePluginDef.faceplateTheme].stroke}
+                          opacity={v > 0.08 ? 0.92 : 0.25}
+                        />
+                      );
+                    })
+                  ) : (
+                    <>
+                      <polygon
+                        points={`0,60 ${activeCurvePts
+                          .map((v, i) => `${(i / (activeCurvePts.length - 1)) * 180},${58 - v * 52}`)
+                          .join(' ')} 180,60`}
+                        fill={FACEPLATE_STYLE[activePluginDef.faceplateTheme].fill}
+                      />
+                      <polyline
+                        fill="none"
+                        stroke={FACEPLATE_STYLE[activePluginDef.faceplateTheme].stroke}
+                        strokeWidth="1.8"
+                        points={activeCurvePts
+                          .map((v, i) => `${(i / (activeCurvePts.length - 1)) * 180},${58 - v * 52}`)
+                          .join(' ')}
+                      />
+                    </>
+                  )}
+                </svg>
               </div>
-              <div className="flex flex-col items-center">
-                <RotaryKnob
-                  label="FX PARAM 2"
-                  value={slotObj.p2}
-                  min={0}
-                  max={100}
-                  defVal={50}
-                  size="md"
-                  ringColor="amber"
-                  onChange={(v) => onUpdateSlot(activeSlot, { p2: v })}
-                />
-                <span className="text-[7px] font-mono-tech text-amber-300 mt-0.5">
-                  DECAY / MIX: {Math.round(slotObj.p2)}%
-                </span>
-              </div>
-              <div className="flex flex-col items-center">
-                <RotaryKnob
-                  label="FX PARAM 3"
-                  value={slotObj.p3}
-                  min={0}
-                  max={100}
-                  defVal={55}
-                  size="md"
-                  ringColor="purple"
-                  onChange={(v) => onUpdateSlot(activeSlot, { p3: v })}
-                />
-                <span className="text-[7px] font-mono-tech text-purple-300 mt-0.5">
-                  COLOR / OUT: {Math.round(slotObj.p3)}%
-                </span>
+
+              {/* 6 Dedicated Hardware Knobs */}
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 items-center">
+                {activePluginDef.params.map((prm) => {
+                  const curVal = activePluginParams[prm.key] ?? prm.defaultVal;
+                  return (
+                    <div key={prm.key} className="flex flex-col items-center">
+                      <RotaryKnob
+                        label={prm.label}
+                        value={curVal}
+                        min={prm.min}
+                        max={prm.max}
+                        step={prm.step}
+                        defVal={prm.defaultVal}
+                        size="md"
+                        ringColor={prm.accent === 'orange' ? 'amber' : prm.accent === 'red' ? 'amber' : prm.accent || 'cyan'}
+                        onChange={(v) => updatePluginParam(activeSlot, prm.key, v)}
+                      />
+                      <span className="text-[6.5px] font-extrabold text-slate-200 mt-0.5 whitespace-nowrap">
+                        {prm.shortLabel}
+                      </span>
+                      <span
+                        className={`text-[7px] font-mono-tech font-bold ${
+                          FACEPLATE_STYLE[activePluginDef.faceplateTheme].accent
+                        }`}
+                      >
+                        {formatParamValue(curVal, prm.unit, prm.step)}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Full Echo Parameter Deck */}
-            {(() => {
-              const curMode =
-                AUTO_FX_9_MODES.find((m) => m.id === slotObj.presetModeId) || AUTO_FX_9_MODES[0];
-              const echo = slotObj.echo || parseAutoFxEchoParams(curMode);
-              const echoFields: {
-                key: keyof EchoParams;
-                label: string;
-                min: number;
-                max: number;
-                step: number;
-                val: number;
-                unit: string;
-                accent: string;
-              }[] = [
-                { key: 'levelPct', label: 'Echo Level', min: 0, max: 100, step: 1, val: echo.levelPct, unit: '%', accent: 'text-orange-300' },
-                { key: 'directPct', label: 'Direct Level', min: 0, max: 100, step: 1, val: echo.directPct, unit: '%', accent: 'text-emerald-300' },
-                { key: 'delayMs', label: 'Echo Delay', min: 0, max: 1000, step: 1, val: echo.delayMs, unit: 'ms', accent: 'text-sky-300' },
-                { key: 'repeatPct', label: 'Repeat (FB)', min: 0, max: 92, step: 1, val: echo.repeatPct, unit: '%', accent: 'text-amber-300' },
-                { key: 'preDelayMs', label: 'Pre-Delay', min: 0, max: 120, step: 1, val: echo.preDelayMs, unit: 'ms', accent: 'text-cyan-300' },
-                { key: 'rChDelayOffsetPct', label: 'R CH Delay', min: -30, max: 50, step: 1, val: echo.rChDelayOffsetPct, unit: '%', accent: 'text-purple-300' },
-                { key: 'rChPreDelayPct', label: 'R CH Pre-Dly', min: 0, max: 50, step: 1, val: echo.rChPreDelayPct, unit: '%', accent: 'text-pink-300' },
-                { key: 'hpfHz', label: 'Echo HPF', min: 20, max: 800, step: 5, val: echo.hpfHz, unit: 'Hz', accent: 'text-lime-300' },
-                { key: 'lpfHz', label: 'Echo LPF', min: 1500, max: 20000, step: 100, val: echo.lpfHz, unit: 'Hz', accent: 'text-teal-300' },
-                { key: 'modDepthPct', label: 'Modulation', min: 0, max: 100, step: 1, val: echo.modDepthPct, unit: '%', accent: 'text-indigo-300' },
-              ];
-              return (
-                <div className="bg-[#0b1019] border border-orange-500/35 rounded p-1.5 flex flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-800 pb-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[8px] font-extrabold text-orange-300 uppercase">
-                        BỘ ECHO PRO • CHỈNH TOÀN BỘ THÔNG SỐ (FX{activeSlot})
-                      </span>
-                      <span className="text-[7px] font-mono-tech text-slate-400">
-                        {echo.delayMs}ms • {echo.repeatPct}% • {echo.hpfHz}Hz-{(echo.lpfHz / 1000).toFixed(1)}kHz
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1">
-                      {(['STEREO', 'PING_PONG', 'MOD_TAPE'] as const).map((md) => (
+            {/* Full Echo Pro Parameter Deck when a Delay / Echo plugin is active */}
+            {isDelayPluginEngine(slotObj.engine) &&
+              (() => {
+                const curMode =
+                  AUTO_FX_9_MODES.find((m) => m.id === slotObj.presetModeId) || AUTO_FX_9_MODES[0];
+                const echo = slotObj.echo || parseAutoFxEchoParams(curMode);
+                const echoFields: {
+                  key: keyof EchoParams;
+                  label: string;
+                  min: number;
+                  max: number;
+                  step: number;
+                  val: number;
+                  unit: string;
+                  accent: string;
+                }[] = [
+                  { key: 'levelPct', label: 'Echo Level', min: 0, max: 100, step: 1, val: echo.levelPct, unit: '%', accent: 'text-orange-300' },
+                  { key: 'directPct', label: 'Direct Level', min: 0, max: 100, step: 1, val: echo.directPct, unit: '%', accent: 'text-emerald-300' },
+                  { key: 'delayMs', label: 'Echo Delay', min: 0, max: 1000, step: 1, val: echo.delayMs, unit: 'ms', accent: 'text-sky-300' },
+                  { key: 'repeatPct', label: 'Repeat (FB)', min: 0, max: 92, step: 1, val: echo.repeatPct, unit: '%', accent: 'text-amber-300' },
+                  { key: 'preDelayMs', label: 'Pre-Delay', min: 0, max: 120, step: 1, val: echo.preDelayMs, unit: 'ms', accent: 'text-cyan-300' },
+                  { key: 'rChDelayOffsetPct', label: 'R CH Delay', min: -30, max: 50, step: 1, val: echo.rChDelayOffsetPct, unit: '%', accent: 'text-purple-300' },
+                  { key: 'rChPreDelayPct', label: 'R CH Pre-Dly', min: 0, max: 50, step: 1, val: echo.rChPreDelayPct, unit: '%', accent: 'text-pink-300' },
+                  { key: 'hpfHz', label: 'Echo HPF', min: 20, max: 800, step: 5, val: echo.hpfHz, unit: 'Hz', accent: 'text-lime-300' },
+                  { key: 'lpfHz', label: 'Echo LPF', min: 1500, max: 20000, step: 100, val: echo.lpfHz, unit: 'Hz', accent: 'text-teal-300' },
+                  { key: 'modDepthPct', label: 'Modulation', min: 0, max: 100, step: 1, val: echo.modDepthPct, unit: '%', accent: 'text-indigo-300' },
+                ];
+                return (
+                  <div className="bg-[#0b1019] border border-orange-500/35 rounded p-1.5 flex flex-col gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-800 pb-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[7.5px] font-extrabold text-orange-300 uppercase">
+                          Bộ Echo Pro · FX{activeSlot}
+                        </span>
+                        <span className="text-[7px] font-mono-tech text-slate-400">
+                          {echo.delayMs}ms · {echo.repeatPct}% · {echo.hpfHz}Hz-{(echo.lpfHz / 1000).toFixed(1)}kHz
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {(['STEREO', 'PING_PONG', 'MOD_TAPE'] as const).map((md) => (
+                          <button
+                            key={md}
+                            type="button"
+                            onClick={() => updateSlotEcho(activeSlot, { mode: md })}
+                            aria-pressed={echo.mode === md}
+                            className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold ${
+                              echo.mode === md ? 'active-orange' : ''
+                            }`}
+                          >
+                            {md === 'PING_PONG' ? 'PING-PONG' : md === 'MOD_TAPE' ? 'MOD TAPE' : 'STEREO'}
+                          </button>
+                        ))}
                         <button
-                          key={md}
                           type="button"
-                          onClick={() => updateSlotEcho(activeSlot, { mode: md })}
-                          aria-pressed={echo.mode === md}
-                          className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold ${echo.mode === md ? 'active-orange' : ''}`}
+                          onClick={() => {
+                            const nextSync = !echo.bpmSync;
+                            const syncedMs = Math.max(60, Math.min(1000, Math.round((60000 / bpm) * 0.75)));
+                            updateSlotEcho(
+                              activeSlot,
+                              nextSync ? { bpmSync: true, delayMs: syncedMs } : { bpmSync: false },
+                            );
+                          }}
+                          aria-pressed={echo.bpmSync}
+                          className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold ${
+                            echo.bpmSync ? 'active-blue' : ''
+                          }`}
                         >
-                          {md === 'PING_PONG' ? 'PING-PONG' : md === 'MOD_TAPE' ? 'MOD TAPE' : 'STEREO'}
+                          BPM SYNC
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => updateSlotEcho(activeSlot, parseAutoFxEchoParams(curMode))}
+                          className="hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold text-emerald-300"
+                        >
+                          RESET M{curMode.id}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                      {echoFields.map((f) => (
+                        <label
+                          key={f.key}
+                          className="bg-[#060910] border border-slate-800 rounded px-1.5 py-1 flex flex-col gap-0.5"
+                        >
+                          <div className="flex items-center justify-between text-[7px]">
+                            <span className="font-bold text-slate-300">{f.label}</span>
+                            <span className={`font-mono-tech font-extrabold ${f.accent}`}>
+                              {f.key === 'lpfHz'
+                                ? `${(f.val / 1000).toFixed(1)}kHz`
+                                : f.key === 'rChDelayOffsetPct' && f.val > 0
+                                  ? `+${f.val}%`
+                                  : `${f.val}${f.unit}`}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label={`${f.label} FX${activeSlot}`}
+                            min={f.min}
+                            max={f.max}
+                            step={f.step}
+                            value={f.val}
+                            onChange={(e) =>
+                              updateSlotEcho(activeSlot, { [f.key]: Number(e.target.value) })
+                            }
+                            className="w-full h-1.5 accent-orange-400 cursor-pointer"
+                          />
+                        </label>
                       ))}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const nextSync = !echo.bpmSync;
-                          const syncedMs = Math.max(60, Math.min(1000, Math.round((60000 / bpm) * 0.75)));
-                          updateSlotEcho(
-                            activeSlot,
-                            nextSync ? { bpmSync: true, delayMs: syncedMs } : { bpmSync: false },
-                          );
-                        }}
-                        aria-pressed={echo.bpmSync}
-                        className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold ${echo.bpmSync ? 'active-blue' : ''}`}
-                      >
-                        BPM SYNC
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateSlotEcho(activeSlot, parseAutoFxEchoParams(curMode))}
-                        className="hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold text-emerald-300"
-                      >
-                        RESET M{curMode.id}
-                      </button>
                     </div>
                   </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-                    {echoFields.map((f) => (
-                      <label
-                        key={f.key}
-                        className="bg-[#060910] border border-slate-800 rounded px-1.5 py-1 flex flex-col gap-0.5"
-                      >
-                        <div className="flex items-center justify-between text-[7px]">
-                          <span className="font-bold text-slate-300">{f.label}</span>
-                          <span className={`font-mono-tech font-extrabold ${f.accent}`}>
-                            {f.key === 'lpfHz'
-                              ? `${(f.val / 1000).toFixed(1)}kHz`
-                              : f.key === 'rChDelayOffsetPct' && f.val > 0
-                                ? `+${f.val}%`
-                                : `${f.val}${f.unit}`}
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          aria-label={`${f.label} FX${activeSlot}`}
-                          min={f.min}
-                          max={f.max}
-                          step={f.step}
-                          value={f.val}
-                          onChange={(e) =>
-                            updateSlotEcho(activeSlot, { [f.key]: Number(e.target.value) })
-                          }
-                          className="w-full h-1.5 accent-orange-400 cursor-pointer"
-                        />
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              );
-            })()}
+                );
+              })()}
           </div>
         )
       )}
 
-      {/* 11-Stage Vocal Chain (shown when 9-mode drawer is collapsed) */}
-      {!show9Modes && (
+      {/* 11-Stage Vocal Chain (shown when catalog/9-mode drawers are collapsed) */}
+      {drawerMode === 'NONE' && (
         <div className="bg-[#080c14] border border-slate-800 rounded p-1.5 flex flex-col gap-1 flex-1 min-h-0">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5">
@@ -837,7 +1299,9 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                   type="button"
                   onClick={() => onSelectVocalPreset(pr)}
                   aria-pressed={fxRack.vocalPreset === pr}
-                  className={`hw-btn px-1.5 py-0.5 rounded text-[7.5px] font-extrabold uppercase ${fxRack.vocalPreset === pr ? 'active-blue' : ''}`}
+                  className={`hw-btn px-1.5 py-0.5 rounded text-[7.5px] font-extrabold uppercase ${
+                    fxRack.vocalPreset === pr ? 'active-blue' : ''
+                  }`}
                 >
                   {pr}
                 </button>
@@ -874,7 +1338,11 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                 onClick={() => onToggleVocalStage(st.id)}
                 aria-pressed={st.on}
                 title={st.detail}
-                className={`rounded border p-1 text-left transition ${st.on ? 'bg-slate-800/80 border-emerald-500/60' : 'bg-black/60 border-slate-800 opacity-55'}`}
+                className={`rounded border p-1 text-left transition cursor-pointer ${
+                  st.on
+                    ? 'bg-slate-800/80 border-emerald-500/60'
+                    : 'bg-black/60 border-slate-800 opacity-55'
+                }`}
               >
                 <div className="flex items-center justify-between text-[6.5px] font-mono-tech font-extrabold">
                   <span className="text-sky-300">#{st.id}</span>

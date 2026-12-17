@@ -115,9 +115,19 @@ export const ChEqView: React.FC<ChEqViewProps> = ({
       });
     };
     draw();
-    const ro = new ResizeObserver(draw);
+    let resizeRaf = 0;
+    const ro = new ResizeObserver(() => {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        draw();
+      });
+    });
     ro.observe(cvs);
-    return () => ro.disconnect();
+    return () => {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      ro.disconnect();
+    };
   }, [ch, activeEqBand, licenseActivated]);
 
   const handlePointer = (e: React.PointerEvent<HTMLCanvasElement>, isDown: boolean) => {

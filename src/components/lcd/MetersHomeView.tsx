@@ -15,6 +15,9 @@ export interface MeterTickPayload {
   lufsStr: string;
   isClip: boolean;
   masterLevelPct: number;
+  masterLPct: number;
+  masterRPct: number;
+  phaseCorr: number;
   selectedInPct: number;
   selectedOutPct: number;
   selectedGrPct: number;
@@ -95,6 +98,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const homeRmsRef = useRef<HTMLSpanElement | null>(null);
   const tpRef = useRef<HTMLSpanElement | null>(null);
   const lufsRef = useRef<HTMLSpanElement | null>(null);
+  const corrRef = useRef<HTMLSpanElement | null>(null);
   const clipBadgeRef = useRef<HTMLSpanElement | null>(null);
   const clipLatchRef = useRef<boolean>(false);
 
@@ -106,11 +110,26 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const smoothRtaRef = useRef<number[]>(new Array(72).fill(0.2));
   const preRtaRef = useRef<number[]>(new Array(72).fill(0.24));
   const bottomRtaRef = useRef<number[]>(new Array(64).fill(0.14));
+  const spec72BufRef = useRef<number[]>(new Array(72).fill(0));
+  const preSpec72BufRef = useRef<number[]>(new Array(72).fill(0));
+  const spec48BufRef = useRef<number[]>(new Array(48).fill(0));
+  const spec64BufRef = useRef<number[]>(new Array(64).fill(0));
+  const cvsSizeMapRef = useRef<WeakMap<HTMLCanvasElement, { w: number; h: number }>>(new WeakMap());
+  const idleSettledRef = useRef(false);
 
   const dragProQRef = useRef(false);
   const drag4IdxRef = useRef<number | null>(null);
   const drag15IdxRef = useRef<number | null>(null);
   const dragGeqRef = useRef(false);
+
+  const getCvsDims = (cvs: HTMLCanvasElement) => {
+    const cached = cvsSizeMapRef.current.get(cvs);
+    if (cached && cached.w >= 10 && cached.h >= 10) return cached;
+    const rect = cvs.getBoundingClientRect();
+    const dims = { w: rect.width, h: rect.height };
+    if (dims.w >= 10 && dims.h >= 10) cvsSizeMapRef.current.set(cvs, dims);
+    return dims;
+  };
 
   const propsRef = useRef({
     proQBands,
@@ -222,11 +241,11 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const drawProQ = () => {
     const cvs = proqCanvasRef.current;
     if (!cvs) return;
-    const rect = cvs.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) return;
+    const { w: cw, h: ch } = getCvsDims(cvs);
+    if (cw < 10 || ch < 10) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.floor(rect.width * dpr);
-    const h = Math.floor(rect.height * dpr);
+    const w = Math.floor(cw * dpr);
+    const h = Math.floor(ch * dpr);
     if (cvs.width !== w || cvs.height !== h) {
       cvs.width = w;
       cvs.height = h;
@@ -234,8 +253,6 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     const ctx = cvs.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const cw = rect.width;
-    const ch = rect.height;
 
     if (propsRef.current.topRightMode === 'ir_phase') {
       drawIrPhase(ctx, cw, ch);
@@ -322,18 +339,18 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     if (isRunning) {
       if (srcMode === 'ch' && selChain) {
         selChain.analyser.getFloatFrequencyData(selChain.postFloatFft);
-        activeSpec = computeLogRtaSpectrum(selChain.postFloatFft, sr, selChain.analyser.fftSize, N_RTA, 20, 24000, minDb, maxDb);
+        activeSpec = computeLogRtaSpectrum(selChain.postFloatFft, sr, selChain.analyser.fftSize, N_RTA, 20, 24000, minDb, maxDb, spec72BufRef.current);
         selChain.preAnalyser.getFloatFrequencyData(selChain.preFftData);
-        preSpec = computeLogRtaSpectrum(selChain.preFftData, sr, selChain.preAnalyser.fftSize, N_RTA, 20, 24000, minDb, maxDb);
+        preSpec = computeLogRtaSpectrum(selChain.preFftData, sr, selChain.preAnalyser.fftSize, N_RTA, 20, 24000, minDb, maxDb, preSpec72BufRef.current);
       } else if (srcMode === 'pre' && audioEngine.masterPreAnalyser) {
         audioEngine.masterPreAnalyser.getFloatFrequencyData(audioEngine.masterPreFloatFft);
-        activeSpec = computeLogRtaSpectrum(audioEngine.masterPreFloatFft, sr, audioEngine.masterPreAnalyser.fftSize, N_RTA, 20, 24000, minDb, maxDb);
+        activeSpec = computeLogRtaSpectrum(audioEngine.masterPreFloatFft, sr, audioEngine.masterPreAnalyser.fftSize, N_RTA, 20, 24000, minDb, maxDb, spec72BufRef.current);
       } else if (audioEngine.masterAnalyser) {
         audioEngine.masterAnalyser.getFloatFrequencyData(audioEngine.masterFloatFft);
-        activeSpec = computeLogRtaSpectrum(audioEngine.masterFloatFft, sr, audioEngine.masterAnalyser.fftSize, N_RTA, 20, 24000, minDb, maxDb);
+        activeSpec = computeLogRtaSpectrum(audioEngine.masterFloatFft, sr, audioEngine.masterAnalyser.fftSize, N_RTA, 20, 24000, minDb, maxDb, spec72BufRef.current);
         if (audioEngine.masterPreAnalyser) {
           audioEngine.masterPreAnalyser.getFloatFrequencyData(audioEngine.masterPreFloatFft);
-          preSpec = computeLogRtaSpectrum(audioEngine.masterPreFloatFft, sr, audioEngine.masterPreAnalyser.fftSize, N_RTA, 20, 24000, minDb, maxDb);
+          preSpec = computeLogRtaSpectrum(audioEngine.masterPreFloatFft, sr, audioEngine.masterPreAnalyser.fftSize, N_RTA, 20, 24000, minDb, maxDb, preSpec72BufRef.current);
         }
       }
     }
@@ -440,10 +457,11 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       if (px === 0) ctx.moveTo(padL + px, y);
       else ctx.lineTo(padL + px, y);
     }
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
     ctx.strokeStyle = '#f8fafc';
-    ctx.shadowColor = '#38bdf8';
-    ctx.shadowBlur = 7;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.8;
     ctx.stroke();
     ctx.restore();
 
@@ -496,11 +514,11 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const drawPanel2Eq4 = () => {
     const cvs = panel2Eq4CanvasRef.current;
     if (!cvs) return;
-    const rect = cvs.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) return;
+    const { w: cw, h: ch } = getCvsDims(cvs);
+    if (cw < 10 || ch < 10) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.floor(rect.width * dpr);
-    const h = Math.floor(rect.height * dpr);
+    const w = Math.floor(cw * dpr);
+    const h = Math.floor(ch * dpr);
     if (cvs.width !== w || cvs.height !== h) {
       cvs.width = w;
       cvs.height = h;
@@ -508,8 +526,6 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     const ctx = cvs.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const cw = rect.width;
-    const ch = rect.height;
 
     ctx.fillStyle = '#060a10';
     ctx.fillRect(0, 0, cw, ch);
@@ -558,7 +574,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       const N = 48;
       if (selChain) {
         selChain.analyser.getFloatFrequencyData(selChain.postFloatFft);
-        const spec = computeLogRtaSpectrum(selChain.postFloatFft, audioEngine.sampleRate, selChain.analyser.fftSize, N);
+        const spec = computeLogRtaSpectrum(selChain.postFloatFft, audioEngine.sampleRate, selChain.analyser.fftSize, N, 20, 20000, -88, -6, spec48BufRef.current);
         const botY = ch - padB;
         ctx.save();
         ctx.beginPath();
@@ -647,11 +663,11 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const drawBottom15Or31Eq = () => {
     const cvs = bottom15CanvasRef.current;
     if (!cvs) return;
-    const rect = cvs.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) return;
+    const { w: cw, h: ch } = getCvsDims(cvs);
+    if (cw < 10 || ch < 10) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.floor(rect.width * dpr);
-    const h = Math.floor(rect.height * dpr);
+    const w = Math.floor(cw * dpr);
+    const h = Math.floor(ch * dpr);
     if (cvs.width !== w || cvs.height !== h) {
       cvs.width = w;
       cvs.height = h;
@@ -659,8 +675,6 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     const ctx = cvs.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const cw = rect.width;
-    const ch = rect.height;
 
     ctx.fillStyle = '#06080d';
     ctx.fillRect(0, 0, cw, ch);
@@ -673,10 +687,10 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       let rawSpec: number[] | null = null;
       if (eqMode === 'ch15' && selChain) {
         selChain.analyser.getFloatFrequencyData(selChain.postFloatFft);
-        rawSpec = computeLogRtaSpectrum(selChain.postFloatFft, sr, selChain.analyser.fftSize, N_BOT);
+        rawSpec = computeLogRtaSpectrum(selChain.postFloatFft, sr, selChain.analyser.fftSize, N_BOT, 20, 20000, -88, -6, spec64BufRef.current);
       } else if (audioEngine.masterAnalyser) {
         audioEngine.masterAnalyser.getFloatFrequencyData(audioEngine.masterFloatFft);
-        rawSpec = computeLogRtaSpectrum(audioEngine.masterFloatFft, sr, audioEngine.masterAnalyser.fftSize, N_BOT);
+        rawSpec = computeLogRtaSpectrum(audioEngine.masterFloatFft, sr, audioEngine.masterAnalyser.fftSize, N_BOT, 20, 20000, -88, -6, spec64BufRef.current);
       }
       if (rawSpec) {
         const botY = ch - 13;
@@ -798,17 +812,13 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     pts.forEach((p, idx) => {
       const col = CH_15_NODE_COLORS[idx];
       const isSel = idx === selNodeIdx;
-      ctx.save();
       ctx.beginPath();
       ctx.arc(p.x, p.y, isSel ? 8 : 6.8, 0, Math.PI * 2);
       ctx.fillStyle = '#090d14';
       ctx.fill();
       ctx.lineWidth = isSel ? 2.2 : 1.7;
       ctx.strokeStyle = col;
-      ctx.shadowColor = col;
-      ctx.shadowBlur = isSel ? 8 : 4;
       ctx.stroke();
-      ctx.restore();
 
       ctx.fillStyle = '#f8fafc';
       ctx.font = '800 7px monospace';
@@ -821,6 +831,34 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   };
 
   useEffect(() => {
+    const els = [proqCanvasRef.current, panel2Eq4CanvasRef.current, bottom15CanvasRef.current].filter(
+      Boolean,
+    ) as HTMLCanvasElement[];
+    if (els.length === 0 || typeof ResizeObserver === 'undefined') return;
+    let resizeRaf = 0;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const target = entry.target as HTMLCanvasElement;
+        cvsSizeMapRef.current.set(target, { w: entry.contentRect.width, h: entry.contentRect.height });
+      }
+      idleSettledRef.current = false;
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        drawProQ();
+        drawPanel2Eq4();
+        drawBottom15Or31Eq();
+      });
+    });
+    els.forEach((el) => ro.observe(el));
+    return () => {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      ro.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    idleSettledRef.current = false;
     drawProQ();
     drawPanel2Eq4();
     drawBottom15Or31Eq();
@@ -845,27 +883,80 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   ]);
 
   useEffect(() => {
+    let lastTp = '';
+    let lastLufs = '';
+    let lastCorr = '';
+    let lastCorrColor = '';
+    let lastClipWritten: boolean | null = null;
+    let lastLvlL = -1;
+    let lastLvlR = -1;
+    let lastPeakTxt = '';
+
     registerTick((info) => {
-      if (tpRef.current) tpRef.current.textContent = info.tpDb;
-      if (lufsRef.current) lufsRef.current.textContent = info.lufsStr;
+      if (tpRef.current && info.tpDb !== lastTp) {
+        lastTp = info.tpDb;
+        tpRef.current.textContent = info.tpDb;
+      }
+      if (lufsRef.current && info.lufsStr !== lastLufs) {
+        lastLufs = info.lufsStr;
+        lufsRef.current.textContent = info.lufsStr;
+      }
+      if (corrRef.current) {
+        const corrText = `${info.phaseCorr >= 0 ? '+' : ''}${info.phaseCorr.toFixed(2)}`;
+        const corrColor =
+          info.phaseCorr < 0 ? '#f87171' : info.phaseCorr < 0.35 ? '#fbbf24' : '#34d399';
+        if (corrText !== lastCorr) {
+          lastCorr = corrText;
+          corrRef.current.textContent = corrText;
+        }
+        if (corrColor !== lastCorrColor) {
+          lastCorrColor = corrColor;
+          corrRef.current.style.color = corrColor;
+        }
+      }
       if (info.isClip && !clipLatchRef.current) {
         clipLatchRef.current = true;
       }
-      if (clipBadgeRef.current) {
+      if (clipBadgeRef.current && lastClipWritten !== clipLatchRef.current) {
         const latched = clipLatchRef.current;
+        lastClipWritten = latched;
         clipBadgeRef.current.style.opacity = latched ? '1' : '0.28';
         clipBadgeRef.current.style.backgroundColor = latched ? '#dc2626' : '#0f172a';
         clipBadgeRef.current.style.color = latched ? '#ffffff' : '#64748b';
         clipBadgeRef.current.style.borderColor = latched ? '#f87171' : '#334155';
       }
-      const mLvl = Math.max(4, Math.min(100, Math.round(info.masterLevelPct)));
-      if (homeLevelLRef.current) homeLevelLRef.current.style.height = `${mLvl}%`;
-      if (homeLevelRRef.current) homeLevelRRef.current.style.height = `${Math.max(4, mLvl - 2)}%`;
-      if (homePeakRef.current) homePeakRef.current.textContent = info.tpDb.replace(' dBTP', '');
-      if (homeRmsRef.current) homeRmsRef.current.textContent = info.lufsStr;
-      drawProQ();
-      drawPanel2Eq4();
-      drawBottom15Or31Eq();
+      const mLvlL = Math.max(4, Math.min(100, Math.round(info.masterLPct ?? info.masterLevelPct)));
+      const mLvlR = Math.max(4, Math.min(100, Math.round(info.masterRPct ?? info.masterLevelPct)));
+      if (homeLevelLRef.current && mLvlL !== lastLvlL) {
+        lastLvlL = mLvlL;
+        homeLevelLRef.current.style.height = `${mLvlL}%`;
+      }
+      if (homeLevelRRef.current && mLvlR !== lastLvlR) {
+        lastLvlR = mLvlR;
+        homeLevelRRef.current.style.height = `${mLvlR}%`;
+      }
+      const peakShort = info.tpDb.replace(' dBTP', '');
+      if (homePeakRef.current && peakShort !== lastPeakTxt) {
+        lastPeakTxt = peakShort;
+        homePeakRef.current.textContent = peakShort;
+      }
+      if (homeRmsRef.current && homeRmsRef.current.textContent !== info.lufsStr) {
+        homeRmsRef.current.textContent = info.lufsStr;
+      }
+
+      if (audioEngine.isAudioRunning) {
+        idleSettledRef.current = false;
+        drawProQ();
+        if (propsRef.current.showBottomRta) {
+          drawPanel2Eq4();
+          drawBottom15Or31Eq();
+        }
+      } else if (!idleSettledRef.current) {
+        idleSettledRef.current = true;
+        drawProQ();
+        drawPanel2Eq4();
+        drawBottom15Or31Eq();
+      }
     });
     return () => registerTick(null);
   }, [registerTick]);
@@ -1098,10 +1189,17 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
             <div className="flex items-center gap-2 text-[7px] font-mono-tech shrink-0">
               <span
                 ref={clipBadgeRef}
-                className="px-1 py-0.2 rounded border text-[6.5px] font-extrabold tracking-wider"
+                onClick={() => {
+                  clipLatchRef.current = false;
+                }}
+                title="Nhấn để xóa cảnh báo CLIP"
+                className="px-1 py-0.2 rounded border text-[6.5px] font-extrabold tracking-wider cursor-pointer"
                 style={{ opacity: 0.28, backgroundColor: '#0f172a', color: '#64748b', borderColor: '#334155' }}
               >
                 CLIP
+              </span>
+              <span title="Tương quan pha Stereo L/R (+1.00 = đồng pha)">
+                Φ <span ref={corrRef} className="text-emerald-400 font-bold">+1.00</span>
               </span>
               <span className="text-emerald-300">
                 TP: <span ref={tpRef}>-14.2 dBTP</span>
@@ -1116,7 +1214,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
             <canvas
               ref={proqCanvasRef}
               data-testid="proq-canvas"
-              className="flex-1 min-w-0 h-full rounded border border-slate-800 cursor-crosshair"
+              className="flex-1 min-w-0 min-h-0 h-full rounded border border-slate-800 cursor-crosshair"
               onPointerDown={(e) => handleProQPointer(e, true)}
               onPointerMove={(e) => handleProQPointer(e, false)}
               onPointerUp={() => {

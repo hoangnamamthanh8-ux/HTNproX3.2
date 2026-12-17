@@ -66,19 +66,31 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
   chRef.current = ch;
   const smoothRtaRef = useRef<number[]>(new Array(128).fill(0.08));
   const ghostPeakRef = useRef<number[]>(new Array(128).fill(0.12));
+  const spec128BufRef = useRef<number[]>(new Array(128).fill(0));
+  const cvsSizeMapRef = useRef<WeakMap<HTMLCanvasElement, { w: number; h: number }>>(new WeakMap());
+  const idleSettledRef = useRef(false);
   const stateRef = useRef({ sensitivity, showIso226, subTab, autoFbeActive });
   stateRef.current = { sensitivity, showIso226, subTab, autoFbeActive };
 
   const sensThresholdDb = sensitivity === 'low' ? -32 : sensitivity === 'high' ? -48 : -40;
 
+  const getCvsDims = (cvs: HTMLCanvasElement) => {
+    const cached = cvsSizeMapRef.current.get(cvs);
+    if (cached && cached.w >= 10 && cached.h >= 10) return cached;
+    const rect = cvs.getBoundingClientRect();
+    const dims = { w: rect.width, h: rect.height };
+    if (dims.w >= 10 && dims.h >= 10) cvsSizeMapRef.current.set(cvs, dims);
+    return dims;
+  };
+
   const drawFbe = () => {
     const cvs = cvsRef.current;
     if (!cvs) return;
-    const rect = cvs.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) return;
+    const { w: cw, h: chH } = getCvsDims(cvs);
+    if (cw < 10 || chH < 10) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.floor(rect.width * dpr);
-    const h = Math.floor(rect.height * dpr);
+    const w = Math.floor(cw * dpr);
+    const h = Math.floor(chH * dpr);
     if (cvs.width !== w || cvs.height !== h) {
       cvs.width = w;
       cvs.height = h;
@@ -86,8 +98,6 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
     const ctx = cvs.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const cw = rect.width;
-    const chH = rect.height;
 
     ctx.fillStyle = '#090b0f';
     ctx.fillRect(0, 0, cw, chH);
@@ -205,6 +215,7 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
         20000,
         minDb,
         maxDb,
+        spec128BufRef.current,
       );
       for (let i = 0; i < N; i++) {
         const t = spec[i] || 0;
@@ -338,24 +349,68 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
   };
 
   useEffect(() => {
+    const cvs = cvsRef.current;
+    if (!cvs || typeof ResizeObserver === 'undefined') return;
+    let resizeRaf = 0;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        cvsSizeMapRef.current.set(cvs, { w: entry.contentRect.width, h: entry.contentRect.height });
+      }
+      idleSettledRef.current = false;
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        drawFbe();
+      });
+    });
+    ro.observe(cvs);
+    return () => {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      ro.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    idleSettledRef.current = false;
     drawFbe();
   }, [ch.fbeNotches, ch.hpfFreq, ch.hpfOn, ch.lpfFreq, ch.lpfOn, autoFbeActive, sensitivity, showIso226, subTab]);
 
   useEffect(() => {
+    let lastPct = -1;
+    let lastScanMs = 0;
+    let lastAlert: string | null = null;
+
     registerTick((info) => {
-      if (inputMeterRef.current) {
-        const pct = Math.max(4, Math.min(100, Math.round(info.selectedInPct || info.masterLevelPct)));
+      const pct = Math.max(4, Math.min(100, Math.round(info.selectedInPct || info.masterLevelPct)));
+      if (inputMeterRef.current && pct !== lastPct) {
+        lastPct = pct;
         inputMeterRef.current.style.width = `${pct}%`;
       }
       if (audioEngine.isAudioRunning) {
-        const peakFreq = audioEngine.detectFeedbackPeakFreq(chRef.current.id);
-        if (peakFreq) {
-          setFeedbackAlert(`Phát hiện đỉnh cộng hưởng gần ${formatHzCompact(peakFreq)} Hz (> ${sensThresholdDb} dB).`);
-        } else {
+        const now = performance.now();
+        if (now - lastScanMs >= 180) {
+          lastScanMs = now;
+          const peakFreq = audioEngine.detectFeedbackPeakFreq(chRef.current.id);
+          const nextAlert = peakFreq
+            ? `Phát hiện đỉnh cộng hưởng gần ${formatHzCompact(peakFreq)} Hz (> ${sensThresholdDb} dB).`
+            : null;
+          if (nextAlert !== lastAlert) {
+            lastAlert = nextAlert;
+            setFeedbackAlert(nextAlert);
+          }
+        }
+        idleSettledRef.current = false;
+        drawFbe();
+      } else {
+        if (lastAlert !== null) {
+          lastAlert = null;
           setFeedbackAlert(null);
         }
+        if (!idleSettledRef.current) {
+          idleSettledRef.current = true;
+          drawFbe();
+        }
       }
-      drawFbe();
     });
     return () => registerTick(null);
   }, [registerTick, sensThresholdDb]);

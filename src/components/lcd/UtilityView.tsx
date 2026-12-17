@@ -26,6 +26,8 @@ interface UtilityViewProps {
   hasCopiedChannel: boolean;
   onSetInputSource: (src: string) => void;
   onUploadAudioFile: (file: File) => void;
+  activeFileName?: string | null;
+  onStopAudioFile?: (chId: number) => void;
   onRoutePreferredKind: (kind: 'MAC_LPB' | 'WIN_ASIO' | 'USB18') => void;
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
@@ -55,6 +57,8 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
   hasCopiedChannel,
   onSetInputSource,
   onUploadAudioFile,
+  activeFileName,
+  onStopAudioFile,
   onRoutePreferredKind,
   registerTick,
 }) => {
@@ -65,16 +69,33 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
   const lufsRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
+    let lastTp = '';
+    let lastLufs = '';
+    const lastLvls = new Map<number, number>();
+    const lastGrs = new Map<number, number>();
+
     registerTick((info) => {
-      if (tpRef.current) tpRef.current.textContent = info.tpDb;
-      if (lufsRef.current) lufsRef.current.textContent = info.lufsStr;
+      if (tpRef.current && info.tpDb !== lastTp) {
+        lastTp = info.tpDb;
+        tpRef.current.textContent = info.tpDb;
+      }
+      if (lufsRef.current && info.lufsStr !== lastLufs) {
+        lastLufs = info.lufsStr;
+        lufsRef.current.textContent = info.lufsStr;
+      }
       ledLevelRefs.current.forEach((el, chId) => {
-        const lvl = info.chLevels.get(chId) ?? 0;
-        el.style.height = `${Math.max(4, Math.min(100, Math.round(lvl)))}%`;
+        const pct = Math.max(4, Math.min(100, Math.round(info.chLevels.get(chId) ?? 0)));
+        if (lastLvls.get(chId) !== pct) {
+          lastLvls.set(chId, pct);
+          el.style.height = `${pct}%`;
+        }
       });
       ledGrRefs.current.forEach((el, chId) => {
-        const gr = info.chGrs.get(chId) ?? 0;
-        el.style.height = `${Math.max(0, Math.min(100, Math.round(gr)))}%`;
+        const pct = Math.max(0, Math.min(100, Math.round(info.chGrs.get(chId) ?? 0)));
+        if (lastGrs.get(chId) !== pct) {
+          lastGrs.set(chId, pct);
+          el.style.height = `${pct}%`;
+        }
       });
     });
     return () => registerTick(null);
@@ -295,6 +316,16 @@ export const UtilityView: React.FC<UtilityViewProps> = ({
               }}
             />
           </label>
+          {activeFileName && onStopAudioFile && (
+            <button
+              type="button"
+              onClick={() => onStopAudioFile(selectedChannel.id)}
+              title={`Dừng phát file ${activeFileName}`}
+              className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold active-red max-w-[110px] truncate"
+            >
+              ⏹ {activeFileName}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onRoutePreferredKind('MAC_LPB')}

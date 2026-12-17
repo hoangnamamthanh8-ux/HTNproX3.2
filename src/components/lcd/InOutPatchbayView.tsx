@@ -82,9 +82,19 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
     computeWires();
     const wrap = wrapRef.current;
     if (!wrap) return;
-    const ro = new ResizeObserver(computeWires);
+    let resizeRaf = 0;
+    const ro = new ResizeObserver(() => {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        computeWires();
+      });
+    });
     ro.observe(wrap);
-    return () => ro.disconnect();
+    return () => {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      ro.disconnect();
+    };
   }, [activeInputs, activeOutputs, selectedNodeId]);
 
   const regNode = (id: string) => (el: HTMLElement | null) => {

@@ -261,6 +261,11 @@ test('computeLogRtaSpectrum pools 4096-pt FFT bins into log-spaced 20Hz-20kHz ba
   const idx1k = Math.floor((Math.log10(1000 / 20) / Math.log10(20000 / 20)) * 64);
   assert.ok(spectrum[idx1k] > 0.75, `Expected 1kHz band > 0.75, got ${spectrum[idx1k]}`);
   assert.ok(spectrum[2] < 0.05, 'Low silent band stays near 0');
+
+  const reuseBuf = new Array<number>(64).fill(0);
+  const ret = computeLogRtaSpectrum(freqDb, sr, fftSize, 64, 20, 20000, -88, -6, reuseBuf);
+  assert.equal(ret, reuseBuf);
+  assert.ok(Math.abs(reuseBuf[idx1k] - spectrum[idx1k]) < 1e-6);
 });
 
 test('computeWaveformPeakRms and evaluateGateEnvelope compute dBFS and gate hysteresis cleanly', () => {
@@ -341,7 +346,91 @@ test('buildVocalChainPatch syncs fxSend with sends[] and honors individual vocal
   assert.ok((patch.heater?.satDrive || 0) > 5);
 });
 
+import {
+  computeReverbIrParams,
+  computeStereoPeakRmsAndCorrelation,
+  linearGainToMeterPct,
+} from './dspMath';
 
+test('stereo telemetry computes L/R peaks, phase correlation (+1 in-phase, -1 inverted), and reverb IR params', () => {
+  const n = 256;
+  const sigL = new Float32Array(n);
+  const sigR = new Float32Array(n);
+  const sigInv = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const s = 0.5 * Math.sin((2 * Math.PI * i) / 32);
+    sigL[i] = s;
+    sigR[i] = s * 0.5;
+    sigInv[i] = -s;
+  }
 
+  const monoStats = computeStereoPeakRmsAndCorrelation(sigL, sigR);
+  assert.ok(monoStats.correlation > 0.98);
+  assert.ok(monoStats.peakLDb > monoStats.peakRDb);
+  assert.ok(monoStats.leftPct > monoStats.rightPct);
 
+  const invStats = computeStereoPeakRmsAndCorrelation(sigL, sigInv);
+  assert.ok(invStats.correlation < -0.98);
+
+  assert.equal(linearGainToMeterPct(0), 4);
+  assert.equal(linearGainToMeterPct(1), 100);
+
+  const hall = computeReverbIrParams(80, 75, false);
+  const plate = computeReverbIrParams(40, 50, true);
+  assert.ok(hall.seconds > plate.seconds);
+  assert.ok(hall.lpfHz > plate.lpfHz);
+});
+
+import {
+  resolveX32PluginDef,
+  getDefaultPluginParams,
+  mergePluginParams,
+  isDelayPluginEngine,
+  computeX32PluginCurve,
+} from './dspMath';
+import { X32_PLUGIN_CATALOG, createInitialFxRackState } from '../data/consolePresets';
+
+test('X32 Compact FX suite catalog, 8-slot rack, parameter clamping, and legacy aliases work properly', () => {
+  assert.equal(X32_PLUGIN_CATALOG.length, 23);
+  const ids = new Set(X32_PLUGIN_CATALOG.map((p) => p.id));
+  assert.equal(ids.size, 23);
+  for (const plugin of X32_PLUGIN_CATALOG) {
+    assert.equal(plugin.params.length, 6, `${plugin.name} should expose 6 rotary parameters`);
+  }
+
+  const rack = createInitialFxRackState();
+  assert.equal(rack.activeSlot, 1);
+  assert.deepEqual(Object.keys(rack.slots).sort(), ['1', '2', '3', '4', '5', '6', '7', '8']);
+  assert.equal(rack.slots[5].engine, 'X32 Fair Comp');
+  assert.equal(rack.slots[8].engine, 'X32 Edison EX1');
+
+  const legacyUltimo = resolveX32PluginDef(X32_PLUGIN_CATALOG, 'XR12 Ultimo / Studio 76');
+  assert.equal(legacyUltimo.id, 'x32_ultimo_comp');
+  const vintageRev = resolveX32PluginDef(X32_PLUGIN_CATALOG, 'X32 Vintage Reverb');
+  assert.equal(vintageRev.category, 'REVERB');
+
+  const merged = mergePluginParams(vintageRev, { decay: 99, preDelay: -10 });
+  assert.equal(merged.decay, 8.0);
+  assert.equal(merged.preDelay, 0);
+  assert.equal(merged.hiCut, getDefaultPluginParams(vintageRev).hiCut);
+
+  assert.equal(isDelayPluginEngine('X32 3-Tap Delay'), true);
+  assert.equal(isDelayPluginEngine('X32 Fair Comp'), false);
+
+  for (const catSample of [
+    vintageRev,
+    resolveX32PluginDef(X32_PLUGIN_CATALOG, 'X32 Stereo Delay'),
+    resolveX32PluginDef(X32_PLUGIN_CATALOG, 'X32 Stereo Chorus'),
+    resolveX32PluginDef(X32_PLUGIN_CATALOG, 'X32 Combinator'),
+    resolveX32PluginDef(X32_PLUGIN_CATALOG, 'X32 Stereo Exciter'),
+  ]) {
+    const curve = computeX32PluginCurve(catSample, getDefaultPluginParams(catSample), 24);
+    assert.equal(curve.length, 24);
+    assert.ok(curve.every((v) => Number.isFinite(v) && v >= 0 && v <= 1));
+  }
+
+  assert.equal(formatFxRouteBadge(5, 'INSERT_CH', 8), 'Insert CH08');
+  assert.equal(formatFxRouteBadge(8, 'INSERT_CH', 63), 'Insert MAIN');
+  assert.equal(formatFxRouteBadge(6, 'BUS_GROUP'), 'Bus FX6');
+});
 

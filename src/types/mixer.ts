@@ -225,6 +225,50 @@ export type ChannelStripPresetId =
   | 'music_dj'
   | 'flat';
 
+export type FxSlotId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export type FxActiveSlot = FxSlotId | 'XTEC';
+
+export type X32PluginCategory =
+  | 'REVERB'
+  | 'DELAY'
+  | 'MODULATION'
+  | 'DYNAMICS'
+  | 'EQ_ENHANCER';
+
+export type X32FaceplateTheme =
+  | 'emerald-rev'
+  | 'amber-delay'
+  | 'violet-mod'
+  | 'gunmetal-76'
+  | 'tube-fair'
+  | 'opto-la2a'
+  | 'cobalt-xtec'
+  | 'ruby-exciter'
+  | 'gold-combinator';
+
+export interface X32PluginParamDef {
+  key: string;
+  label: string;
+  shortLabel: string;
+  min: number;
+  max: number;
+  step: number;
+  unit: string;
+  defaultVal: number;
+  accent?: 'cyan' | 'amber' | 'green' | 'purple' | 'orange' | 'red';
+}
+
+export interface X32PluginDef {
+  id: string;
+  name: string;
+  hardwareModel: string;
+  category: X32PluginCategory;
+  faceplateTheme: X32FaceplateTheme;
+  summary: string;
+  isInsertPreferred: boolean;
+  params: X32PluginParamDef[];
+}
+
 export interface EchoParams {
   levelPct: number;
   directPct: number;
@@ -251,6 +295,8 @@ export interface FxSlotState {
   p1: number;
   p2: number;
   p3: number;
+  pluginParams?: Record<string, number>;
+  insertTargetChId?: number;
   echo?: EchoParams;
   title: string;
   sub: string;
@@ -289,8 +335,8 @@ export interface VocalStage {
 }
 
 export interface FxRackState {
-  activeSlot: 1 | 2 | 3 | 4 | 5;
-  slots: Record<1 | 2 | 3 | 4, FxSlotState>;
+  activeSlot: FxActiveSlot;
+  slots: Record<FxSlotId, FxSlotState>;
   vocalPreset: 'pop' | 'bolero' | 'live';
   vocalStages: VocalStage[];
 }

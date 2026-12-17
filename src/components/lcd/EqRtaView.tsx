@@ -91,7 +91,21 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   const smoothPreRef = useRef<number[]>(new Array(96).fill(0.28));
   const frozenBands31Ref = useRef<number[]>(new Array(31).fill(0.28));
   const peakHold31Ref = useRef<number[]>(new Array(31).fill(0.3));
+  const spec96BufRef = useRef<number[]>(new Array(96).fill(0));
+  const preSpec96BufRef = useRef<number[]>(new Array(96).fill(0));
+  const spec31BufRef = useRef<number[]>(new Array(31).fill(0));
+  const cvsSizeMapRef = useRef<WeakMap<HTMLCanvasElement, { w: number; h: number }>>(new WeakMap());
+  const idleSettledRef = useRef(false);
   const dragGeqRef = useRef(false);
+
+  const getCvsDims = (cvs: HTMLCanvasElement) => {
+    const cached = cvsSizeMapRef.current.get(cvs);
+    if (cached && cached.w >= 10 && cached.h >= 10) return cached;
+    const rect = cvs.getBoundingClientRect();
+    const dims = { w: rect.width, h: rect.height };
+    if (dims.w >= 10 && dims.h >= 10) cvsSizeMapRef.current.set(cvs, dims);
+    return dims;
+  };
 
   const geqRef = useRef(geq);
   geqRef.current = geq;
@@ -121,11 +135,11 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   const drawRtaGeq = () => {
     const cvs = rtaCanvasRef.current;
     if (!cvs) return;
-    const rect = cvs.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) return;
+    const { w: cw, h: ch } = getCvsDims(cvs);
+    if (cw < 10 || ch < 10) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.floor(rect.width * dpr);
-    const h = Math.floor(rect.height * dpr);
+    const w = Math.floor(cw * dpr);
+    const h = Math.floor(ch * dpr);
     if (cvs.width !== w || cvs.height !== h) {
       cvs.width = w;
       cvs.height = h;
@@ -133,8 +147,6 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
     const ctx = cvs.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const cw = rect.width;
-    const ch = rect.height;
 
     // Deep slate gradient canvas (Image 2 aesthetic)
     const bg = ctx.createLinearGradient(0, 0, 0, ch);
@@ -227,8 +239,8 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
 
     if (analyser && audioEngine.isAudioRunning && !g.freeze) {
       analyser.getFloatFrequencyData(floatBuf);
-      live96 = computeLogRtaSpectrum(floatBuf, sr, analyser.fftSize, N96, minHz, maxHz, minDb, maxDb);
-      live31 = computeLogRtaSpectrum(floatBuf, sr, analyser.fftSize, 31, 20, 20000, minDb, maxDb);
+      live96 = computeLogRtaSpectrum(floatBuf, sr, analyser.fftSize, N96, minHz, maxHz, minDb, maxDb, spec96BufRef.current);
+      live31 = computeLogRtaSpectrum(floatBuf, sr, analyser.fftSize, 31, 20, 20000, minDb, maxDb, spec31BufRef.current);
       if (audioEngine.masterPreAnalyser) {
         audioEngine.masterPreAnalyser.getFloatFrequencyData(audioEngine.masterPreFloatFft);
         pre96 = computeLogRtaSpectrum(
@@ -240,6 +252,7 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
           maxHz,
           minDb,
           maxDb,
+          preSpec96BufRef.current,
         );
       }
     }
@@ -380,10 +393,13 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
       if (px === 0) ctx.moveTo(padL + px, y);
       else ctx.lineTo(padL + px, y);
     }
+    if (!ui.isHoldRaw) {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+      ctx.lineWidth = 4.8;
+      ctx.stroke();
+    }
     ctx.strokeStyle = ui.isHoldRaw ? '#64748b' : '#f8fafc';
-    ctx.shadowColor = '#38bdf8';
-    ctx.shadowBlur = ui.isHoldRaw ? 0 : 8;
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.0;
     ctx.stroke();
     ctx.restore();
 
@@ -532,18 +548,71 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   };
 
   useEffect(() => {
+    const els = [rtaCanvasRef.current, subPhaseCanvasRef.current, subMagCanvasRef.current].filter(
+      Boolean,
+    ) as HTMLCanvasElement[];
+    if (els.length === 0 || typeof ResizeObserver === 'undefined') return;
+    let resizeRaf = 0;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const target = entry.target as HTMLCanvasElement;
+        cvsSizeMapRef.current.set(target, { w: entry.contentRect.width, h: entry.contentRect.height });
+      }
+      idleSettledRef.current = false;
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        drawRtaGeq();
+        drawSubAlign();
+      });
+    });
+    els.forEach((el) => ro.observe(el));
+    return () => {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      ro.disconnect();
+    };
+  }, [subMode]);
+
+  useEffect(() => {
+    idleSettledRef.current = false;
     drawRtaGeq();
     drawSubAlign();
   }, [geq, subMode, targetCurve, showProblems, showBandsOverlay, zoomLow, activeSpotIdx, spotFreqHz, isHoldRaw]);
 
   useEffect(() => {
+    let lastLvlL = -1;
+    let lastLvlR = -1;
+    let lastPeakTxt = '';
+    let lastRmsTxt = '';
+
     registerTick((info) => {
-      const lvl = Math.max(4, Math.min(100, Math.round(info.masterLevelPct)));
-      if (meterLRef.current) meterLRef.current.style.height = `${lvl}%`;
-      if (meterRRef.current) meterRRef.current.style.height = `${Math.max(4, Math.min(100, lvl - 2))}%`;
-      if (peakReadoutRef.current) peakReadoutRef.current.textContent = info.tpDb.replace(' dBTP', ' dBFS');
-      if (rmsReadoutRef.current) rmsReadoutRef.current.textContent = `${info.lufsStr} dBFS`;
-      drawRtaGeq();
+      const lvlL = Math.max(4, Math.min(100, Math.round(info.masterLPct ?? info.masterLevelPct)));
+      const lvlR = Math.max(4, Math.min(100, Math.round(info.masterRPct ?? info.masterLevelPct)));
+      if (meterLRef.current && lvlL !== lastLvlL) {
+        lastLvlL = lvlL;
+        meterLRef.current.style.height = `${lvlL}%`;
+      }
+      if (meterRRef.current && lvlR !== lastLvlR) {
+        lastLvlR = lvlR;
+        meterRRef.current.style.height = `${lvlR}%`;
+      }
+      const pkTxt = info.tpDb.replace(' dBTP', ' dBFS');
+      if (peakReadoutRef.current && pkTxt !== lastPeakTxt) {
+        lastPeakTxt = pkTxt;
+        peakReadoutRef.current.textContent = pkTxt;
+      }
+      const rmsTxt = `${info.lufsStr} dBFS`;
+      if (rmsReadoutRef.current && rmsTxt !== lastRmsTxt) {
+        lastRmsTxt = rmsTxt;
+        rmsReadoutRef.current.textContent = rmsTxt;
+      }
+      if (audioEngine.isAudioRunning) {
+        idleSettledRef.current = false;
+        drawRtaGeq();
+      } else if (!idleSettledRef.current) {
+        idleSettledRef.current = true;
+        drawRtaGeq();
+      }
     });
     return () => registerTick(null);
   }, [registerTick]);

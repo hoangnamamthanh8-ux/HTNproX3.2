@@ -27,7 +27,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   onChange,
   title,
 }) => {
-  const dragRef = useRef<{ startY: number; startVal: number } | null>(null);
+  const dragRef = useRef<{ lastY: number; val: number } | null>(null);
   const clamped = Math.max(min, Math.min(max, value));
   const pct = max === min ? 50 : ((clamped - min) / (max - min)) * 100;
   const deg = (pct / 100) * 270 - 135;
@@ -41,14 +41,17 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { startY: e.clientY, startVal: clamped };
+    dragRef.current = { lastY: e.clientY, val: clamped };
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current) return;
-    const dy = dragRef.current.startY - e.clientY;
-    const delta = (dy / 115) * (max - min);
-    onChange(snap(dragRef.current.startVal + delta));
+    const dy = dragRef.current.lastY - e.clientY;
+    dragRef.current.lastY = e.clientY;
+    const sens = e.shiftKey ? 0.25 : 1;
+    const delta = (dy / 115) * (max - min) * sens;
+    dragRef.current.val = Math.max(min, Math.min(max, dragRef.current.val + delta));
+    onChange(snap(dragRef.current.val));
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -64,7 +67,8 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const s = step || (max - min) / 36;
+    const baseStep = step || (max - min) / 36;
+    const s = e.shiftKey ? baseStep * 0.25 : baseStep;
     onChange(snap(clamped + (e.deltaY < 0 ? s : -s)));
   };
 
@@ -150,7 +154,7 @@ export const HeaterRingKnob: React.FC<HeaterRingKnobProps> = ({
   onChange,
   onStartEdit,
 }) => {
-  const dragRef = useRef<{ startY: number; startVal: number } | null>(null);
+  const dragRef = useRef<{ lastY: number; val: number } | null>(null);
   const clamped = Math.max(min, Math.min(max, value));
   const pct = max === min ? 50 : ((clamped - min) / (max - min)) * 100;
   const deg = (pct / 100) * 270 - 135;
@@ -168,14 +172,16 @@ export const HeaterRingKnob: React.FC<HeaterRingKnobProps> = ({
     e.preventDefault();
     onStartEdit?.();
     e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { startY: e.clientY, startVal: clamped };
+    dragRef.current = { lastY: e.clientY, val: clamped };
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current) return;
-    const dy = dragRef.current.startY - e.clientY;
-    const next = Math.max(min, Math.min(max, dragRef.current.startVal + (dy / 115) * (max - min)));
-    onChange(next);
+    const dy = dragRef.current.lastY - e.clientY;
+    dragRef.current.lastY = e.clientY;
+    const sens = e.shiftKey ? 0.25 : 1;
+    dragRef.current.val = Math.max(min, Math.min(max, dragRef.current.val + (dy / 115) * (max - min) * sens));
+    onChange(dragRef.current.val);
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -192,7 +198,7 @@ export const HeaterRingKnob: React.FC<HeaterRingKnobProps> = ({
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
     onStartEdit?.();
-    const s = (max - min) / 36;
+    const s = ((max - min) / 36) * (e.shiftKey ? 0.25 : 1);
     onChange(Math.max(min, Math.min(max, clamped + (e.deltaY < 0 ? s : -s))));
   };
 

@@ -4,7 +4,9 @@ import {
   BankLayerId,
   ChannelStripPresetId,
   EqBandKey,
+  FxActiveSlot,
   FxRackState,
+  FxSlotId,
   FxSlotState,
   GeqState,
   HeaterState,
@@ -105,10 +107,10 @@ interface LcdViewportProps {
   onToggleGate: () => void;
   onUpdateGateThr: (thr: number) => void;
   onAutoSense: () => void;
-  onSelectFxSlot: (slot: 1 | 2 | 3 | 4 | 5) => void;
-  onToggleFxSlotPower: (slot: 1 | 2 | 3 | 4) => void;
+  onSelectFxSlot: (slot: FxActiveSlot) => void;
+  onToggleFxSlotPower: (slot: FxSlotId) => void;
   onUpdateFxSlot: (
-    slot: 1 | 2 | 3 | 4,
+    slot: FxSlotId,
     patch: Partial<FxSlotState> | ((prev: FxSlotState) => Partial<FxSlotState>),
   ) => void;
   onSelectVocalPreset: (preset: 'pop' | 'bolero' | 'live') => void;
@@ -189,6 +191,9 @@ interface LcdViewportProps {
   onResetConsole: () => void;
   onToggleEcoCpu: () => void;
   onClearPacketLogs: () => void;
+  activeFileName?: string | null;
+  onStopAudioFile?: (chId: number) => void;
+  onOpenShortcutsModal?: () => void;
 }
 
 const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
@@ -293,6 +298,17 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
               {props.licenseActivated ? '🔓 PRO KEY OK' : '🔒 NHẬP KEY OFFLINE'}
             </button>
             <span className="text-slate-300">{clockText}</span>
+            {props.onOpenShortcutsModal && (
+              <button
+                type="button"
+                onClick={props.onOpenShortcutsModal}
+                title="Phím tắt & Điều khiển chính xác (?)"
+                aria-label="Mở bảng phím tắt"
+                className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-slate-300"
+              >
+                ⌨ ?
+              </button>
+            )}
             <button
               type="button"
               onClick={onToggleLcdExpanded}
@@ -536,6 +552,8 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             hasCopiedChannel={props.hasCopiedChannel}
             onSetInputSource={props.onSetInputSource}
             onUploadAudioFile={props.onUploadAudioFile}
+            activeFileName={props.activeFileName}
+            onStopAudioFile={props.onStopAudioFile}
             onRoutePreferredKind={(k) => props.onRoutePreferredKind(k)}
             registerTick={props.registerTick}
           />

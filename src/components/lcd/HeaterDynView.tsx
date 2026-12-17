@@ -120,15 +120,24 @@ export const HeaterDynView: React.FC<HeaterDynViewProps> = ({
   hdRef.current = hd;
   const chRef = useRef(ch);
   chRef.current = ch;
+  const cvsSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const idleSettledRef = useRef(false);
 
   const drawAnalyzer = () => {
     const cvs = cvsRef.current;
     if (!cvs) return;
-    const rect = cvs.getBoundingClientRect();
-    if (rect.width < 20 || rect.height < 20) return;
+    let cw = cvsSizeRef.current.w;
+    let chH = cvsSizeRef.current.h;
+    if (cw < 20 || chH < 20) {
+      const rect = cvs.getBoundingClientRect();
+      cw = rect.width;
+      chH = rect.height;
+      if (cw >= 20 && chH >= 20) cvsSizeRef.current = { w: cw, h: chH };
+    }
+    if (cw < 20 || chH < 20) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.floor(rect.width * dpr);
-    const h = Math.floor(rect.height * dpr);
+    const w = Math.floor(cw * dpr);
+    const h = Math.floor(chH * dpr);
     if (cvs.width !== w || cvs.height !== h) {
       cvs.width = w;
       cvs.height = h;
@@ -136,8 +145,6 @@ export const HeaterDynView: React.FC<HeaterDynViewProps> = ({
     const ctx = cvs.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const cw = rect.width;
-    const chH = rect.height;
 
     const padL = 26;
     const padR = 26;
@@ -207,17 +214,20 @@ export const HeaterDynView: React.FC<HeaterDynViewProps> = ({
     // Live FFT spectrum trace
     const chain = audioEngine.chains.get(curCh.id);
     const running = audioEngine.isAudioRunning;
+    if (running && chain) {
+      chain.analyser.getByteFrequencyData(chain.fftData);
+    }
     ctx.beginPath();
     const steps = 110;
+    const nyquist = audioEngine.sampleRate * 0.5;
     for (let i = 0; i <= steps; i++) {
       const norm = i / steps;
       const f = 20 * Math.pow(10, norm * 3);
       let amp = 0.16 + Math.sin(norm * 22) * 0.05 + Math.cos(norm * 53) * 0.04;
       if (running && chain) {
-        chain.analyser.getByteFrequencyData(chain.fftData);
         const bin = Math.min(
           chain.fftData.length - 1,
-          Math.max(0, Math.floor((f / (audioEngine.sampleRate / 2)) * chain.fftData.length)),
+          Math.max(0, Math.floor((f / nyquist) * chain.fftData.length)),
         );
         amp = 0.06 + (chain.fftData[bin] / 255) * 0.72;
       }
@@ -293,10 +303,11 @@ export const HeaterDynView: React.FC<HeaterDynViewProps> = ({
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
+    ctx.strokeStyle = 'rgba(45, 212, 191, 0.24)';
+    ctx.lineWidth = 5;
+    ctx.stroke();
     ctx.strokeStyle = 'rgba(45, 212, 191, 0.92)';
     ctx.lineWidth = 2;
-    ctx.shadowColor = '#2dd4bf';
-    ctx.shadowBlur = 8;
     ctx.stroke();
     ctx.restore();
 
@@ -318,30 +329,87 @@ export const HeaterDynView: React.FC<HeaterDynViewProps> = ({
   };
 
   useEffect(() => {
+    const cvs = cvsRef.current;
+    if (!cvs || typeof ResizeObserver === 'undefined') return;
+    let resizeRaf = 0;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        cvsSizeRef.current = { w: entry.contentRect.width, h: entry.contentRect.height };
+      }
+      idleSettledRef.current = false;
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        drawAnalyzer();
+      });
+    });
+    ro.observe(cvs);
+    return () => {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      ro.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    idleSettledRef.current = false;
     drawAnalyzer();
   }, [hd, ch.compThr, ch.compOn]);
 
   useEffect(() => {
+    let lastInL = -1;
+    let lastInR = -1;
+    let lastOutL = -1;
+    let lastOutR = -1;
+    let lastGrPct = -1;
+    let lastClipPct = -1;
+    let lastClipThr = '';
+
     registerTick((info) => {
       const inL = Math.max(5, Math.min(100, Math.round(info.selectedInPct)));
       const inR = Math.max(5, Math.min(100, Math.round(info.selectedInPct * 0.95)));
       const outL = Math.max(5, Math.min(100, Math.round(info.selectedOutPct)));
       const outR = Math.max(5, Math.min(100, Math.round(info.selectedOutPct * 0.96)));
-      if (inMeterLRef.current) inMeterLRef.current.style.height = `${inL}%`;
-      if (inMeterRRef.current) inMeterRRef.current.style.height = `${inR}%`;
-      if (outMeterLRef.current) outMeterLRef.current.style.height = `${outL}%`;
-      if (outMeterRRef.current) outMeterRRef.current.style.height = `${outR}%`;
+      if (inMeterLRef.current && inL !== lastInL) {
+        lastInL = inL;
+        inMeterLRef.current.style.height = `${inL}%`;
+      }
+      if (inMeterRRef.current && inR !== lastInR) {
+        lastInR = inR;
+        inMeterRRef.current.style.height = `${inR}%`;
+      }
+      if (outMeterLRef.current && outL !== lastOutL) {
+        lastOutL = outL;
+        outMeterLRef.current.style.height = `${outL}%`;
+      }
+      if (outMeterRRef.current && outR !== lastOutR) {
+        lastOutR = outR;
+        outMeterRRef.current.style.height = `${outR}%`;
+      }
       const grPct = Math.max(4, Math.min(100, Math.round(info.selectedGrPct || (hdRef.current.compPct * 0.35))));
-      const grDb = -((grPct / 100) * 14);
-      if (compGrFillRef.current) compGrFillRef.current.style.height = `${grPct}%`;
-      if (compGrTextRef.current) compGrTextRef.current.textContent = `${grDb.toFixed(1)} dB`;
+      if (grPct !== lastGrPct) {
+        lastGrPct = grPct;
+        const grDb = -((grPct / 100) * 14);
+        if (compGrFillRef.current) compGrFillRef.current.style.height = `${grPct}%`;
+        if (compGrTextRef.current) compGrTextRef.current.textContent = `${grDb.toFixed(1)} dB`;
+      }
       const clipActive = hdRef.current.stages.clipper;
       const clipPct = clipActive ? Math.max(8, Math.min(95, Math.round((info.selectedOutPct * 0.6) + Math.abs(hdRef.current.clipThr)))) : 8;
-      if (clipMeterFillRef.current) clipMeterFillRef.current.style.height = `${clipPct}%`;
-      if (clipTextRef.current) {
-        clipTextRef.current.textContent = `${hdRef.current.clipThr.toFixed(1)} dB`;
+      if (clipMeterFillRef.current && clipPct !== lastClipPct) {
+        lastClipPct = clipPct;
+        clipMeterFillRef.current.style.height = `${clipPct}%`;
       }
-      drawAnalyzer();
+      const clipTxt = `${hdRef.current.clipThr.toFixed(1)} dB`;
+      if (clipTextRef.current && clipTxt !== lastClipThr) {
+        lastClipThr = clipTxt;
+        clipTextRef.current.textContent = clipTxt;
+      }
+      if (audioEngine.isAudioRunning) {
+        idleSettledRef.current = false;
+        drawAnalyzer();
+      } else if (!idleSettledRef.current) {
+        idleSettledRef.current = true;
+        drawAnalyzer();
+      }
     });
     return () => registerTick(null);
   }, [registerTick]);

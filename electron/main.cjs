@@ -21,6 +21,13 @@ function getUdpSocket() {
   if (!udpSocket) {
     udpSocket = dgram.createSocket('udp4');
     udpSocket.on('error', () => {});
+    udpSocket.on('listening', () => {
+      try {
+        udpSocket.setBroadcast(true);
+      } catch {
+        // ignore if broadcast cannot be enabled
+      }
+    });
     udpSocket.on('message', (msg, rinfo) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('osc:rx', {

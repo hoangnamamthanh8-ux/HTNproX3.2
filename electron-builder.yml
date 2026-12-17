@@ -28,6 +28,9 @@ mac:
   identity: null
   hardenedRuntime: false
   gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
   extendInfo:
     NSMicrophoneUsageDescription: HTNproX X32 Console cần quyền truy cập micro và giao diện âm thanh USB/Loopback để xử lý tín hiệu trực tiếp.
     NSAudioCaptureUsageDescription: HTNproX X32 Console cần quyền thu âm thanh hệ thống và Soundcard USB cho bàn mixer DSP.
@@ -46,6 +49,7 @@ mac:
 win:
   icon: build/icon.ico
   requestedExecutionLevel: asInvoker
+  artifactName: ${productName}-${version}-win7plus-${arch}-portable.${ext}
   target:
     - target: nsis
       arch:
@@ -77,7 +81,6 @@ portable:
 dmg:
   title: ${productName} ${version}
   format: UDZO
-  filesystem: HFS+
   writeUpdateInfo: false
   window:
     width: 540
@@ -89,7 +92,4 @@ dmg:
       y: 185
       type: link
       path: /Applications
-  artifactName: ${productName}-${version}-mac-${arch}.${ext}
-
-zip:
   artifactName: ${productName}-${version}-mac-${arch}.${ext}

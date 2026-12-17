@@ -200,8 +200,8 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
               >
                 SAVE SCN
               </button>
-              <div className="grid grid-cols-2 gap-0.5">
-                {[1, 2, 3, 4].map((slot) => {
+              <div className="grid grid-cols-4 gap-0.5">
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((slot) => {
                   const hasSaved = savedSceneSlots.includes(slot);
                   return (
                     <button
@@ -209,7 +209,8 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
                       type="button"
                       onClick={() => onLoadScene(slot)}
                       aria-pressed={currentSceneSlot === slot}
-                      className={`hw-btn py-0.5 rounded text-[6.5px] font-bold flex items-center justify-center gap-0.5 ${
+                      title={hasSaved ? `Scene SC0${slot} (Đã lưu • Alt+${slot})` : `Scene SC0${slot} (Trống • Alt+${slot})`}
+                      className={`hw-btn py-0.5 rounded text-[6px] font-bold flex items-center justify-center gap-0.5 ${
                         currentSceneSlot === slot
                           ? 'active-blue'
                           : hasSaved
@@ -217,7 +218,7 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
                             : ''
                       }`}
                     >
-                      <span>SC0{slot}</span>
+                      <span>S{slot}</span>
                       {hasSaved && (
                         <span className="inline-block w-1 h-1 rounded-full bg-emerald-400" aria-hidden="true" />
                       )}

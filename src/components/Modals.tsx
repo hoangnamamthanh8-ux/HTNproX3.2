@@ -588,6 +588,8 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
               ['← / →', 'Chọn kênh kế tiếp / trước đó'],
               ['M / S', 'Mute / Solo kênh đang chọn'],
               ['F', 'Bật / Tắt Auto FBE chống hú'],
+              ['R', 'Bật / Dừng thu âm Master Stereo .WAV'],
+              ['Alt + 1..8', 'Gọi nhanh Scene SC01 – SC08'],
               ['Shift + Kéo / Lăn', 'Tinh chỉnh mịn 4x (Fader & Knob)'],
               ['Double-Click Fader', 'Đưa về 0.0 dB Unity (hoặc 0% SOF)'],
               ['Ctrl/Cmd + Z', 'Hoàn tác (Undo) thao tác mixer'],

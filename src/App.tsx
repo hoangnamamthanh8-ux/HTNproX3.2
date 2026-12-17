@@ -1028,6 +1028,7 @@ export default function App() {
   }, []);
 
   const handleToggleMuteGroup = useCallback((idx: number) => {
+    recordUndoSnapshot();
     const ids = new Set(getMuteGroupChannelIds(idx));
     setMuteGroups((prev) => {
       const nextVal = !prev[idx];
@@ -1036,7 +1037,7 @@ export default function App() {
       setChannels((chs) => chs.map((c) => (ids.has(c.id) ? { ...c, mute: nextVal } : c)));
       return next;
     });
-  }, []);
+  }, [recordUndoSnapshot]);
 
   const handleSaveCurrentScene = useCallback(() => {
     const payload = {
@@ -1046,6 +1047,10 @@ export default function App() {
       geqState,
       fxRackState,
       globalParams,
+      proQBands,
+      autoFbeActive,
+      autoDucking,
+      bpm,
     };
     try {
       localStorage.setItem(`x32_pro_scene_${currentSceneSlot}`, JSON.stringify(payload));
@@ -1056,7 +1061,7 @@ export default function App() {
     } catch {
       showToast('Không thể lưu Scene vào localStorage');
     }
-  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, currentSceneSlot, showToast]);
+  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, proQBands, autoFbeActive, autoDucking, bpm, currentSceneSlot, showToast]);
 
   const handleLoadScene = useCallback(
     (slot: number) => {
@@ -1067,7 +1072,8 @@ export default function App() {
           showToast(`Đã chọn Scene SC0${slot} (chưa có bản lưu, nhấn SAVE SCN để ghi)`);
           return;
         }
-        const parsed = JSON.parse(raw) as Partial<FullShowPayload>;
+        const parsed = JSON.parse(raw) as Partial<FullShowPayload> & { bpm?: number };
+        recordUndoSnapshot();
         if (parsed.channels) {
           setChannels((prev) => {
             const hydrated = hydrateChannelList(prev, parsed.channels);
@@ -1081,16 +1087,27 @@ export default function App() {
         if (parsed.geqState && recallScope.eq) {
           setGeqState({ ...createInitialGeqState(), ...parsed.geqState });
         }
+        if (Array.isArray(parsed.proQBands) && parsed.proQBands.length > 0 && recallScope.eq) {
+          setProQBands(parsed.proQBands);
+        }
         if (parsed.fxRackState && recallScope.fxRouting) {
           setFxRackState(hydrateFxRackState(parsed.fxRackState));
         }
         if (parsed.globalParams) setGlobalParams(parsed.globalParams);
+        if (typeof parsed.autoDucking === 'boolean') setAutoDucking(parsed.autoDucking);
+        if (typeof parsed.autoFbeActive === 'boolean' && stateRef.current.licenseState.activated) {
+          setAutoFbeActive(parsed.autoFbeActive);
+        }
+        if (typeof parsed.bpm === 'number' && parsed.bpm >= 55 && parsed.bpm <= 200) {
+          setBpm(parsed.bpm);
+          audioEngine.updateDelayTime(parsed.bpm);
+        }
         showToast(`Đã gọi Scene SC0${slot} theo Recall Scope`);
       } catch {
         showToast(`Lỗi khi đọc Scene SC0${slot}`);
       }
     },
-    [recallScope, showToast],
+    [recallScope, recordUndoSnapshot, showToast],
   );
 
   const midiRuntimeRef = useRef({ midiLearnActive: false, midiBindings });
@@ -1934,6 +1951,11 @@ export default function App() {
         });
         return;
       }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && /^[1-8]$/.test(e.key)) {
+        e.preventDefault();
+        handleLoadScene(Number(e.key));
+        return;
+      }
       if (e.code === 'Space') {
         e.preventDefault();
         handleToggleBandSynth();
@@ -1950,6 +1972,9 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         handleSaveCurrentScene();
+      } else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handleToggleWavRecord();
       } else if (e.key === 'f' || e.key === 'F') {
         if (!requireLicense('Auto FBE')) return;
         setAutoFbeActive((v) => !v);
@@ -1960,7 +1985,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeModal, lcdExpanded, handleToggleBandSynth, handleSaveCurrentScene, handleUndoConsole, handleRedoConsole, requireLicense, selectedChId, updateChannelWithLink]);
+  }, [activeModal, lcdExpanded, handleToggleBandSynth, handleSaveCurrentScene, handleLoadScene, handleToggleWavRecord, handleUndoConsole, handleRedoConsole, requireLicense, selectedChId, updateChannelWithLink]);
 
   const getLiveAiTelemetry = useCallback((): AiConsoleSnapshot => {
     const s = stateRef.current;
@@ -2504,6 +2529,7 @@ export default function App() {
             void file.text().then((txt) => {
               try {
                 const p = JSON.parse(txt) as Partial<FullShowPayload>;
+                recordUndoSnapshot();
                 if (p.channels) {
                   setChannels((prev) => hydrateChannelList(prev, p.channels));
                 }
@@ -2513,7 +2539,15 @@ export default function App() {
                 if (p.fxRackState) setFxRackState(hydrateFxRackState(p.fxRackState));
                 if (p.globalParams) setGlobalParams(p.globalParams);
                 if (typeof p.autoDucking === 'boolean') setAutoDucking(p.autoDucking);
+                if (typeof p.autoFbeActive === 'boolean' && stateRef.current.licenseState.activated) {
+                  setAutoFbeActive(p.autoFbeActive);
+                }
                 if (Array.isArray(p.proQBands) && p.proQBands.length > 0) setProQBands(p.proQBands);
+                if (p.activeBankLayer) setActiveBankLayer(p.activeBankLayer);
+                if (typeof p.selectedChId === 'number' && p.selectedChId >= 1 && p.selectedChId <= 63) {
+                  setSelectedChId(p.selectedChId);
+                }
+                if (p.recallScope) setRecallScope({ ...DEFAULT_RECALL_SCOPE, ...p.recallScope });
                 showToast(`Đã nạp Show: ${file.name}`);
               } catch {
                 showToast('File Show JSON không hợp lệ');
@@ -2527,9 +2561,7 @@ export default function App() {
           }}
           onPasteChannel={() => {
             if (!copiedChannel) return;
-            setChannels((prev) =>
-              prev.map((c) => (c.id === selectedChId ? { ...c, ...copiedChannel } : c)),
-            );
+            updateChannelWithLink(selectedChId, () => copiedChannel);
             showToast(`Đã paste vào ${selectedChannel.code}`);
           }}
           onSetChannelInputSource={(chId, src) => {

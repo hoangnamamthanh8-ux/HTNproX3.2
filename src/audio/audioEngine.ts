@@ -637,13 +637,30 @@ export class MixerAudioEngine {
   createImpulseResponse(seconds = 2.2, decay = 2.5): AudioBuffer | null {
     if (!this.ctx) return null;
     const rate = this.ctx.sampleRate;
-    const len = Math.floor(rate * seconds);
+    const len = Math.max(128, Math.floor(rate * seconds));
     const impulse = this.ctx.createBuffer(2, len, rate);
+    const attackSamples = Math.max(1, Math.floor(rate * 0.012));
+    const earlyTaps = [0.007, 0.013, 0.021, 0.031];
     for (let ch = 0; ch < 2; ch++) {
       const data = impulse.getChannelData(ch);
+      let prev = 0;
       for (let i = 0; i < len; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+        const progress = i / len;
+        const env = Math.pow(1 - progress, decay);
+        const attack = i < attackSamples ? i / attackSamples : 1;
+        const white = Math.random() * 2 - 1;
+        // Subtle 1-pole damping for warmer analog reverb tail
+        prev = prev * 0.22 + white * 0.78;
+        data[i] = prev * env * attack;
       }
+      // Asymmetric stereo early-reflection clusters for natural width
+      earlyTaps.forEach((sec, tIdx) => {
+        const offsetSec = sec + (ch === 1 ? 0.0023 * (tIdx + 1) : 0);
+        const idx = Math.floor(offsetSec * rate);
+        if (idx > 0 && idx < len) {
+          data[idx] += (tIdx % 2 === 0 ? 1 : -1) * (0.28 / (tIdx + 1));
+        }
+      });
     }
     return impulse;
   }

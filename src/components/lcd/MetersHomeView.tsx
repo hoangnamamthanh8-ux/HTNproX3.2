@@ -59,17 +59,13 @@ const ROOM_SPOTS = [
   { id: 'P4', color: '#22c55e', freq: 2100 },
   { id: 'P5', color: '#ef4444', freq: 8400 },
 ] as const;
-const EQ4_KEYS: EqBandKey[] = ['low', 'lomid', 'himid', 'high'];
 
 export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
-  channels,
   proQBands,
   selectedProQIdx,
   selectedChannel,
   onSelectProQBand,
   onUpdateProQBand,
-  onSelectChannel,
-  onUpdateEqBand,
   onUpdateCh15Band,
   onResetCh15Flat,
   onUpdateGeqBand,
@@ -88,9 +84,8 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const [spotFreqHz, setSpotFreqHz] = useState<number>(63.8);
   const [rtaHoldOn, setRtaHoldOn] = useState<boolean>(true);
   const [showBottomRta, setShowBottomRta] = useState<boolean>(true);
-  const [bottomRightMode, setBottomRightMode] = useState<'ch15' | 'geq31'>('ch15');
-  const [selected4Idx, setSelected4Idx] = useState<number>(1);
-  const [selected15Idx, setSelected15Idx] = useState<number>(5);
+  const [bottomRightMode, setBottomRightMode] = useState<'ch15' | 'geq31'>('geq31');
+  const [selected15Idx, setSelected15Idx] = useState<number>(8);
 
   const homeLevelLRef = useRef<HTMLDivElement | null>(null);
   const homeLevelRRef = useRef<HTMLDivElement | null>(null);
@@ -103,7 +98,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const clipLatchRef = useRef<boolean>(false);
 
   const proqCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const panel2Eq4CanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const panel2Eq15CanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bottom15CanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const peakHoldRef = useRef<number[]>(new Array(72).fill(0.24));
@@ -118,7 +113,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const idleSettledRef = useRef(false);
 
   const dragProQRef = useRef(false);
-  const drag4IdxRef = useRef<number | null>(null);
+  const dragPanel2IdxRef = useRef<number | null>(null);
   const drag15IdxRef = useRef<number | null>(null);
   const dragGeqRef = useRef(false);
 
@@ -147,7 +142,6 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     rtaHoldOn,
     showBottomRta,
     bottomRightMode,
-    selected4Idx,
     selected15Idx,
   });
   propsRef.current = {
@@ -166,7 +160,6 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     rtaHoldOn,
     showBottomRta,
     bottomRightMode,
-    selected4Idx,
     selected15Idx,
   };
 
@@ -510,9 +503,9 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     ctx.restore();
   };
 
-  // PANEL 2: 4-BAND INPUT CHANNEL EQ (Image 3 Bottom-Center)
-  const drawPanel2Eq4 = () => {
-    const cvs = panel2Eq4CanvasRef.current;
+  // PANEL 2: 15-BAND INPUT CHANNEL EQ (25Hz - 16kHz per-channel)
+  const drawPanel2Eq15 = () => {
+    const cvs = panel2Eq15CanvasRef.current;
     if (!cvs) return;
     const { w: cw, h: ch } = getCvsDims(cvs);
     if (cw < 10 || ch < 10) return;
@@ -530,51 +523,64 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     ctx.fillStyle = '#060a10';
     ctx.fillRect(0, 0, cw, ch);
 
-    const padL = 24;
+    const padL = 26;
     const padR = 8;
     const padT = 8;
-    const padB = 13;
+    const padB = 14;
     const plotW = cw - padL - padR;
     const plotH = ch - padT - padB;
-    const xFromFreq = (f: number) =>
-      padL + ((Math.log10(Math.max(20, Math.min(20000, f))) - Math.log10(20)) / 3) * plotW;
     const yFromDb = (db: number) => padT + ((15 - Math.max(-15, Math.min(15, db))) / 30) * plotH;
+    const xForBand = (i: number) => padL + ((i + 0.5) / 15) * plotW;
 
-    // dB & freq grid
-    [10, 5, 0, -5, -10].forEach((db) => {
+    // Horizontal dB grid (+12, +6, 0, -6, -12)
+    [12, 6, 0, -6, -12].forEach((db) => {
       const y = yFromDb(db);
-      ctx.strokeStyle = db === 0 ? 'rgba(148,163,184,0.3)' : 'rgba(148,163,184,0.08)';
+      ctx.strokeStyle = db === 0 ? 'rgba(148,163,184,0.36)' : 'rgba(148,163,184,0.09)';
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(cw - padR, y);
       ctx.stroke();
-      if (db !== 5 && db !== -5) {
+      if (db !== 6 && db !== -6) {
         ctx.fillStyle = '#94a3b8';
         ctx.font = '600 6.5px monospace';
         ctx.fillText(`${db > 0 ? '+' : ''}${db}`, 2, y + 2);
       }
     });
 
-    [30, 100, 500, 2000, 5000, 10000].forEach((f) => {
-      const x = xFromFreq(f);
+    // Vertical 15-band frequency rails & labels
+    CH_15_EQ_FREQS.forEach((f, idx) => {
+      const x = xForBand(idx);
       ctx.strokeStyle = 'rgba(148,163,184,0.08)';
       ctx.beginPath();
       ctx.moveTo(x, padT);
       ctx.lineTo(x, ch - padB);
       ctx.stroke();
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '600 6.5px monospace';
-      ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x - 6, ch - 2);
+      if (idx % 2 === 0 || idx === 14) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '600 6px monospace';
+        const lbl = f >= 1000 ? `${f / 1000}k` : String(f);
+        ctx.fillText(lbl, x - 6, ch - 2);
+      }
     });
 
-    // Live RTA BG spectrum behind 4-Band Channel EQ
-    const { showBottomRta: showRta, selectedChannel: selCh, selected4Idx: sel4 } = propsRef.current;
+    // Live RTA BG spectrum behind 15-Band Channel EQ
+    const { showBottomRta: showRta, selectedChannel: selCh, selected15Idx: selIdx } = propsRef.current;
     if (showRta && audioEngine.isAudioRunning) {
       const selChain = audioEngine.chains.get(selCh.id);
       const N = 48;
       if (selChain) {
         selChain.analyser.getFloatFrequencyData(selChain.postFloatFft);
-        const spec = computeLogRtaSpectrum(selChain.postFloatFft, audioEngine.sampleRate, selChain.analyser.fftSize, N, 20, 20000, -88, -6, spec48BufRef.current);
+        const spec = computeLogRtaSpectrum(
+          selChain.postFloatFft,
+          audioEngine.sampleRate,
+          selChain.analyser.fftSize,
+          N,
+          20,
+          20000,
+          -88,
+          -6,
+          spec48BufRef.current,
+        );
         const botY = ch - padB;
         ctx.save();
         ctx.beginPath();
@@ -592,67 +598,84 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       }
     }
 
-    // Smooth translucent cyan 4-band response curve
-    const bArr = EQ4_KEYS.map((k) => selCh.eqBands[k]);
+    const gains =
+      selCh.eq15Gains && selCh.eq15Gains.length === 15
+        ? selCh.eq15Gains
+        : new Array(15).fill(0);
     const zeroY = yFromDb(0);
+    const colW = Math.max(4, (plotW / 15) * 0.56);
+
+    // 15 Color-coded Vertical EQ Bars
+    gains.forEach((g, idx) => {
+      const x = xForBand(idx);
+      const y = yFromDb(g);
+      const col = CH_15_NODE_COLORS[idx];
+      const barTop = Math.min(zeroY, y);
+      const barH = Math.max(1.5, Math.abs(y - zeroY));
+      ctx.fillStyle = selCh.eqOn ? `${col}55` : 'rgba(100,116,139,0.28)';
+      ctx.fillRect(x - colW / 2, barTop, colW, barH);
+    });
+
+    // Smooth 15-Band EQ Curve + Translucent Fill
+    const pts = gains.map((g, idx) => ({ x: xForBand(idx), y: yFromDb(g) }));
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(padL, zeroY);
-    for (let px = 0; px <= plotW; px += 2) {
-      const f = 20 * Math.pow(10, (px / plotW) * 3);
-      let db = 0;
-      if (selCh.hpfOn && f < selCh.hpfFreq) {
-        db -= Math.min(14, Math.log2(selCh.hpfFreq / Math.max(20, f)) * 7);
-      }
-      bArr.forEach((b) => {
-        const oct = Math.log2(f / Math.max(20, b.freq));
-        db += b.gain * Math.exp(-oct * oct * 1.45);
-      });
-      ctx.lineTo(padL + px, yFromDb(db));
+    ctx.lineTo(pts[0].x, pts[0].y);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const xc = (pts[i].x + pts[i + 1].x) / 2;
+      const yc = (pts[i].y + pts[i + 1].y) / 2;
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, xc, yc);
     }
-    ctx.lineTo(padL + plotW, zeroY);
+    const lastPt = pts[pts.length - 1];
+    ctx.lineTo(lastPt.x, lastPt.y);
+    ctx.lineTo(cw - padR, zeroY);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+    ctx.fillStyle = selCh.eqOn ? 'rgba(45, 212, 191, 0.16)' : 'rgba(100, 116, 139, 0.12)';
     ctx.fill();
 
     ctx.beginPath();
-    for (let px = 0; px <= plotW; px += 2) {
-      const f = 20 * Math.pow(10, (px / plotW) * 3);
-      let db = 0;
-      if (selCh.hpfOn && f < selCh.hpfFreq) {
-        db -= Math.min(14, Math.log2(selCh.hpfFreq / Math.max(20, f)) * 7);
-      }
-      bArr.forEach((b) => {
-        const oct = Math.log2(f / Math.max(20, b.freq));
-        db += b.gain * Math.exp(-oct * oct * 1.45);
-      });
-      const y = yFromDb(db);
-      if (px === 0) ctx.moveTo(padL + px, y);
-      else ctx.lineTo(padL + px, y);
+    ctx.moveTo(padL, yFromDb(gains[0]));
+    ctx.lineTo(pts[0].x, pts[0].y);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const xc = (pts[i].x + pts[i + 1].x) / 2;
+      const yc = (pts[i].y + pts[i + 1].y) / 2;
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, xc, yc);
     }
+    ctx.lineTo(lastPt.x, lastPt.y);
+    ctx.lineTo(cw - padR, yFromDb(gains[14]));
     ctx.strokeStyle = selCh.eqOn ? '#38bdf8' : '#64748b';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.9;
     ctx.stroke();
 
-    // 4 Numbered Circular Nodes (1..4) matching Image 3 Panel 2
-    const nodeColors = ['#38bdf8', '#fb923c', '#facc15', '#38bdf8'];
-    bArr.forEach((b, idx) => {
-      const x = xFromFreq(b.freq);
-      const y = yFromDb(b.gain);
-      const isSel = idx === sel4;
+    // 15 Numbered Circular Nodes (+ FBE/Vocal Assist cut rings)
+    const activeFbeNotches = Array.isArray(selCh.fbeNotches)
+      ? selCh.fbeNotches.filter((n) => n.active)
+      : [];
+    pts.forEach((p, idx) => {
+      const col = CH_15_NODE_COLORS[idx];
+      const isSel = idx === selIdx;
+      const fbeHit = activeFbeNotches.find((n) => n.band15Idx === idx);
+      if (fbeHit) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, isSel ? 9.5 : 8, 0, Math.PI * 2);
+        ctx.strokeStyle = fbeHit.source === 'vocal' ? '#34d399' : '#f43f5e';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
       ctx.beginPath();
-      ctx.arc(x, y, isSel ? 9 : 7.5, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, isSel ? 7.5 : 5.8, 0, Math.PI * 2);
       ctx.fillStyle = '#090f18';
       ctx.fill();
-      ctx.lineWidth = isSel ? 2.2 : 1.6;
-      ctx.strokeStyle = nodeColors[idx];
+      ctx.lineWidth = isSel ? 2.2 : 1.5;
+      ctx.strokeStyle = isSel ? '#f8fafc' : col;
       ctx.stroke();
 
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '800 7.5px monospace';
+      ctx.fillStyle = isSel ? '#ffffff' : '#e2e8f0';
+      ctx.font = '800 6.5px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(idx + 1), x, y + 0.5);
+      ctx.fillText(String(idx + 1), p.x, p.y + 0.5);
     });
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
@@ -831,7 +854,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   };
 
   useEffect(() => {
-    const els = [proqCanvasRef.current, panel2Eq4CanvasRef.current, bottom15CanvasRef.current].filter(
+    const els = [proqCanvasRef.current, panel2Eq15CanvasRef.current, bottom15CanvasRef.current].filter(
       Boolean,
     ) as HTMLCanvasElement[];
     if (els.length === 0 || typeof ResizeObserver === 'undefined') return;
@@ -846,7 +869,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       resizeRaf = requestAnimationFrame(() => {
         resizeRaf = 0;
         drawProQ();
-        drawPanel2Eq4();
+        drawPanel2Eq15();
         drawBottom15Or31Eq();
       });
     });
@@ -860,7 +883,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   useEffect(() => {
     idleSettledRef.current = false;
     drawProQ();
-    drawPanel2Eq4();
+    drawPanel2Eq15();
     drawBottom15Or31Eq();
   }, [
     proQBands,
@@ -878,7 +901,6 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     rtaHoldOn,
     showBottomRta,
     bottomRightMode,
-    selected4Idx,
     selected15Idx,
   ]);
 
@@ -948,13 +970,13 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
         idleSettledRef.current = false;
         drawProQ();
         if (propsRef.current.showBottomRta) {
-          drawPanel2Eq4();
+          drawPanel2Eq15();
           drawBottom15Or31Eq();
         }
       } else if (!idleSettledRef.current) {
         idleSettledRef.current = true;
         drawProQ();
-        drawPanel2Eq4();
+        drawPanel2Eq15();
         drawBottom15Or31Eq();
       }
     });
@@ -998,39 +1020,27 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   };
 
   const handlePanel2Pointer = (e: React.PointerEvent<HTMLCanvasElement>, isDown: boolean) => {
-    const cvs = panel2Eq4CanvasRef.current;
+    const cvs = panel2Eq15CanvasRef.current;
     if (!cvs) return;
     const rect = cvs.getBoundingClientRect();
-    const padL = 24;
+    const padL = 26;
     const padR = 8;
     const padT = 8;
-    const padB = 13;
+    const padB = 14;
     const plotW = Math.max(20, rect.width - padL - padR);
     const plotH = Math.max(20, rect.height - padT - padB);
     const px = Math.max(0, Math.min(plotW, e.clientX - rect.left - padL));
     const py = Math.max(0, Math.min(plotH, e.clientY - rect.top - padT));
-    const freq = Math.max(25, Math.min(18000, Math.round(20 * Math.pow(10, (px / plotW) * 3))));
     const gain = Math.max(-15, Math.min(15, Math.round((15 - (py / plotH) * 30) * 2) / 2));
 
     if (isDown) {
-      let bestIdx = 0;
-      let bestDist = 1e9;
-      EQ4_KEYS.forEach((k, idx) => {
-        const b = selectedChannel.eqBands[k];
-        const bx = ((Math.log10(Math.max(20, b.freq)) - Math.log10(20)) / 3) * plotW;
-        const by = ((15 - b.gain) / 30) * plotH;
-        const d = Math.hypot(bx - px, by - py);
-        if (d < bestDist) {
-          bestDist = d;
-          bestIdx = idx;
-        }
-      });
-      drag4IdxRef.current = bestIdx;
-      setSelected4Idx(bestIdx);
+      const bandIdx = Math.max(0, Math.min(14, Math.floor((px / plotW) * 15)));
+      dragPanel2IdxRef.current = bandIdx;
+      setSelected15Idx(bandIdx);
       e.currentTarget.setPointerCapture(e.pointerId);
-      onUpdateEqBand(EQ4_KEYS[bestIdx], freq, gain);
-    } else if (drag4IdxRef.current !== null) {
-      onUpdateEqBand(EQ4_KEYS[drag4IdxRef.current], freq, gain);
+      onUpdateCh15Band(selectedChannel.id, bandIdx, gain);
+    } else if (dragPanel2IdxRef.current !== null) {
+      onUpdateCh15Band(selectedChannel.id, dragPanel2IdxRef.current, gain);
     }
   };
 
@@ -1288,27 +1298,67 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
           </div>
         </div>
 
-        {/* Bottom Split Row: Panel 2 (4-Band Input CH EQ) + Panel 3 (15-Band Matrix/CH EQ) */}
+        {/* Bottom Split Row: Panel 2 (15-Band Input CH EQ) + Panel 3 (31-Band Master GEQ / 15-Node) */}
         <div className="meters-home-bottom-split">
-          {/* PANEL 2: 4-BAND INPUT CHANNEL EQ (Image 3 Bottom-Center) */}
+          {/* PANEL 2: 15-BAND INPUT CHANNEL EQ */}
           <div className="studio-lcd-panel">
-            <div className="flex items-center justify-between gap-1 mb-0.5">
-              <span className="text-[7.5px] font-extrabold text-sky-300 uppercase truncate">
-                PANEL 2: 4-BAND INPUT CHANNEL EQ ({selectedChannel.code})
-              </span>
-              <span className="text-[6.5px] font-mono-tech text-slate-400 shrink-0">
-                Nodes 1–4 · {formatHzCompact(selectedChannel.eqBands[EQ4_KEYS[selected4Idx]].freq)}Hz{' '}
-                {selectedChannel.eqBands[EQ4_KEYS[selected4Idx]].gain >= 0 ? '+' : ''}
-                {selectedChannel.eqBands[EQ4_KEYS[selected4Idx]].gain.toFixed(1)}dB
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-1 mb-0.5">
+              <div className="flex items-center gap-1 min-w-0">
+                <span className="text-[7.5px] font-extrabold text-sky-300 uppercase truncate">
+                  PANEL 2: 15-BAND CH EQ ({selectedChannel.code})
+                </span>
+                {onUpdateChannel && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateChannel(selectedChannel.id, { eqOn: !selectedChannel.eqOn })}
+                    aria-pressed={selectedChannel.eqOn}
+                    className={`hw-btn px-1 py-0.5 rounded text-[6px] font-extrabold ${
+                      selectedChannel.eqOn ? 'active-green' : 'text-slate-400'
+                    }`}
+                  >
+                    {selectedChannel.eqOn ? 'ON' : 'BYP'}
+                  </button>
+                )}
+                {selectedChannel.fbeActive && (
+                  <span className="px-1 py-0.2 rounded bg-amber-500/20 border border-amber-400/60 text-amber-300 text-[5.5px] font-extrabold">
+                    FBE
+                  </span>
+                )}
+                {selectedChannel.vocalAssistActive && (
+                  <span className="px-1 py-0.2 rounded bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 text-[5.5px] font-extrabold">
+                    VOX
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1 text-[6.5px] font-mono-tech shrink-0">
+                <span className="text-amber-300">
+                  B{selected15Idx + 1}:{formatHzCompact(CH_15_EQ_FREQS[selected15Idx])}Hz{' '}
+                  {cur15Gain >= 0 ? '+' : ''}
+                  {cur15Gain.toFixed(1)}dB
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onResetCh15Flat(selectedChannel.id)}
+                  className="hw-btn px-1 py-0.5 rounded text-[6px] font-extrabold text-rose-300"
+                >
+                  FLAT
+                </button>
+              </div>
             </div>
             <canvas
-              ref={panel2Eq4CanvasRef}
+              ref={panel2Eq15CanvasRef}
+              data-testid="panel2-eq15-canvas"
               className="w-full flex-1 min-h-0 rounded border border-slate-800 cursor-crosshair"
               onPointerDown={(e) => handlePanel2Pointer(e, true)}
               onPointerMove={(e) => handlePanel2Pointer(e, false)}
               onPointerUp={() => {
-                drag4IdxRef.current = null;
+                dragPanel2IdxRef.current = null;
+              }}
+              onWheel={(e) => {
+                e.preventDefault();
+                const delta = e.deltaY < 0 ? 0.5 : -0.5;
+                const nextDb = Math.max(-15, Math.min(15, Math.round((cur15Gain + delta) * 2) / 2));
+                onUpdateCh15Band(selectedChannel.id, selected15Idx, nextDb);
               }}
             />
           </div>

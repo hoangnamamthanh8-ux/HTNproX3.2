@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { CH_15_EQ_FREQS } from '../../data/consolePresets';
 import { MixerChannel } from '../../types/mixer';
 import {
   computeLogRtaSpectrum,
@@ -12,17 +13,29 @@ import { MeterTickPayload } from './MetersHomeView';
 
 interface AutoFbeViewProps {
   channel: MixerChannel;
+  channels?: MixerChannel[];
   autoFbeActive: boolean;
   vocalActivityDetected: boolean;
   usbActiveLabel?: string;
   licenseActivated: boolean;
   licenseSerial: string;
+  fbeSensitivity?: 'low' | 'mid' | 'high';
+  fbeScanMode?: 'auto' | 'manual' | 'live';
+  fbeSubTab?: 'antifb' | 'vocal';
+  lastFbeEvent?: string | null;
+  onChangeFbeSensitivity?: (s: 'low' | 'mid' | 'high') => void;
+  onChangeFbeScanMode?: (m: 'auto' | 'manual' | 'live') => void;
+  onChangeFbeSubTab?: (t: 'antifb' | 'vocal') => void;
+  onSelectChannel?: (chId: number) => void;
   onOpenLicenseModal: () => void;
   onToggleAutoFbe: () => void;
-  onScanChannel: (chId: number) => void;
+  onToggleChannelFbe?: (chId: number) => void;
+  onToggleChannelVocalAssist?: (chId: number) => void;
+  onScanChannel: (chId: number, source?: 'fbe' | 'vocal') => void;
   onScanVocalBank: () => void;
   onClearNotches: (chId: number) => void;
   onToggleNotch: (chId: number, idx: number) => void;
+  onOpenEqRtaForChannel?: (chId: number) => void;
   onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
   onApplyVocalEqPreset?: (chId: number, preset: 'clean' | 'warm' | 'bright' | 'antimud') => void;
   autoDucking?: boolean;
@@ -36,17 +49,29 @@ const FREQ_TICKS = [31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
 export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
   channel: ch,
+  channels = [],
   autoFbeActive,
   vocalActivityDetected,
   usbActiveLabel,
   licenseActivated,
   licenseSerial,
+  fbeSensitivity,
+  fbeScanMode,
+  fbeSubTab,
+  lastFbeEvent,
+  onChangeFbeSensitivity,
+  onChangeFbeScanMode,
+  onChangeFbeSubTab,
+  onSelectChannel,
   onOpenLicenseModal,
   onToggleAutoFbe,
+  onToggleChannelFbe,
+  onToggleChannelVocalAssist,
   onScanChannel,
   onScanVocalBank,
   onClearNotches,
   onToggleNotch,
+  onOpenEqRtaForChannel,
   onUpdateChannel,
   onApplyVocalEqPreset,
   autoDucking,
@@ -54,19 +79,47 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
   onToggleAutoDucking,
   registerTick,
 }) => {
-  const [scanMode, setScanMode] = useState<'auto' | 'manual' | 'live'>('auto');
-  const [subTab, setSubTab] = useState<'antifb' | 'vocal'>('antifb');
-  const [sensitivity, setSensitivity] = useState<'low' | 'mid' | 'high'>('mid');
+  const [localScanMode, setLocalScanMode] = useState<'auto' | 'manual' | 'live'>('auto');
+  const [localSubTab, setLocalSubTab] = useState<'antifb' | 'vocal'>('antifb');
+  const [localSensitivity, setLocalSensitivity] = useState<'low' | 'mid' | 'high'>('mid');
   const [showIso226, setShowIso226] = useState<boolean>(false);
   const [feedbackAlert, setFeedbackAlert] = useState<string | null>(null);
+
+  const scanMode = fbeScanMode ?? localScanMode;
+  const subTab = fbeSubTab ?? localSubTab;
+  const sensitivity = fbeSensitivity ?? localSensitivity;
+
+  const setScanMode = (m: 'auto' | 'manual' | 'live') => {
+    setLocalScanMode(m);
+    onChangeFbeScanMode?.(m);
+  };
+  const setSubTab = (t: 'antifb' | 'vocal') => {
+    setLocalSubTab(t);
+    onChangeFbeSubTab?.(t);
+  };
+  const setSensitivity = (s: 'low' | 'mid' | 'high') => {
+    setLocalSensitivity(s);
+    onChangeFbeSensitivity?.(s);
+  };
+
+  const isChFbeRunning = Boolean(
+    ch.fbeActive || (autoFbeActive && !channels.some((c) => Boolean(c.fbeActive))),
+  );
+  const isChVocalRunning = Boolean(ch.vocalAssistActive);
+  const activeChannelsList = channels.filter(
+    (c) => (c.kind === 'input' || c.kind === 'fx') && (c.fbeActive || c.vocalAssistActive),
+  );
+  const selectableChannels = channels.filter((c) => c.kind === 'input' || c.kind === 'fx');
 
   const cvsRef = useRef<HTMLCanvasElement | null>(null);
   const inputMeterRef = useRef<HTMLDivElement | null>(null);
   const chRef = useRef(ch);
   chRef.current = ch;
   const smoothRtaRef = useRef<number[]>(new Array(128).fill(0.08));
+  const preRtaRef = useRef<number[]>(new Array(128).fill(0.08));
   const ghostPeakRef = useRef<number[]>(new Array(128).fill(0.12));
   const spec128BufRef = useRef<number[]>(new Array(128).fill(0));
+  const pre128BufRef = useRef<number[]>(new Array(128).fill(0));
   const cvsSizeMapRef = useRef<WeakMap<HTMLCanvasElement, { w: number; h: number }>>(new WeakMap());
   const idleSettledRef = useRef(false);
   const stateRef = useRef({ sensitivity, showIso226, subTab, autoFbeActive });
@@ -141,15 +194,15 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
       ctx.fillStyle = '#94a3b8';
       ctx.font = '600 7.5px monospace';
       const lbl = f >= 1000 ? `${f / 1000}k` : String(f);
-      ctx.fillText(lbl, x - (lbl.length * 2.2), chH - 3);
+      ctx.fillText(lbl, x - lbl.length * 2.2, chH - 3);
     });
 
-    // 4 Threshold Dashed Rules matching Reference Image 1
+    // 4 Threshold Dashed Rules
     const rules: { db: number; maxHz?: number; color: string; label: string; alignRight?: boolean }[] = [
       { db: -10, color: '#ef4444', label: '≥ -10 dB ⇒ -12 dB', alignRight: true },
-      { db: -20, color: '#f97316', label: '≥ -20 dB ⇒ -8~10 dB', alignRight: true },
-      { db: -40, color: '#eab308', label: '≥ -40 dB ⇒ -4~5 dB', alignRight: true },
-      { db: -55, maxHz: 800, color: '#a855f7', label: '≤ 800 Hz · ≥ -55 dB ⇒ -3~6 dB', alignRight: false },
+      { db: -20, color: '#f97316', label: '≥ -20 dB ⇒ -9 dB', alignRight: true },
+      { db: -40, color: '#eab308', label: '≥ -40 dB ⇒ -5.5 dB', alignRight: true },
+      { db: -55, maxHz: 800, color: '#a855f7', label: '≤ 800 Hz · ≥ -55 dB ⇒ -4.5 dB', alignRight: false },
     ];
 
     rules.forEach((r) => {
@@ -200,13 +253,15 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
       ctx.restore();
     }
 
-    // Live 128-Band Log FFT Analysis
+    // Live 128-Band Log FFT Analysis (Post-EQ/FBE main trace + Pre-EQ reference ghost)
     const N = 128;
     const chain = audioEngine.chains.get(curCh.id);
     const isRunning = Boolean(chain && audioEngine.isAudioRunning);
+    const usePostLive = Boolean(isRunning && chain && !curCh.mute && curCh.fader > 5);
+
     if (chain && isRunning) {
       chain.preAnalyser.getFloatFrequencyData(chain.preFftData);
-      const spec = computeLogRtaSpectrum(
+      const preSpec = computeLogRtaSpectrum(
         chain.preFftData,
         audioEngine.sampleRate,
         chain.preAnalyser.fftSize,
@@ -215,10 +270,29 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
         20000,
         minDb,
         maxDb,
-        spec128BufRef.current,
+        pre128BufRef.current,
       );
+      let mainSpec = preSpec;
+      if (usePostLive) {
+        chain.analyser.getFloatFrequencyData(chain.postFloatFft);
+        mainSpec = computeLogRtaSpectrum(
+          chain.postFloatFft,
+          audioEngine.sampleRate,
+          chain.analyser.fftSize,
+          N,
+          20,
+          20000,
+          minDb,
+          maxDb,
+          spec128BufRef.current,
+        );
+      }
       for (let i = 0; i < N; i++) {
-        const t = spec[i] || 0;
+        const tPre = preSpec[i] || 0;
+        const pPre = preRtaRef.current[i] || 0;
+        preRtaRef.current[i] = tPre > pPre ? pPre + (tPre - pPre) * 0.56 : pPre * 0.86;
+
+        const t = mainSpec[i] || 0;
         const p = smoothRtaRef.current[i] || 0;
         const sm = t > p ? p + (t - p) * 0.62 : p * 0.84;
         smoothRtaRef.current[i] = sm;
@@ -228,8 +302,27 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
       for (let i = 0; i < N; i++) {
         const idleFloor = 0.08 + 0.16 * Math.exp(-Math.pow((i - 30) / 14, 2));
         smoothRtaRef.current[i] = idleFloor;
+        preRtaRef.current[i] = idleFloor;
         ghostPeakRef.current[i] = Math.max(idleFloor + 0.04, ghostPeakRef.current[i] * 0.99);
       }
+    }
+
+    // Faint Pre-EQ Ghost Trace (shows raw before FBE/EQ cuts when Post-EQ is active)
+    if (usePostLive) {
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const x0 = padL + (i / N) * plotW;
+        const x1 = padL + ((i + 1) / N) * plotW;
+        const y = padT + (1 - preRtaRef.current[i]) * plotH;
+        if (i === 0) ctx.moveTo(x0, y);
+        else ctx.lineTo(x0, y);
+        ctx.lineTo(x1, y);
+      }
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
     }
 
     // Faint Peak Ghost Envelope Trace
@@ -248,7 +341,8 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
     ctx.stroke();
     ctx.restore();
 
-    // Warm Amber Filled Stepped Real-Time Spectrum Trace (Image 1 style)
+    // Warm Amber (or Emerald in Vocal Assist) Filled Stepped Real-Time Spectrum Trace
+    const isVocalTab = stateRef.current.subTab === 'vocal';
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(padL, chH - padB);
@@ -262,8 +356,8 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
     ctx.lineTo(padL + plotW, chH - padB);
     ctx.closePath();
     const fillGrad = ctx.createLinearGradient(0, padT, 0, chH - padB);
-    fillGrad.addColorStop(0, 'rgba(245, 158, 11, 0.42)');
-    fillGrad.addColorStop(0.6, 'rgba(217, 119, 6, 0.16)');
+    fillGrad.addColorStop(0, isVocalTab ? 'rgba(52, 211, 153, 0.36)' : 'rgba(245, 158, 11, 0.42)');
+    fillGrad.addColorStop(0.6, isVocalTab ? 'rgba(16, 185, 129, 0.14)' : 'rgba(217, 119, 6, 0.16)');
     fillGrad.addColorStop(1, 'rgba(18, 14, 10, 0.04)');
     ctx.fillStyle = fillGrad;
     ctx.fill();
@@ -277,13 +371,35 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
       else ctx.lineTo(x0, y);
       ctx.lineTo(x1, y);
     }
-    ctx.strokeStyle = '#fbbf24';
+    ctx.strokeStyle = isVocalTab ? '#34d399' : '#fbbf24';
     ctx.lineWidth = 1.45;
     ctx.stroke();
     ctx.restore();
 
+    // Synced Channel 15-Band EQ/RTA Attenuation Overlay (shows actual cuts built into EQ/RTA)
+    const eq15 =
+      Array.isArray(curCh.eq15Gains) && curCh.eq15Gains.length === 15
+        ? curCh.eq15Gains
+        : null;
+    if (eq15 && curCh.eqOn && eq15.some((g) => Math.abs(g) >= 0.5)) {
+      ctx.save();
+      ctx.beginPath();
+      CH_15_EQ_FREQS.forEach((f, idx) => {
+        const x = xFromFreq(f);
+        const refDb = -46 + (eq15[idx] || 0) * 1.4;
+        const y = yFromDb(refDb);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 2]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Vocal EQ Assistant Target Overlay when on Trợ lý EQ giọng hát tab
-    if (stateRef.current.subTab === 'vocal') {
+    if (isVocalTab) {
       ctx.save();
       ctx.beginPath();
       for (let px = 0; px <= plotW; px += 4) {
@@ -300,24 +416,25 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
       ctx.restore();
     }
 
-    // Active FBE Notch Markers
+    // Active FBE / Vocal Assistant Notch Markers
     curCh.fbeNotches.forEach((n, idx) => {
       if (!n.active) return;
       const nx = xFromFreq(n.freq);
+      const isVox = n.source === 'vocal';
       ctx.save();
-      ctx.strokeStyle = 'rgba(244, 63, 94, 0.75)';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = isVox ? 'rgba(52, 211, 153, 0.85)' : 'rgba(244, 63, 94, 0.82)';
+      ctx.lineWidth = 1.3;
       ctx.beginPath();
       ctx.moveTo(nx, padT);
       ctx.lineTo(nx, chH - padB);
       ctx.stroke();
-      ctx.fillStyle = '#fb7185';
+      ctx.fillStyle = isVox ? '#6ee7b7' : '#fb7185';
       ctx.font = '800 7px monospace';
-      ctx.fillText(`N${idx + 1}`, nx + 2, padT + 9);
+      ctx.fillText(`${isVox ? 'V' : 'N'}${idx + 1} ${formatHzCompact(n.freq)}`, nx + 2, padT + 9 + (idx % 2) * 8);
       ctx.restore();
     });
 
-    // Live Hovering Peak Frequency Readout Tag (e.g., 100 Hz · -70 dB)
+    // Live Hovering Peak Frequency Readout Tag
     const pk = findLogRtaPeak(smoothRtaRef.current, 20, 20000, minDb, maxDb);
     const pkX = Math.max(padL + 42, Math.min(cw - padR - 44, xFromFreq(pk.freqHz)));
     const pkY = padT + (1 - (smoothRtaRef.current[pk.idx] || 0)) * plotH;
@@ -337,7 +454,6 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
     ctx.stroke();
     ctx.fillStyle = '#f8fafc';
     ctx.fillText(tagText, boxX + 6, boxY + 9.5);
-    // Pointer triangle
     ctx.beginPath();
     ctx.moveTo(pkX - 3.5, boxY + boxH);
     ctx.lineTo(pkX + 3.5, boxY + boxH);
@@ -373,7 +489,22 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
   useEffect(() => {
     idleSettledRef.current = false;
     drawFbe();
-  }, [ch.fbeNotches, ch.hpfFreq, ch.hpfOn, ch.lpfFreq, ch.lpfOn, autoFbeActive, sensitivity, showIso226, subTab]);
+  }, [
+    ch.id,
+    ch.fbeNotches,
+    ch.eq15Gains,
+    ch.eqOn,
+    ch.fbeActive,
+    ch.vocalAssistActive,
+    ch.hpfFreq,
+    ch.hpfOn,
+    ch.lpfFreq,
+    ch.lpfOn,
+    autoFbeActive,
+    sensitivity,
+    showIso226,
+    subTab,
+  ]);
 
   useEffect(() => {
     let lastPct = -1;
@@ -390,9 +521,13 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
         const now = performance.now();
         if (now - lastScanMs >= 180) {
           lastScanMs = now;
-          const peakFreq = audioEngine.detectFeedbackPeakFreq(chRef.current.id);
-          const nextAlert = peakFreq
-            ? `Phát hiện đỉnh cộng hưởng gần ${formatHzCompact(peakFreq)} Hz (> ${sensThresholdDb} dB).`
+          const peak = audioEngine.detectFeedbackPeak(chRef.current.id, {
+            sensitivity: stateRef.current.sensitivity,
+            vocalProtect: stateRef.current.subTab === 'vocal',
+            preferPostEq: true,
+          });
+          const nextAlert = peak
+            ? `Phát hiện hú ${formatHzCompact(peak.freqHz)} Hz (${Math.round(peak.db)} dB) → Đề xuất hạ EQ/RTA ${peak.recommendedCutDb.toFixed(1)} dB`
             : null;
           if (nextAlert !== lastAlert) {
             lastAlert = nextAlert;
@@ -416,47 +551,82 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
   }, [registerTick, sensThresholdDb]);
 
   const activeNotches = ch.fbeNotches.filter((n) => n.active);
+  const eq15CutBands = CH_15_EQ_FREQS.map((freq, idx) => ({
+    idx,
+    freq,
+    gain: ch.eq15Gains?.[idx] ?? 0,
+    isFbeSynced: activeNotches.some((n) => n.band15Idx === idx),
+  })).filter((b) => b.gain < -0.4 || b.isFbeSynced);
+
   const lpfK = ch.lpfFreq >= 1000 ? `${Math.round(ch.lpfFreq / 1000)} kHz` : `${Math.round(ch.lpfFreq)} Hz`;
+  const isCurrentTabRunning = subTab === 'vocal' ? isChVocalRunning : isChFbeRunning;
+
+  const handleTogglePrimaryRun = () => {
+    if (subTab === 'vocal') {
+      if (onToggleChannelVocalAssist) onToggleChannelVocalAssist(ch.id);
+      else onToggleAutoFbe();
+    } else {
+      if (onToggleChannelFbe) onToggleChannelFbe(ch.id);
+      else onToggleAutoFbe();
+    }
+  };
 
   return (
     <div className="relative flex-1 min-h-0 flex flex-col gap-1 bg-[#14171c] rounded p-1.5 border border-slate-800/90 overflow-hidden">
       {!licenseActivated && (
         <LcdLockedOverlay
           title="Auto FBE Chống Hú Tự Động & Trợ Lý EQ Giọng Hát"
-          subtitle="Bộ quét đỉnh hú FFT thời gian thực 8 điểm Notch, bảo vệ tiếng hát ISO 226 và Trợ lý EQ Micro yêu cầu kích hoạt Key Offline."
+          subtitle="Bộ quét đỉnh hú FFT thời gian thực 8 điểm Notch, tự động hạ thẳng vào EQ/RTA từng kênh và Trợ lý EQ Micro yêu cầu kích hoạt Key Offline."
           serial={licenseSerial}
           onUnlockClick={onOpenLicenseModal}
         />
       )}
-      {/* Top Bar (Image 1 Header) */}
+      {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+          {selectableChannels.length > 0 && onSelectChannel && (
+            <select
+              aria-label="Chọn kênh chạy Auto FBE"
+              value={ch.id}
+              onChange={(e) => onSelectChannel(Number(e.target.value))}
+              className="bg-[#0e1520] border border-amber-500/50 rounded px-1.5 py-0.5 text-[8px] font-mono-tech font-extrabold text-amber-300"
+            >
+              {selectableChannels.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.code} {c.name}
+                  {c.fbeActive ? ' [FBE]' : ''}
+                  {c.vocalAssistActive ? ' [VOX]' : ''}
+                </option>
+              ))}
+            </select>
+          )}
+
           <select
             aria-label="Chế độ Auto FBE"
             value={scanMode}
             onChange={(e) => setScanMode(e.target.value as 'auto' | 'manual' | 'live')}
-            className="bg-[#1b2029] border border-slate-700/80 rounded px-2 py-0.5 text-[8.5px] font-bold text-slate-100"
+            className="bg-[#1b2029] border border-slate-700/80 rounded px-1.5 py-0.5 text-[8px] font-bold text-slate-100"
           >
-            <option value="auto">Tự động</option>
+            <option value="auto">Tự động → EQ/RTA</option>
             <option value="manual">Thủ công (Notch)</option>
             <option value="live">Sân khấu Live</option>
           </select>
 
-          <div className="flex items-center gap-1.5 text-[8px] text-slate-300 font-medium">
+          <div className="flex items-center gap-1 text-[7.5px] text-slate-300 font-medium">
             <span
               className={`w-2 h-2 rounded-full ${audioEngine.isAudioRunning ? 'bg-emerald-400' : 'bg-slate-600'}`}
             />
-            <span className="truncate max-w-[230px]">
-              {audioEngine.isAudioRunning ? 'Đang nghe...' : 'Sẵn sàng...'} ·{' '}
-              {usbActiveLabel ? usbActiveLabel : `${ch.code} ${ch.name} (${ch.inputSource})`}
+            <span className="truncate max-w-[175px]">
+              {audioEngine.isAudioRunning ? 'Đang nghe...' : 'Sẵn sàng'} ·{' '}
+              {usbActiveLabel ? usbActiveLabel : `${ch.code} (${ch.inputSource})`}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div className="flex items-center gap-1 text-[7.5px] text-slate-400 font-mono-tech">
-            <span>Mức vào</span>
-            <div className="w-16 h-1.5 bg-[#090b0f] rounded-full overflow-hidden border border-slate-800">
+        <div className="flex items-center gap-1 shrink-0 flex-wrap">
+          <div className="flex items-center gap-1 text-[7px] text-slate-400 font-mono-tech mr-0.5">
+            <span>Vào</span>
+            <div className="w-12 h-1.5 bg-[#090b0f] rounded-full overflow-hidden border border-slate-800">
               <div
                 ref={inputMeterRef}
                 className="h-full bg-gradient-to-r from-emerald-500 via-amber-400 to-rose-500 transition-[width] duration-75"
@@ -467,73 +637,107 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
 
           <button
             type="button"
-            onClick={() => onScanChannel(ch.id)}
-            className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold text-amber-300 whitespace-nowrap"
+            onClick={() => onScanChannel(ch.id, subTab === 'vocal' ? 'vocal' : 'fbe')}
+            className="hw-btn px-1.5 py-0.5 rounded text-[7.5px] font-extrabold text-amber-300 whitespace-nowrap"
           >
             Quét 1 Kênh
           </button>
           <button
             type="button"
             onClick={onScanVocalBank}
-            className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold text-sky-300 whitespace-nowrap"
+            className="hw-btn px-1.5 py-0.5 rounded text-[7.5px] font-extrabold text-sky-300 whitespace-nowrap"
           >
             Quét CH1–8
           </button>
           <button
             type="button"
             onClick={() => onClearNotches(ch.id)}
-            className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-bold text-rose-300 whitespace-nowrap"
+            className="hw-btn px-1.5 py-0.5 rounded text-[7.5px] font-bold text-rose-300 whitespace-nowrap"
           >
             Xả Notch
           </button>
           <button
             type="button"
-            onClick={onToggleAutoFbe}
-            aria-pressed={autoFbeActive}
-            className={`px-3 py-0.5 rounded text-[8.5px] font-extrabold tracking-wide border transition-colors whitespace-nowrap ${
-              autoFbeActive
-                ? 'bg-[#2a2211] border-amber-400 text-amber-300 shadow-[0_0_8px_rgba(251,191,36,0.28)]'
+            onClick={handleTogglePrimaryRun}
+            aria-pressed={isCurrentTabRunning}
+            className={`px-2.5 py-0.5 rounded text-[8px] font-extrabold tracking-wide border transition-colors whitespace-nowrap ${
+              isCurrentTabRunning
+                ? subTab === 'vocal'
+                  ? 'bg-[#0f2922] border-emerald-400 text-emerald-300 shadow-[0_0_8px_rgba(52,211,153,0.28)]'
+                  : 'bg-[#2a2211] border-amber-400 text-amber-300 shadow-[0_0_8px_rgba(251,191,36,0.28)]'
                 : 'bg-[#1f242d] border-slate-600 text-slate-200 hover:border-amber-400'
             }`}
           >
-            {autoFbeActive ? 'DỪNG' : 'CHẠY FBE'}
+            {subTab === 'vocal'
+              ? isChVocalRunning
+                ? `DỪNG TRỢ LÝ (${ch.code})`
+                : `CHẠY TRỢ LÝ (${ch.code})`
+              : isChFbeRunning
+                ? `DỪNG FBE (${ch.code})`
+                : `CHẠY FBE (${ch.code})`}
           </button>
         </div>
       </div>
 
-      {/* Sub-Mode Segmented Bar: Chống hú | Trợ lý EQ giọng hát */}
-      <div className="grid grid-cols-2 gap-1 bg-[#0b0e14] p-0.5 rounded border border-slate-800 shrink-0">
-        <button
-          type="button"
-          onClick={() => setSubTab('antifb')}
-          aria-pressed={subTab === 'antifb'}
-          className={`py-0.5 rounded text-[8.5px] font-extrabold transition-colors ${
-            subTab === 'antifb'
-              ? 'bg-[#1f242e] text-amber-400 border border-slate-700/80'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          Chống hú
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('vocal')}
-          aria-pressed={subTab === 'vocal'}
-          className={`py-0.5 rounded text-[8.5px] font-extrabold transition-colors ${
-            subTab === 'vocal'
-              ? 'bg-[#1f242e] text-emerald-300 border border-slate-700/80'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          Trợ lý EQ giọng hát
-        </button>
+      {/* Sub-Mode Segmented Bar + Active Channel Badges */}
+      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        <div className="flex-1 min-w-[210px] grid grid-cols-2 gap-1 bg-[#0b0e14] p-0.5 rounded border border-slate-800">
+          <button
+            type="button"
+            onClick={() => setSubTab('antifb')}
+            aria-pressed={subTab === 'antifb'}
+            className={`py-0.5 rounded text-[8.5px] font-extrabold transition-colors flex items-center justify-center gap-1 ${
+              subTab === 'antifb'
+                ? 'bg-[#1f242e] text-amber-400 border border-slate-700/80'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <span>Chống hú</span>
+            {isChFbeRunning && <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('vocal')}
+            aria-pressed={subTab === 'vocal'}
+            className={`py-0.5 rounded text-[8.5px] font-extrabold transition-colors flex items-center justify-center gap-1 ${
+              subTab === 'vocal'
+                ? 'bg-[#1f242e] text-emerald-300 border border-slate-700/80'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <span>Trợ lý EQ giọng hát</span>
+            {isChVocalRunning && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
+          </button>
+        </div>
+
+        {activeChannelsList.length > 0 && onSelectChannel && (
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar text-[6.8px] font-mono-tech">
+            <span className="text-slate-400">Đang chạy:</span>
+            {activeChannelsList.map((ac) => (
+              <button
+                key={ac.id}
+                type="button"
+                onClick={() => onSelectChannel(ac.id)}
+                className={`px-1.5 py-0.5 rounded border font-extrabold whitespace-nowrap ${
+                  ac.id === ch.id
+                    ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                    : 'bg-[#0e131b] border-slate-700 text-slate-300 hover:text-white'
+                }`}
+              >
+                {ac.code}
+                {ac.fbeActive ? '·FBE' : ''}
+                {ac.vocalAssistActive ? '·VOX' : ''}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* Main High-Resolution Amber RTA Spectrum Canvas */}
+      {/* Main High-Resolution RTA Spectrum Canvas */}
       <canvas
         ref={cvsRef}
         data-testid="autofbe-canvas"
-        className="w-full flex-1 min-h-[115px] rounded border border-slate-800/90"
+        className="w-full flex-1 min-h-[110px] rounded border border-slate-800/90"
       />
 
       {/* Sensitivity, HPF/LPF, ISO 226 & Feedback Status Strip */}
@@ -609,7 +813,7 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
                 onChange={(e) => setShowIso226(e.target.checked)}
                 className="accent-sky-400 w-3 h-3"
               />
-              <span>Đường đẳng thính ISO 226</span>
+              <span>ISO 226</span>
             </label>
           </div>
 
@@ -637,9 +841,10 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
         </div>
 
         <div className="text-[7.5px] font-medium text-slate-400 flex items-center justify-between gap-2">
-          <span className={feedbackAlert ? 'text-amber-300 font-bold' : ''}>
+          <span className={feedbackAlert || lastFbeEvent ? 'text-amber-300 font-bold truncate' : 'truncate'}>
             {feedbackAlert ||
-              `Chưa phát hiện hú. Chỉ báo khi một tần số vượt ngưỡng ${sensThresholdDb} dB liên tục trên 0,75 giây.`}
+              lastFbeEvent ||
+              `Sẵn sàng cắt hú → Build thẳng vào EQ/RTA ${ch.code} khi tần số vượt ${sensThresholdDb} dB.`}
           </span>
           <div className="flex items-center gap-1.5 shrink-0">
             {onToggleAutoDucking && (
@@ -665,20 +870,40 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
         </div>
       </div>
 
-      {/* Bottom: Mô phỏng đường EQ micro sau khi cắt */}
+      {/* Bottom: MIC EQ + Live Sync to Channel 15-Band EQ/RTA */}
       <div className="bg-[#181b21] border border-slate-800 rounded p-1.5 flex flex-col gap-1 shrink-0">
-        <div className="flex items-center justify-between text-[7.5px]">
-          <div className="flex items-center gap-1.5">
+        <div className="flex items-center justify-between gap-2 text-[7.5px] flex-wrap">
+          <div className="flex items-center gap-1.5 min-w-0">
             <span className="px-1.5 py-0.5 rounded bg-sky-600 text-white font-extrabold tracking-wide">
-              MIC EQ
+              EQ/RTA SYNC
             </span>
-            <span className="text-slate-300 font-semibold">
-              AI Auto Feedback · PEQ ({ch.code} {ch.name})
+            <span className="text-slate-200 font-semibold truncate">
+              {ch.code} {ch.name} · HPF {Math.round(ch.hpfFreq)}Hz · {activeNotches.length} Cắt · LPF {lpfK}
             </span>
           </div>
-          <span className="font-mono-tech text-slate-400">
-            HPF {Math.round(ch.hpfFreq)} Hz · {activeNotches.length} Cắt · LPF {lpfK}
-          </span>
+          <div className="flex items-center gap-1.5">
+            {eq15CutBands.slice(0, 4).map((b) => (
+              <span
+                key={b.idx}
+                className={`px-1 py-0.2 rounded font-mono-tech text-[6.5px] font-bold border ${
+                  b.isFbeSynced
+                    ? 'bg-rose-950/70 border-rose-500/60 text-rose-200'
+                    : 'bg-slate-900 border-slate-700 text-sky-300'
+                }`}
+              >
+                {formatHzCompact(b.freq)}:{b.gain.toFixed(1)}dB
+              </span>
+            ))}
+            {onOpenEqRtaForChannel && (
+              <button
+                type="button"
+                onClick={() => onOpenEqRtaForChannel(ch.id)}
+                className="hw-btn px-2 py-0.5 rounded text-[7px] font-extrabold text-teal-300 border-teal-500/50"
+              >
+                Mở EQ/RTA ({ch.code}) →
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex items-stretch gap-1 overflow-x-auto no-scrollbar pb-0.5">
@@ -739,6 +964,11 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
           {/* Notch Cut Filter Cards */}
           {Array.from({ length: 8 }, (_, idx) => {
             const n = ch.fbeNotches[idx];
+            const isVox = n?.source === 'vocal';
+            const bandHz =
+              n?.band15Idx !== undefined && CH_15_EQ_FREQS[n.band15Idx]
+                ? formatHzCompact(CH_15_EQ_FREQS[n.band15Idx])
+                : null;
             return (
               <button
                 key={idx}
@@ -748,19 +978,21 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
                 className={`flex-1 min-w-[54px] rounded border p-1 flex flex-col items-center gap-0.5 text-center ${
                   n
                     ? n.active
-                      ? 'bg-[#171216] border-amber-500/70'
+                      ? isVox
+                        ? 'bg-[#0e1b18] border-emerald-500/70'
+                        : 'bg-[#171216] border-amber-500/70'
                       : 'bg-[#101318] border-slate-700 opacity-55'
                     : 'bg-[#0d1015] border-slate-800/70 opacity-40'
                 }`}
               >
-                <span className="text-[7px] font-extrabold text-amber-300">
-                  CUT {idx + 1}
+                <span className={`text-[7px] font-extrabold ${isVox ? 'text-emerald-300' : 'text-amber-300'}`}>
+                  {n ? (isVox ? `VOX ${idx + 1}` : `CUT ${idx + 1}`) : `CUT ${idx + 1}`}
                 </span>
                 <svg width="36" height="20" viewBox="0 0 36 20" aria-hidden="true">
                   <path
                     d={n ? 'M 2 5 L 13 5 Q 18 19 23 5 L 34 5' : 'M 2 10 L 34 10'}
                     fill="none"
-                    stroke={n?.active ? '#f59e0b' : '#475569'}
+                    stroke={n?.active ? (isVox ? '#34d399' : '#f59e0b') : '#475569'}
                     strokeWidth="1.6"
                   />
                 </svg>
@@ -770,8 +1002,8 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
                 <div className="w-full text-[6.5px] font-mono-tech font-bold text-white bg-black/50 rounded px-0.5">
                   {n ? `${formatHzCompact(n.freq)}Hz` : '—'}
                 </div>
-                <div className="w-full text-[6px] font-mono-tech text-slate-400">
-                  {n ? `Q ${n.q.toFixed(1)}` : '—'}
+                <div className="w-full text-[6px] font-mono-tech text-sky-300">
+                  {n ? (bandHz ? `EQ ${bandHz}` : `Q ${n.q.toFixed(1)}`) : '—'}
                 </div>
               </button>
             );

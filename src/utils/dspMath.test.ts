@@ -510,4 +510,95 @@ test('AI Console Agent telemetry builder, nearest GEQ index, FX/PEQ patchers, an
   assert.equal(macroActs[0].type, 'APPLY_CHANNEL_PRESET');
 });
 
+import {
+  findNearest15BandIndex,
+  computeFeedbackCutDb,
+  applyFeedbackCutToChannel,
+  toggleChannelFbeNotch,
+  clearChannelFbeAndRestoreEq15,
+} from './dspMath';
+import { CH_15_EQ_FREQS } from '../data/consolePresets';
 
+test('Auto FBE and Vocal Assistant map feedback peaks directly to 15-band channel EQ/RTA and restore cleanly', () => {
+  assert.equal(CH_15_EQ_FREQS.length, 15);
+  const idx2500 = findNearest15BandIndex(2480, CH_15_EQ_FREQS);
+  assert.equal(CH_15_EQ_FREQS[idx2500], 2500);
+
+  const fbeSevere = computeFeedbackCutDb(-6, 2500, 'mid', 'fbe');
+  const vocalSevere = computeFeedbackCutDb(-6, 2500, 'mid', 'vocal');
+  assert.equal(fbeSevere, -12);
+  assert.equal(vocalSevere, -10.5);
+  assert.ok(computeFeedbackCutDb(-18, 1200, 'high', 'fbe') < computeFeedbackCutDb(-18, 1200, 'low', 'fbe'));
+
+  const chBase = {
+    ...createInitialChannels()[0],
+    eqOn: false,
+    hpfOn: false,
+    hpfFreq: 40,
+    eq15Gains: new Array(15).fill(0),
+    fbeNotches: [],
+  };
+  chBase.eq15Gains[2] = 3.0; // unrelated user boost on 63Hz band
+
+  // 1) Apply FBE feedback cut at 2520Hz -> builds directly into CH eq15Gains & enables eqOn
+  const fbePatch = applyFeedbackCutToChannel(chBase, 2520, -9.0, CH_15_EQ_FREQS, {
+    peakDb: -16,
+    source: 'fbe',
+  });
+  assert.equal(fbePatch.eqOn, true);
+  assert.equal(fbePatch.eq15Gains?.[idx2500], -9.0);
+  assert.equal(fbePatch.eq15Gains?.[2], 3.0);
+  assert.equal(fbePatch.fbeNotches?.length, 1);
+  assert.equal(fbePatch.fbeNotches?.[0].band15Idx, idx2500);
+  assert.equal(fbePatch.fbeNotches?.[0].band15Delta, -9.0);
+  assert.equal(fbePatch.fbeNotches?.[0].source, 'fbe');
+
+  // 2) Deepening an existing howling peak at ~2500Hz must NOT create a duplicate notch
+  const chAfterFbe = { ...chBase, ...fbePatch };
+  const fbeDeepen = applyFeedbackCutToChannel(chAfterFbe, 2505, -12.0, CH_15_EQ_FREQS, {
+    peakDb: -8,
+    source: 'fbe',
+  });
+  assert.equal(fbeDeepen.fbeNotches?.length, 1);
+  assert.ok((fbeDeepen.eq15Gains?.[idx2500] ?? 0) < -9.0);
+  assert.equal(fbeDeepen.fbeNotches?.[0].band15Delta, fbeDeepen.eq15Gains?.[idx2500]);
+
+  // 3) Vocal Assistant cut at 4000Hz activates vocal HPF (>= 85Hz) and writes cut to EQ/RTA
+  const idx4k = findNearest15BandIndex(4000, CH_15_EQ_FREQS);
+  const chAfterDeepen = { ...chAfterFbe, ...fbeDeepen };
+  const vocalPatch = applyFeedbackCutToChannel(chAfterDeepen, 4050, -6.5, CH_15_EQ_FREQS, {
+    peakDb: -22,
+    source: 'vocal',
+  });
+  assert.equal(vocalPatch.hpfOn, true);
+  assert.ok((vocalPatch.hpfFreq ?? 0) >= 85);
+  assert.equal(vocalPatch.eq15Gains?.[idx4k], -6.5);
+  assert.equal(vocalPatch.fbeNotches?.length, 2);
+  assert.equal(vocalPatch.fbeNotches?.[1].source, 'vocal');
+
+  // 4) Toggling notch 0 off restores its 15-band cut; toggling back on re-applies it
+  const chBoth = { ...chAfterDeepen, ...vocalPatch };
+  const toggledOff = toggleChannelFbeNotch(chBoth, 0);
+  assert.equal(toggledOff.fbeNotches?.[0].active, false);
+  assert.equal(toggledOff.eq15Gains?.[idx2500], 0);
+  assert.equal(toggledOff.eq15Gains?.[idx4k], -6.5);
+
+  const toggledOn = toggleChannelFbeNotch({ ...chBoth, ...toggledOff }, 0);
+  assert.equal(toggledOn.fbeNotches?.[0].active, true);
+  assert.equal(toggledOn.eq15Gains?.[idx2500], chBoth.eq15Gains[idx2500]);
+
+  // 5) Clearing only 'vocal' notches restores 4k band while preserving 'fbe' notch and unrelated 63Hz boost
+  const clearedVocal = clearChannelFbeAndRestoreEq15(chBoth, 'vocal');
+  assert.equal(clearedVocal.fbeNotches?.length, 1);
+  assert.equal(clearedVocal.fbeNotches?.[0].source, 'fbe');
+  assert.equal(clearedVocal.eq15Gains?.[idx4k], 0);
+  assert.equal(clearedVocal.eq15Gains?.[idx2500], chBoth.eq15Gains[idx2500]);
+  assert.equal(clearedVocal.eq15Gains?.[2], 3.0);
+
+  // 6) Clearing all notches restores all FBE/Vocal cuts while leaving user 63Hz boost intact
+  const clearedAll = clearChannelFbeAndRestoreEq15(chBoth);
+  assert.equal(clearedAll.fbeNotches?.length, 0);
+  assert.equal(clearedAll.eq15Gains?.[idx2500], 0);
+  assert.equal(clearedAll.eq15Gains?.[idx4k], 0);
+  assert.equal(clearedAll.eq15Gains?.[2], 3.0);
+});

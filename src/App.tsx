@@ -8,6 +8,7 @@ import { ActiveModalType, ConsoleModals } from './components/Modals';
 import { LcdViewport } from './components/lcd/LcdViewport';
 import { MeterTickPayload } from './components/lcd/MetersHomeView';
 import {
+  CH_15_EQ_FREQS,
   GEQ_31_FREQS,
   HEATER_PRESETS_ORDER,
   MASTER_CH_ID,
@@ -74,17 +75,21 @@ declare global {
 }
 import {
   DEFAULT_RECALL_SCOPE,
+  applyFeedbackCutToChannel,
   applySceneWithScope,
   buildChannelStripPresetPatch,
   buildVocalChainPatch,
+  clearChannelFbeAndRestoreEq15,
   computeLogRtaSpectrum,
   computeSubAlignCorrelation,
   decodeOscMessage,
   encodeOscMessage,
+  formatHzCompact,
   generateSerialFromDevice,
   getLinkPartner,
   getMuteGroupChannelIds,
   scoreAudioInputDevice,
+  toggleChannelFbeNotch,
   upsertMultiInputRoute,
   upsertMultiOutputRoute,
   verifyOfflineLicenseKey,
@@ -274,6 +279,11 @@ export default function App() {
   const duckingActiveRef = useRef(false);
   const [monoSumActive, setMonoSumActive] = useState(false);
   const [autoFbeActive, setAutoFbeActive] = useState<boolean>(savedShow?.autoFbeActive ?? false);
+  const [fbeSensitivity, setFbeSensitivity] = useState<'low' | 'mid' | 'high'>('mid');
+  const [fbeScanMode, setFbeScanMode] = useState<'auto' | 'manual' | 'live'>('auto');
+  const [fbeSubTab, setFbeSubTab] = useState<'antifb' | 'vocal'>('antifb');
+  const [lastFbeEvent, setLastFbeEvent] = useState<string | null>(null);
+  const fbeHoldMapRef = useRef<Map<string, { freq: number; firstMs: number }>>(new Map());
   const [vocalActivityDetected, setVocalActivityDetected] = useState(false);
   const [isBandSynthPlaying, setIsBandSynthPlaying] = useState(false);
   const [isRecordingWav, setIsRecordingWav] = useState(false);
@@ -420,6 +430,9 @@ export default function App() {
     licenseState,
     bpm,
     autoFbeActive,
+    fbeSensitivity,
+    fbeScanMode,
+    fbeSubTab,
     autoDucking,
     ecoCpuMode,
   });
@@ -437,6 +450,9 @@ export default function App() {
     licenseState,
     bpm,
     autoFbeActive,
+    fbeSensitivity,
+    fbeScanMode,
+    fbeSubTab,
     autoDucking,
     ecoCpuMode,
   };
@@ -733,29 +749,118 @@ export default function App() {
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  // Auto FBE dynamic feedback scanner loop (requires offline license activation)
+  const hasPerChannelFbeOrVocal = channels.some((c) => Boolean(c.fbeActive || c.vocalAssistActive));
+
+  // Auto FBE & Vocal Assistant per-channel real-time feedback scanner loop (builds cuts straight to channel EQ/RTA)
   useEffect(() => {
-    if (!autoFbeActive || !licenseState.activated) return;
+    if (!licenseState.activated || (!autoFbeActive && !hasPerChannelFbeOrVocal)) {
+      fbeHoldMapRef.current.clear();
+      return;
+    }
     const id = setInterval(() => {
-      const chId = stateRef.current.selectedChId;
-      setVocalActivityDetected(audioEngine.isVocalEnergyPresent(chId));
-      const peakHz = audioEngine.detectFeedbackPeakFreq(chId);
-      if (peakHz) {
+      const s = stateRef.current;
+      const selId = s.selectedChId;
+      setVocalActivityDetected(audioEngine.isVocalEnergyPresent(selId));
+      if (!audioEngine.isAudioRunning) return;
+
+      const nowMs = performance.now();
+      const anyExplicitFbe = s.channels.some((x) => Boolean(x.fbeActive));
+      const holdRequiredMs = s.fbeScanMode === 'live' ? 220 : 380;
+      const updates = new Map<number, Partial<MixerChannel>>();
+      const events: string[] = [];
+
+      for (const c of s.channels) {
+        if (c.kind !== 'input' && c.kind !== 'fx') continue;
+        const runFbe = Boolean(
+          (c.fbeActive || (s.autoFbeActive && !anyExplicitFbe && c.id === selId)) &&
+            s.fbeScanMode !== 'manual',
+        );
+        const runVocal = Boolean(c.vocalAssistActive);
+        if (!runFbe && !runVocal) continue;
+
+        if (runFbe) {
+          const peak = audioEngine.detectFeedbackPeak(c.id, {
+            sensitivity: s.fbeSensitivity,
+            vocalProtect: s.fbeScanMode === 'live',
+            preferPostEq: true,
+          });
+          const key = `fbe-${c.id}`;
+          if (peak) {
+            const prevHold = fbeHoldMapRef.current.get(key);
+            if (prevHold && Math.abs(prevHold.freq - peak.freqHz) < Math.max(40, peak.freqHz * 0.06)) {
+              if (nowMs - prevHold.firstMs >= holdRequiredMs) {
+                fbeHoldMapRef.current.delete(key);
+                const patch = applyFeedbackCutToChannel(
+                  c,
+                  peak.freqHz,
+                  peak.recommendedCutDb,
+                  CH_15_EQ_FREQS,
+                  { peakDb: peak.db, source: 'fbe' },
+                );
+                updates.set(c.id, patch);
+                const bandHz = CH_15_EQ_FREQS[peak.band15Idx] || peak.freqHz;
+                events.push(
+                  `${c.code}: Chống hú cắt ${formatHzCompact(peak.freqHz)}Hz → Hạ EQ/RTA ${formatHzCompact(bandHz)}Hz (${peak.recommendedCutDb.toFixed(1)} dB)`,
+                );
+              }
+            } else {
+              fbeHoldMapRef.current.set(key, { freq: peak.freqHz, firstMs: nowMs });
+            }
+          } else {
+            fbeHoldMapRef.current.delete(key);
+          }
+        }
+
+        if (runVocal) {
+          const baseCh = updates.has(c.id) ? { ...c, ...updates.get(c.id)! } : c;
+          const peak = audioEngine.detectFeedbackPeak(c.id, {
+            sensitivity: s.fbeSensitivity,
+            vocalProtect: true,
+            preferPostEq: true,
+          });
+          const key = `vox-${c.id}`;
+          if (peak) {
+            const prevHold = fbeHoldMapRef.current.get(key);
+            if (prevHold && Math.abs(prevHold.freq - peak.freqHz) < Math.max(40, peak.freqHz * 0.06)) {
+              if (nowMs - prevHold.firstMs >= holdRequiredMs) {
+                fbeHoldMapRef.current.delete(key);
+                const patch = applyFeedbackCutToChannel(
+                  baseCh,
+                  peak.freqHz,
+                  peak.recommendedCutDb,
+                  CH_15_EQ_FREQS,
+                  { peakDb: peak.db, source: 'vocal' },
+                );
+                updates.set(c.id, { ...(updates.get(c.id) || {}), ...patch });
+                const bandHz = CH_15_EQ_FREQS[peak.band15Idx] || peak.freqHz;
+                events.push(
+                  `${c.code}: Trợ lý Vocal cắt ${formatHzCompact(peak.freqHz)}Hz → Hạ EQ/RTA ${formatHzCompact(bandHz)}Hz (${peak.recommendedCutDb.toFixed(1)} dB)`,
+                );
+              }
+            } else {
+              fbeHoldMapRef.current.set(key, { freq: peak.freqHz, firstMs: nowMs });
+            }
+          } else {
+            fbeHoldMapRef.current.delete(key);
+          }
+        }
+      }
+
+      if (updates.size > 0) {
         setChannels((prev) =>
           prev.map((c) => {
-            if (c.id !== chId) return c;
-            const dup = c.fbeNotches.some((n) => Math.abs(n.freq - peakHz) < 35);
-            if (dup || c.fbeNotches.length >= 8) return c;
-            return {
-              ...c,
-              fbeNotches: [...c.fbeNotches, { freq: peakHz, q: 12, gain: -8.5, active: true }],
-            };
+            const p = updates.get(c.id);
+            return p ? { ...c, ...p } : c;
           }),
         );
+        if (events.length > 0) {
+          setLastFbeEvent(events[0]);
+          showToast(events[0]);
+        }
       }
-    }, 320);
+    }, 260);
     return () => clearInterval(id);
-  }, [autoFbeActive, licenseState.activated]);
+  }, [autoFbeActive, hasPerChannelFbeOrVocal, licenseState.activated, showToast]);
 
   const ensureAudio = useCallback(() => {
     const s = stateRef.current;
@@ -1694,24 +1799,97 @@ export default function App() {
   );
 
   const handleFbeScanChannel = useCallback(
-    (chId: number) => {
+    (chId: number, explicitSource?: 'fbe' | 'vocal') => {
       if (!requireLicense('Auto FBE')) return;
       ensureAudio();
-      const detected = audioEngine.detectFeedbackPeakFreq(chId);
+      const s = stateRef.current;
+      const source = explicitSource ?? (s.fbeSubTab === 'vocal' ? 'vocal' : 'fbe');
+      const livePeak =
+        audioEngine.detectFeedbackPeak(chId, {
+          sensitivity: s.fbeSensitivity,
+          vocalProtect: source === 'vocal',
+          preferPostEq: true,
+        }) ||
+        audioEngine.findStrongestRtaResonance(chId, { vocalProtect: source === 'vocal' });
       const fallbackFreqs = [880, 1450, 2380, 3150, 4600, 6200];
+
+      let toastText = `Đã quét & hạ tần số hú trên kênh ${chId} thẳng vào EQ/RTA`;
       setChannels((prev) =>
         prev.map((c) => {
           if (c.id !== chId) return c;
           const used = c.fbeNotches.length;
-          if (used >= 8) return c;
-          const freq = detected || fallbackFreqs[used % fallbackFreqs.length];
-          return {
-            ...c,
-            fbeNotches: [...c.fbeNotches, { freq, q: 12, gain: -8.5, active: true }],
-          };
+          const freq = livePeak?.freqHz ?? fallbackFreqs[used % fallbackFreqs.length];
+          const cutDb = livePeak?.recommendedCutDb ?? (source === 'vocal' ? -6.5 : -8.5);
+          const patch = applyFeedbackCutToChannel(c, freq, cutDb, CH_15_EQ_FREQS, {
+            peakDb: livePeak?.db,
+            source,
+          });
+          const bandIdx = livePeak?.band15Idx ?? 8;
+          const bandHz = CH_15_EQ_FREQS[bandIdx] || freq;
+          toastText = `${c.code}: ${source === 'vocal' ? 'Trợ lý Vocal' : 'Auto FBE'} cắt ${formatHzCompact(freq)}Hz → Hạ EQ/RTA ${formatHzCompact(bandHz)}Hz (${cutDb.toFixed(1)} dB)`;
+          return { ...c, ...patch };
         }),
       );
-      showToast(`Đã quét & đặt Notch chống hú cho kênh ${chId}`);
+      setLastFbeEvent(toastText);
+      showToast(toastText);
+    },
+    [ensureAudio, requireLicense, showToast],
+  );
+
+  const handleToggleChannelFbe = useCallback(
+    (chId: number) => {
+      if (!requireLicense('Auto FBE')) return;
+      ensureAudio();
+      const target = stateRef.current.channels.find((c) => c.id === chId);
+      const nextVal = !target?.fbeActive;
+      setChannels((prev) => {
+        const nextList = prev.map((c) =>
+          c.id === chId ? { ...c, fbeActive: nextVal, eqOn: nextVal ? true : c.eqOn } : c,
+        );
+        const anyFbe = nextList.some((x) => Boolean(x.fbeActive || x.vocalAssistActive));
+        setAutoFbeActive(anyFbe);
+        return nextList;
+      });
+      if (target) {
+        showToast(
+          nextVal
+            ? `Đã bật Auto FBE chống hú trực tiếp cho ${target.code} (tự hạ vào EQ/RTA)`
+            : `Đã dừng Auto FBE cho ${target.code}`,
+        );
+      }
+    },
+    [ensureAudio, requireLicense, showToast],
+  );
+
+  const handleToggleChannelVocalAssist = useCallback(
+    (chId: number) => {
+      if (!requireLicense('Auto FBE')) return;
+      ensureAudio();
+      const target = stateRef.current.channels.find((c) => c.id === chId);
+      const nextVal = !target?.vocalAssistActive;
+      setChannels((prev) => {
+        const nextList = prev.map((c) =>
+          c.id === chId
+            ? {
+                ...c,
+                vocalAssistActive: nextVal,
+                eqOn: nextVal ? true : c.eqOn,
+                hpfOn: nextVal ? true : c.hpfOn,
+                hpfFreq: nextVal ? Math.max(85, c.hpfFreq || 95) : c.hpfFreq,
+              }
+            : c,
+        );
+        const anyActive = nextList.some((x) => Boolean(x.fbeActive || x.vocalAssistActive));
+        setAutoFbeActive(anyActive);
+        return nextList;
+      });
+      if (target) {
+        showToast(
+          nextVal
+            ? `Đã bật Trợ lý giọng hát cho ${target.code} (tự bắt hú & hạ vào EQ/RTA)`
+            : `Đã dừng Trợ lý giọng hát cho ${target.code}`,
+        );
+      }
     },
     [ensureAudio, requireLicense, showToast],
   );
@@ -2122,13 +2300,24 @@ export default function App() {
         } else if (act.type === 'CONFIGURE_MASTER_GEQ') {
           setGeqState((prev) => buildMasterGeqPatchFromAgent(prev, p));
         } else if (act.type === 'CONFIGURE_FBE_DUCK') {
-          if (typeof p.autoFbeOn === 'boolean') setAutoFbeActive(p.autoFbeOn);
+          if (typeof p.autoFbeOn === 'boolean') {
+            setAutoFbeActive(p.autoFbeOn);
+            setChannels((prev) =>
+              prev.map((c) =>
+                c.id === stateRef.current.selectedChId ? { ...c, fbeActive: p.autoFbeOn as boolean } : c,
+              ),
+            );
+          }
           if (typeof p.autoDuckingOn === 'boolean') setAutoDucking(p.autoDuckingOn);
           if (p.scanVocalFbe === true) {
-            [1, 2, 8].forEach((id) => handleFbeScanChannel(id));
+            [1, 2, 8].forEach((id) => handleFbeScanChannel(id, 'fbe'));
           }
           if (typeof p.clearFbeChId === 'number') {
-            setChannels((prev) => prev.map((c) => (c.id === p.clearFbeChId ? { ...c, fbeNotches: [] } : c)));
+            setChannels((prev) =>
+              prev.map((c) =>
+                c.id === p.clearFbeChId ? { ...c, ...clearChannelFbeAndRestoreEq15(c) } : c,
+              ),
+            );
           }
           if (typeof p.addNotchChId === 'number' && typeof p.notchFreqHz === 'number') {
             const targetId = p.addNotchChId;
@@ -2136,8 +2325,13 @@ export default function App() {
             const gain = clampNum(p.notchGainDb, -18, -1, -8);
             setChannels((prev) =>
               prev.map((c) =>
-                c.id === targetId && c.fbeNotches.length < 8
-                  ? { ...c, fbeNotches: [...c.fbeNotches, { freq, q: 12, gain, active: true }] }
+                c.id === targetId
+                  ? {
+                      ...c,
+                      ...applyFeedbackCutToChannel(c, freq, gain, CH_15_EQ_FREQS, {
+                        source: 'fbe',
+                      }),
+                    }
                   : c,
               ),
             );
@@ -2684,33 +2878,38 @@ export default function App() {
             if (!requireLicense('Effects')) return;
             setXtecState((p) => ({ ...p, [p.activeSide]: { ...p[p.activeSide], ...patch } }));
           }}
-          onToggleAutoFbe={() => {
-            if (!requireLicense('Auto FBE')) return;
-            setAutoFbeActive((v) => !v);
-          }}
-          onScanFbeChannel={handleFbeScanChannel}
+          fbeSensitivity={fbeSensitivity}
+          fbeScanMode={fbeScanMode}
+          fbeSubTab={fbeSubTab}
+          lastFbeEvent={lastFbeEvent}
+          onChangeFbeSensitivity={setFbeSensitivity}
+          onChangeFbeScanMode={setFbeScanMode}
+          onChangeFbeSubTab={setFbeSubTab}
+          onToggleAutoFbe={() => handleToggleChannelFbe(selectedChId)}
+          onToggleChannelFbe={handleToggleChannelFbe}
+          onToggleChannelVocalAssist={handleToggleChannelVocalAssist}
+          onScanFbeChannel={(chId, src) => handleFbeScanChannel(chId, src)}
           onScanFbeVocalBank={() => {
             if (!requireLicense('Auto FBE')) return;
-            [1, 2, 3, 4, 5, 6, 7, 8].forEach((id) => handleFbeScanChannel(id));
+            const src = fbeSubTab === 'vocal' ? 'vocal' : 'fbe';
+            [1, 2, 3, 4, 5, 6, 7, 8].forEach((id) => handleFbeScanChannel(id, src));
           }}
           onClearFbeNotches={(chId) => {
             if (!requireLicense('Auto FBE')) return;
-            setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, fbeNotches: [] } : c)));
+            setChannels((prev) =>
+              prev.map((c) => (c.id === chId ? { ...c, ...clearChannelFbeAndRestoreEq15(c) } : c)),
+            );
+            showToast(`Đã xả Notch & khôi phục EQ/RTA kênh ${chId}`);
           }}
           onToggleFbeNotch={(chId, idx) => {
             if (!requireLicense('Auto FBE')) return;
             setChannels((prev) =>
-              prev.map((c) =>
-                c.id === chId
-                  ? {
-                      ...c,
-                      fbeNotches: c.fbeNotches.map((n, i) =>
-                        i === idx ? { ...n, active: !n.active } : n,
-                      ),
-                    }
-                  : c,
-              ),
+              prev.map((c) => (c.id === chId ? { ...c, ...toggleChannelFbeNotch(c, idx) } : c)),
             );
+          }}
+          onOpenEqRtaForChannel={(chId) => {
+            setSelectedChId(chId);
+            setActiveLcdPage('ROUTING');
           }}
           onScanUsbDevices={() => void scanAudioDevices()}
           onUnlockAndScanDevices={() => void unlockAndScanDevices()}
@@ -2878,7 +3077,6 @@ export default function App() {
               );
             }
           }}
-          onOpenDesktopBuilder={() => setActiveModal('mac')}
           selectedAudioDeviceId={selectedAudioDeviceId}
           onSelectAudioDeviceId={setSelectedAudioDeviceId}
           onConnectSoundcardInput={(deviceId, label, chId) => {

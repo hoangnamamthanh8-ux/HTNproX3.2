@@ -123,11 +123,21 @@ interface LcdViewportProps {
   onApplyVocalChain: (chId: number) => void;
   onUpdateXtec: (updater: (prev: XtecState) => XtecState) => void;
   onUpdateXtecSide: (patch: Partial<XtecSideState>) => void;
+  fbeSensitivity?: 'low' | 'mid' | 'high';
+  fbeScanMode?: 'auto' | 'manual' | 'live';
+  fbeSubTab?: 'antifb' | 'vocal';
+  lastFbeEvent?: string | null;
+  onChangeFbeSensitivity?: (s: 'low' | 'mid' | 'high') => void;
+  onChangeFbeScanMode?: (m: 'auto' | 'manual' | 'live') => void;
+  onChangeFbeSubTab?: (t: 'antifb' | 'vocal') => void;
   onToggleAutoFbe: () => void;
-  onScanFbeChannel: (chId: number) => void;
+  onToggleChannelFbe?: (chId: number) => void;
+  onToggleChannelVocalAssist?: (chId: number) => void;
+  onScanFbeChannel: (chId: number, source?: 'fbe' | 'vocal') => void;
   onScanFbeVocalBank: () => void;
   onClearFbeNotches: (chId: number) => void;
   onToggleFbeNotch: (chId: number, idx: number) => void;
+  onOpenEqRtaForChannel?: (chId: number) => void;
   onScanUsbDevices: () => void;
   onUnlockAndScanDevices: () => void;
   onToggleMultiInput: (deviceId: string, label: string, chId: number, enabled: boolean) => void;
@@ -176,7 +186,6 @@ interface LcdViewportProps {
   onChangeWinSplitMode: (mode: WinSoundcardMode) => void;
   onToggleAutoHotplug: () => void;
   onOpenWinSoundSettings: () => void;
-  onOpenDesktopBuilder: () => void;
   selectedAudioDeviceId: string;
   onSelectAudioDeviceId: (deviceId: string) => void;
   onConnectSoundcardInput: (deviceId: string, label: string, chId: number) => void;
@@ -312,14 +321,6 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             </button>
             <button
               type="button"
-              onClick={props.onOpenDesktopBuilder}
-              title="Tạo & tải file cài đặt Windows (.EXE) / macOS (.DMG) / Offline ZIP"
-              className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-cyan-300 border-cyan-500/40"
-            >
-              ⊞ .EXE / .DMG
-            </button>
-            <button
-              type="button"
               onClick={props.onOpenLicenseModal}
               data-testid="license-status-btn"
               className={`hw-btn px-2 py-0.5 rounded text-[7px] font-extrabold cursor-pointer ${
@@ -404,7 +405,13 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onApplyGeqPreset={props.onApplyGeqPreset}
             onCopyAB={props.onCopyAB}
             onAutoAlignSub={props.onAutoAlignSub}
+            onSelectChannel={props.onSelectChannel}
+            onUpdateCh15Band={props.onUpdateCh15Band}
+            onResetCh15Flat={props.onResetCh15Flat}
             onUpdateChannel={props.onUpdateChannel}
+            onToggleChannelFbe={props.onToggleChannelFbe}
+            onToggleChannelVocalAssist={props.onToggleChannelVocalAssist}
+            onClearFbeNotches={props.onClearFbeNotches}
             onTogglePinkNoise={props.onTogglePinkNoise}
             onChangeTestSignalLevelDb={props.onChangeTestSignalLevelDb}
             registerTick={props.registerTick}
@@ -489,17 +496,29 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
         {activeLcdPage === 'AUTOFBE' && (
           <AutoFbeView
             channel={selectedChannel}
+            channels={props.channels}
             autoFbeActive={props.autoFbeActive}
             vocalActivityDetected={props.vocalActivityDetected}
             usbActiveLabel={props.usbActiveLabel}
             licenseActivated={props.licenseActivated}
             licenseSerial={props.licenseSerial}
+            fbeSensitivity={props.fbeSensitivity}
+            fbeScanMode={props.fbeScanMode}
+            fbeSubTab={props.fbeSubTab}
+            lastFbeEvent={props.lastFbeEvent}
+            onChangeFbeSensitivity={props.onChangeFbeSensitivity}
+            onChangeFbeScanMode={props.onChangeFbeScanMode}
+            onChangeFbeSubTab={props.onChangeFbeSubTab}
+            onSelectChannel={props.onSelectChannel}
             onOpenLicenseModal={props.onOpenLicenseModal}
             onToggleAutoFbe={props.onToggleAutoFbe}
+            onToggleChannelFbe={props.onToggleChannelFbe}
+            onToggleChannelVocalAssist={props.onToggleChannelVocalAssist}
             onScanChannel={props.onScanFbeChannel}
             onScanVocalBank={props.onScanFbeVocalBank}
             onClearNotches={props.onClearFbeNotches}
             onToggleNotch={props.onToggleFbeNotch}
+            onOpenEqRtaForChannel={props.onOpenEqRtaForChannel}
             onUpdateChannel={props.onUpdateChannel}
             onApplyVocalEqPreset={props.onApplyVocalEqPreset}
             autoDucking={props.autoDucking}
@@ -528,7 +547,6 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onChangeWinSplitMode={props.onChangeWinSplitMode}
             onToggleAutoHotplug={props.onToggleAutoHotplug}
             onOpenWinSoundSettings={props.onOpenWinSoundSettings}
-            onOpenDesktopBuilder={props.onOpenDesktopBuilder}
             onScanUsbDevices={props.onScanUsbDevices}
             onUnlockAndScanDevices={props.onUnlockAndScanDevices}
             onSelectAudioDeviceId={props.onSelectAudioDeviceId}
@@ -553,11 +571,15 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
         {activeLcdPage === 'MUTEG' && (
           <InOutPatchbayView
             channels={props.channels}
+            selectedChId={selectedChannel.id}
+            usbAudioActive={usbAudioActive}
             muteGroups={props.muteGroups}
             onToggleMuteGroup={props.onToggleMuteGroup}
             onAllMuteToggle={props.onAllMuteToggle}
             onClearSolo={props.onClearSolo}
             onSelectChannel={props.onSelectChannel}
+            onUpdateChannel={props.onUpdateChannel}
+            registerTick={props.registerTick}
           />
         )}
 

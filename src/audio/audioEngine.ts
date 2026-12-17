@@ -21,12 +21,14 @@ import {
   XtecState,
 } from '../types/mixer';
 import {
+  computeFeedbackCutDb,
   computeReverbIrParams,
   computeStereoPeakRmsAndCorrelation,
   computeWaveformPeakRms,
   encodeStereoWavBuffer,
   evaluateGateEnvelope,
   faderPctToLinearGain,
+  findNearest15BandIndex,
   isMusicDuckTargetChannel,
   linearGainToMeterPct,
   makeSaturationCurve,
@@ -1898,33 +1900,133 @@ export class MixerAudioEngine {
     }
   }
 
-  detectFeedbackPeakFreq(chId: number): number | null {
+  detectFeedbackPeak(
+    chId: number,
+    opts?: {
+      sensitivity?: 'low' | 'mid' | 'high';
+      vocalProtect?: boolean;
+      preferPostEq?: boolean;
+    },
+  ): {
+    freqHz: number;
+    db: number;
+    prominenceDb: number;
+    recommendedCutDb: number;
+    band15Idx: number;
+  } | null {
     const d = this.chains.get(chId);
     if (!d || !this.ctx || !this.isAudioRunning) return null;
-    d.preAnalyser.getFloatFrequencyData(d.preFftData);
-    const binHz = this.ctx.sampleRate / d.preAnalyser.fftSize;
+
+    const usePost = opts?.preferPostEq !== false && d.faderGain.gain.value > 0.04;
+    const fftBuf = usePost ? d.postFloatFft : d.preFftData;
+    const analyser = usePost ? d.analyser : d.preAnalyser;
+    analyser.getFloatFrequencyData(fftBuf);
+
+    const binHz = this.ctx.sampleRate / analyser.fftSize;
+    const sens = opts?.sensitivity ?? 'mid';
+    const minDb = sens === 'low' ? -32 : sens === 'high' ? -48 : -40;
+    const minProminence = sens === 'low' ? 12.5 : sens === 'high' ? 8.5 : 10.5;
+    const baseNeighborDelta = sens === 'low' ? 8.0 : sens === 'high' ? 5.0 : 6.5;
+
     let maxDb = -100;
     let maxIdx = -1;
     let sumDb = 0;
     let count = 0;
-    for (let i = 4; i < d.preFftData.length * 0.7; i++) {
+    const maxSearchIdx = Math.min(fftBuf.length - 5, Math.floor(fftBuf.length * 0.72));
+
+    for (let i = 4; i < maxSearchIdx; i++) {
       const f = i * binHz;
-      if (f < 180 || f > 12000) continue;
-      const v = d.preFftData[i];
-      if (Number.isFinite(v)) {
-        sumDb += v;
-        count++;
-        if (v > maxDb) {
-          maxDb = v;
-          maxIdx = i;
-        }
+      if (f < 120 || f > 12500) continue;
+      const v = fftBuf[i];
+      if (!Number.isFinite(v)) continue;
+      sumDb += v;
+      count++;
+      if (v > maxDb) {
+        maxDb = v;
+        maxIdx = i;
       }
     }
+
+    if (maxIdx <= 0) return null;
     const avgDb = count ? sumDb / count : -80;
-    if (maxIdx > 0 && maxDb > -38 && maxDb - avgDb > 13.5) {
-      return maxIdx * binHz;
+    const prominenceDb = maxDb - avgDb;
+    const freqHz = maxIdx * binHz;
+
+    // Measure local spectral sharpness vs neighboring bins (±2..±5)
+    let neighSum = 0;
+    let neighCnt = 0;
+    for (const off of [-5, -4, -3, -2, 2, 3, 4, 5]) {
+      const j = maxIdx + off;
+      if (j >= 2 && j < fftBuf.length && Number.isFinite(fftBuf[j])) {
+        neighSum += fftBuf[j];
+        neighCnt++;
+      }
+    }
+    const neighborAvgDb = neighCnt > 0 ? neighSum / neighCnt : avgDb;
+    const neighborDelta = maxDb - neighborAvgDb;
+
+    // Protect normal vocal formants (220Hz-3.4kHz) unless peak is genuinely sharp/howling
+    const inVocalCore = opts?.vocalProtect && freqHz >= 220 && freqHz <= 3400;
+    const requiredNeighborDelta = inVocalCore ? baseNeighborDelta + 2.0 : baseNeighborDelta;
+
+    if (
+      maxDb > minDb &&
+      prominenceDb > minProminence &&
+      neighborDelta >= Math.min(requiredNeighborDelta, prominenceDb * 0.65)
+    ) {
+      const mode = opts?.vocalProtect ? 'vocal' : 'fbe';
+      return {
+        freqHz,
+        db: maxDb,
+        prominenceDb,
+        recommendedCutDb: computeFeedbackCutDb(maxDb, freqHz, sens, mode),
+        band15Idx: findNearest15BandIndex(freqHz, CH_15_EQ_FREQS),
+      };
     }
     return null;
+  }
+
+  findStrongestRtaResonance(
+    chId: number,
+    opts?: { vocalProtect?: boolean },
+  ): { freqHz: number; db: number; recommendedCutDb: number; band15Idx: number } | null {
+    const d = this.chains.get(chId);
+    if (!d || !this.ctx || !this.isAudioRunning) return null;
+    const usePost = d.faderGain.gain.value > 0.04;
+    const fftBuf = usePost ? d.postFloatFft : d.preFftData;
+    const analyser = usePost ? d.analyser : d.preAnalyser;
+    analyser.getFloatFrequencyData(fftBuf);
+
+    const binHz = this.ctx.sampleRate / analyser.fftSize;
+    let maxDb = -100;
+    let maxIdx = -1;
+    const maxSearchIdx = Math.min(fftBuf.length - 4, Math.floor(fftBuf.length * 0.72));
+    for (let i = 4; i < maxSearchIdx; i++) {
+      const f = i * binHz;
+      if (f < 150 || f > 12000) continue;
+      const v = fftBuf[i];
+      if (Number.isFinite(v) && v > maxDb) {
+        maxDb = v;
+        maxIdx = i;
+      }
+    }
+    if (maxIdx <= 0 || maxDb < -64) return null;
+    const freqHz = maxIdx * binHz;
+    return {
+      freqHz,
+      db: maxDb,
+      recommendedCutDb: computeFeedbackCutDb(
+        maxDb,
+        freqHz,
+        'mid',
+        opts?.vocalProtect ? 'vocal' : 'fbe',
+      ),
+      band15Idx: findNearest15BandIndex(freqHz, CH_15_EQ_FREQS),
+    };
+  }
+
+  detectFeedbackPeakFreq(chId: number): number | null {
+    return this.detectFeedbackPeak(chId, { preferPostEq: false })?.freqHz ?? null;
   }
 
   isVocalEnergyPresent(chId: number): boolean {

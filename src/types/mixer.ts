@@ -53,6 +53,10 @@ export interface FbeNotch {
   q: number;
   gain: number;
   active: boolean;
+  band15Idx?: number;
+  band15Delta?: number;
+  source?: 'fbe' | 'vocal';
+  peakDb?: number;
 }
 
 export interface HeaterStages {
@@ -149,6 +153,8 @@ export interface MixerChannel {
   grpIdx: number;
   dcaIdx: number;
   fbeNotches: FbeNotch[];
+  fbeActive?: boolean;
+  vocalAssistActive?: boolean;
   heater: HeaterState;
   recallSafe?: boolean;
   isMaster?: boolean;

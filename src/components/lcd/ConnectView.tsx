@@ -36,7 +36,6 @@ interface ConnectViewProps {
   onChangeWinSplitMode: (mode: WinSoundcardMode) => void;
   onToggleAutoHotplug: () => void;
   onOpenWinSoundSettings: () => void;
-  onOpenDesktopBuilder: () => void;
   onScanUsbDevices: () => void;
   onUnlockAndScanDevices: () => void;
   onSelectAudioDeviceId: (deviceId: string) => void;
@@ -75,7 +74,6 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
   onChangeWinSplitMode,
   onToggleAutoHotplug,
   onOpenWinSoundSettings,
-  onOpenDesktopBuilder,
   onScanUsbDevices,
   onUnlockAndScanDevices,
   onSelectAudioDeviceId,
@@ -172,13 +170,6 @@ export const ConnectView: React.FC<ConnectViewProps> = ({
             className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-bold text-sky-300"
           >
             Cấp quyền Mic
-          </button>
-          <button
-            type="button"
-            onClick={onOpenDesktopBuilder}
-            className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold text-cyan-300"
-          >
-            ⊞ .EXE / .DMG
           </button>
           <button
             type="button"

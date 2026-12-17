@@ -1405,9 +1405,178 @@ export function computeReverbIrParams(
   return { seconds, decayExp, preDelaySec, lpfHz };
 }
 
+export function findNearest15BandIndex(freqHz: number, freqs15: readonly number[]): number {
+  if (!freqs15 || freqs15.length === 0) return 0;
+  const fSafe = Math.max(15, Math.min(24000, Number.isFinite(freqHz) ? freqHz : 1000));
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < freqs15.length; i++) {
+    const dist = Math.abs(Math.log2(fSafe / Math.max(15, freqs15[i])));
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
 
+export function computeFeedbackCutDb(
+  peakDb: number,
+  freqHz: number,
+  sensitivity: 'low' | 'mid' | 'high' = 'mid',
+  mode: 'fbe' | 'vocal' = 'fbe',
+): number {
+  let baseCut = -4.0;
+  if (peakDb >= -10) baseCut = mode === 'vocal' ? -10.5 : -12.0;
+  else if (peakDb >= -20) baseCut = mode === 'vocal' ? -8.0 : -9.0;
+  else if (peakDb >= -40) baseCut = mode === 'vocal' ? -5.0 : -5.5;
+  else if (freqHz <= 800 && peakDb >= -55) baseCut = -4.5;
+  else baseCut = mode === 'vocal' ? -3.5 : -4.0;
 
+  const sensOffset = sensitivity === 'high' ? -1.0 : sensitivity === 'low' ? 0.5 : 0;
+  const raw = Math.max(-15, Math.min(-2.5, baseCut + sensOffset));
+  return Math.round(raw * 2) / 2;
+}
 
+export function applyFeedbackCutToChannel(
+  ch: MixerChannel,
+  peakHz: number,
+  cutDb: number,
+  freqs15: readonly number[],
+  opts?: { peakDb?: number; source?: 'fbe' | 'vocal'; q?: number },
+): Partial<MixerChannel> {
+  const safeFreq = Math.round(Math.max(40, Math.min(18000, peakHz)));
+  const source = opts?.source ?? 'fbe';
+  const band15Idx = findNearest15BandIndex(safeFreq, freqs15);
+  const nextEq15 =
+    Array.isArray(ch.eq15Gains) && ch.eq15Gains.length === 15
+      ? [...ch.eq15Gains]
+      : new Array<number>(15).fill(0);
 
+  const curBandGain = nextEq15[band15Idx] ?? 0;
+  const desiredGain = Math.max(-15, Math.min(-2.0, Math.round(cutDb * 2) / 2));
+  const curNotches = Array.isArray(ch.fbeNotches) ? [...ch.fbeNotches] : [];
 
+  const existingIdx = curNotches.findIndex(
+    (n) => Math.abs(n.freq - safeFreq) < Math.max(35, safeFreq * 0.045),
+  );
+
+  if (existingIdx >= 0) {
+    const prevNotch = curNotches[existingIdx];
+    const deepenedBand =
+      curBandGain > desiredGain
+        ? Math.max(-15, Math.round(Math.max(desiredGain, curBandGain - 1.5) * 2) / 2)
+        : Math.max(-15, Math.round((curBandGain - 1.0) * 2) / 2);
+    const bandStepDelta = Number((deepenedBand - curBandGain).toFixed(1));
+    nextEq15[band15Idx] = deepenedBand;
+    const prevTotalDelta = prevNotch.band15Delta ?? 0;
+    const nextNotchGain = Math.max(-15, Math.min(prevNotch.gain, desiredGain));
+    curNotches[existingIdx] = {
+      ...prevNotch,
+      active: true,
+      gain: Number(nextNotchGain.toFixed(1)),
+      band15Idx,
+      band15Delta: Number((prevTotalDelta + bandStepDelta).toFixed(1)),
+      source: prevNotch.source ?? source,
+      peakDb: opts?.peakDb ?? prevNotch.peakDb,
+    };
+  } else {
+    const nextBandGain = Math.max(
+      -15,
+      Math.round(Math.min(curBandGain - 2.0, desiredGain) * 2) / 2,
+    );
+    const bandDelta = Number((nextBandGain - curBandGain).toFixed(1));
+    nextEq15[band15Idx] = nextBandGain;
+    if (curNotches.length < 8) {
+      curNotches.push({
+        freq: safeFreq,
+        q: opts?.q ?? (source === 'vocal' ? 10 : 12),
+        gain: desiredGain,
+        active: true,
+        band15Idx,
+        band15Delta: bandDelta,
+        source,
+        peakDb: opts?.peakDb,
+      });
+    }
+  }
+
+  const patch: Partial<MixerChannel> = {
+    eqOn: true,
+    eq15Gains: nextEq15,
+    fbeNotches: curNotches,
+  };
+  if (source === 'vocal' && (!ch.hpfOn || ch.hpfFreq < 75)) {
+    patch.hpfOn = true;
+    patch.hpfFreq = Math.max(85, ch.hpfFreq || 95);
+  }
+  return patch;
+}
+
+export function toggleChannelFbeNotch(ch: MixerChannel, notchIdx: number): Partial<MixerChannel> {
+  const notches = Array.isArray(ch.fbeNotches) ? [...ch.fbeNotches] : [];
+  const target = notches[notchIdx];
+  if (!target) return {};
+  const nextActive = !target.active;
+  const nextEq15 =
+    Array.isArray(ch.eq15Gains) && ch.eq15Gains.length === 15
+      ? [...ch.eq15Gains]
+      : new Array<number>(15).fill(0);
+
+  if (
+    target.band15Idx !== undefined &&
+    target.band15Idx >= 0 &&
+    target.band15Idx < 15 &&
+    typeof target.band15Delta === 'number' &&
+    target.band15Delta !== 0
+  ) {
+    const idx = target.band15Idx;
+    const raw = nextActive
+      ? (nextEq15[idx] ?? 0) + target.band15Delta
+      : (nextEq15[idx] ?? 0) - target.band15Delta;
+    nextEq15[idx] = Math.max(-15, Math.min(15, Math.round(raw * 2) / 2));
+  }
+
+  notches[notchIdx] = { ...target, active: nextActive };
+  return {
+    fbeNotches: notches,
+    eq15Gains: nextEq15,
+  };
+}
+
+export function clearChannelFbeAndRestoreEq15(
+  ch: MixerChannel,
+  sourceFilter?: 'fbe' | 'vocal',
+): Partial<MixerChannel> {
+  const notches = Array.isArray(ch.fbeNotches) ? ch.fbeNotches : [];
+  const nextEq15 =
+    Array.isArray(ch.eq15Gains) && ch.eq15Gains.length === 15
+      ? [...ch.eq15Gains]
+      : new Array<number>(15).fill(0);
+
+  const kept: FbeNotch[] = [];
+  for (const n of notches) {
+    const matches = !sourceFilter || (n.source ?? 'fbe') === sourceFilter;
+    if (matches) {
+      if (
+        n.active &&
+        n.band15Idx !== undefined &&
+        n.band15Idx >= 0 &&
+        n.band15Idx < 15 &&
+        typeof n.band15Delta === 'number' &&
+        n.band15Delta !== 0
+      ) {
+        const restored = (nextEq15[n.band15Idx] ?? 0) - n.band15Delta;
+        nextEq15[n.band15Idx] = Math.max(-15, Math.min(15, Math.round(restored * 2) / 2));
+      }
+    } else {
+      kept.push(n);
+    }
+  }
+
+  return {
+    fbeNotches: kept,
+    eq15Gains: nextEq15,
+  };
+}
 

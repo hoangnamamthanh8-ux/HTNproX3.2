@@ -1,12 +1,6 @@
 import React from 'react';
 import { HEATER_PRESETS_ORDER } from '../../data/consolePresets';
 import {
-  AiChatMessage,
-  AiConsoleAction,
-  AiConsoleSnapshot,
-  AiNetworkPermissions,
-  AiNetworkTelemetry,
-  AiThinkingLevel,
   BankLayerId,
   ChannelStripPresetId,
   EqBandKey,
@@ -18,6 +12,12 @@ import {
   HeaterState,
   HwConnectionState,
   LcdPageId,
+  MatrixBusId,
+  MatrixCrosspoint,
+  MatrixMr32PresetId,
+  MatrixMr32State,
+  MatrixOutputBus,
+  MatrixSourceBank,
   MidiBinding,
   MixerChannel,
   MultiInputRoute,
@@ -36,16 +36,15 @@ import {
   XtecSideState,
   XtecState,
 } from '../../types/mixer';
-import { AiAgentView } from './AiAgentView';
 import { AutoFbeView } from './AutoFbeView';
 import { ChEqView } from './ChEqView';
 import { EffectsView } from './EffectsView';
 import { EqRtaView } from './EqRtaView';
 import { HeaterDynView } from './HeaterDynView';
 import { InOutPatchbayView } from './InOutPatchbayView';
+import { MatrixMr32View } from './MatrixMr32View';
 import { MeterTickPayload, MetersHomeView } from './MetersHomeView';
 import { SetupView } from './SetupView';
-import { UtilityView } from './UtilityView';
 
 interface LcdViewportProps {
   activeLcdPage: LcdPageId;
@@ -239,26 +238,23 @@ interface LcdViewportProps {
   activeFileName?: string | null;
   onStopAudioFile?: (chId: number) => void;
   onOpenShortcutsModal?: () => void;
-  aiMessages: AiChatMessage[];
-  aiIsRunning: boolean;
-  aiThinkingLevel: AiThinkingLevel;
-  aiAutoApply: boolean;
-  aiCanUndo: boolean;
-  aiPermissions: AiNetworkPermissions;
-  aiNetworkStatus: AiNetworkTelemetry;
-  onChangeAiThinkingLevel: (level: AiThinkingLevel) => void;
-  onChangeAiAutoApply: (val: boolean) => void;
-  onToggleAiPermission: (key: keyof AiNetworkPermissions) => void;
-  onGrantAllAiNetworkPerms: () => void;
-  onRefreshAiNetwork: () => void;
-  onSyncAllOsc: () => void;
-  onSendAiPrompt: (prompt: string) => void;
-  onApplyLocalAiMacro: (profile: string) => void;
-  onApplyAiActions: (msgId: string, actions: AiConsoleAction[]) => void;
-  onInspectAiTarget: (target: string) => void;
-  onUndoAiMix: () => void;
-  onClearAiMessages: () => void;
-  getLiveAiTelemetry: () => AiConsoleSnapshot;
+  matrixMr32: MatrixMr32State;
+  onUpdateMatrixBus: (
+    busId: MatrixBusId,
+    updater: (bus: MatrixOutputBus) => Partial<MatrixOutputBus>,
+  ) => void;
+  onToggleMatrixLink: (oddBusId: 1 | 3 | 5) => void;
+  onSelectMatrixBus: (busId: MatrixBusId) => void;
+  onChangeMatrixSourceBank: (bank: MatrixSourceBank) => void;
+  onSelectMatrixSource: (sourceId: string) => void;
+  onChangeMatrixTemp: (tempCelsius: number) => void;
+  onUpdateMatrixCrosspoint: (
+    busId: MatrixBusId,
+    sourceId: string,
+    updater: (cur: MatrixCrosspoint) => Partial<MatrixCrosspoint>,
+  ) => void;
+  onClearMatrixBusRoutes: (busId: MatrixBusId) => void;
+  onApplyMatrixPreset: (presetId: MatrixMr32PresetId) => void;
 }
 
 const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
@@ -269,8 +265,7 @@ const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
   { page: 'EFFECTS', label: 'EFFECTS' },
   { page: 'AUTOFBE', label: 'AUTO FBE' },
   { page: 'MUTEG', label: 'IN/OUT' },
-  { page: 'UTILITY', label: 'UTILITY' },
-  { page: 'AI_AGENT', label: 'AI AGENT' },
+  { page: 'MATRIX', label: 'MATRIX' },
 ];
 
 export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
@@ -380,19 +375,6 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                 ↷
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => onSelectLcdPage('AI_AGENT')}
-              aria-pressed={activeLcdPage === 'AI_AGENT'}
-              title="Mở Trợ lý Kỹ sư Âm thanh AI"
-              className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold ${
-                activeLcdPage === 'AI_AGENT'
-                  ? 'active-blue border-cyan-400 text-cyan-200'
-                  : 'text-cyan-300 border-cyan-500/40'
-              }`}
-            >
-              AI AGENT
-            </button>
             <button
               type="button"
               onClick={props.onOpenLicenseModal}
@@ -663,17 +645,27 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
           />
         )}
 
-        {activeLcdPage === 'UTILITY' && (
-          <UtilityView
+        {activeLcdPage === 'MATRIX' && (
+          <MatrixMr32View
             channels={props.channels}
             selectedChannel={selectedChannel}
             activeBankLayer={props.activeBankLayer}
+            matrixMr32={props.matrixMr32}
             bpm={props.bpm}
             isRecordingWav={isRecordingWav}
             autoDucking={props.autoDucking}
             duckingActive={props.duckingActive}
             testSignalMode={props.testSignalMode}
             ecoCpuMode={props.ecoCpuMode}
+            onUpdateMatrixBus={props.onUpdateMatrixBus}
+            onToggleMatrixLink={props.onToggleMatrixLink}
+            onSelectMatrixBus={props.onSelectMatrixBus}
+            onChangeMatrixSourceBank={props.onChangeMatrixSourceBank}
+            onSelectMatrixSource={props.onSelectMatrixSource}
+            onChangeMatrixTemp={props.onChangeMatrixTemp}
+            onUpdateMatrixCrosspoint={props.onUpdateMatrixCrosspoint}
+            onClearMatrixBusRoutes={props.onClearMatrixBusRoutes}
+            onApplyMatrixPreset={props.onApplyMatrixPreset}
             onToggleEcoCpu={props.onToggleEcoCpu}
             onSelectBankLayer={props.onSelectBankLayer}
             onSelectChannel={props.onSelectChannel}
@@ -693,43 +685,9 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             registerTick={props.registerTick}
           />
         )}
-
-        {activeLcdPage === 'AI_AGENT' && (
-          <AiAgentView
-            selectedChannel={selectedChannel}
-            channels={props.channels}
-            fxRack={props.fxRack}
-            geq={geq}
-            bpm={props.bpm}
-            autoFbeActive={props.autoFbeActive}
-            autoDucking={props.autoDucking}
-            usbAudioActive={usbAudioActive}
-            messages={props.aiMessages}
-            isRunning={props.aiIsRunning}
-            thinkingLevel={props.aiThinkingLevel}
-            autoApply={props.aiAutoApply}
-            canUndoAi={props.aiCanUndo}
-            aiPermissions={props.aiPermissions}
-            networkStatus={props.aiNetworkStatus}
-            onChangeThinkingLevel={props.onChangeAiThinkingLevel}
-            onChangeAutoApply={props.onChangeAiAutoApply}
-            onToggleAiPermission={props.onToggleAiPermission}
-            onGrantAllAiNetworkPerms={props.onGrantAllAiNetworkPerms}
-            onRefreshNetwork={props.onRefreshAiNetwork}
-            onSyncAllOsc={props.onSyncAllOsc}
-            onSendPrompt={props.onSendAiPrompt}
-            onApplyLocalMacro={props.onApplyLocalAiMacro}
-            onApplyActions={props.onApplyAiActions}
-            onInspectTarget={props.onInspectAiTarget}
-            onUndoAiMix={props.onUndoAiMix}
-            onClearMessages={props.onClearAiMessages}
-            getLiveTelemetry={props.getLiveAiTelemetry}
-            registerTick={props.registerTick}
-          />
-        )}
       </div>
 
-      {/* Right Hardware Bezel Column (9 Screen Buttons) */}
+      {/* Right Hardware Bezel Column (8 Screen Buttons) */}
       <nav
         aria-label="Console Display Modes"
         className="w-[68px] shrink-0 flex flex-col justify-between gap-1"

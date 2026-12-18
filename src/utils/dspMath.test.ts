@@ -35,9 +35,18 @@ import {
   computeModulationSlotDspParams,
   resolveInsertSlotsForTarget,
   extractMasterProQFilterSpecs,
+  computeSpeedOfSound,
+  delayMsToDistance,
+  evalMatrixBusCurveDb,
+  hydrateMatrixMr32State,
+  applyMatrixMr32Preset,
+  formatMatrixSourceLabel,
 } from './dspMath';
-import { createInitialChannels, createInitialProQBands } from '../data/consolePresets';
-import { buildOscSyncPacketsForChannels } from './aiConsoleAgent';
+import {
+  createInitialChannels,
+  createInitialMatrixMr32State,
+  createInitialProQBands,
+} from '../data/consolePresets';
 
 test('fader calibration maps 0%, 82% (0dB unity), and 100% (+10dB) cleanly', () => {
   assert.equal(faderPctToLinearGain(0), 0);
@@ -443,82 +452,6 @@ test('X32 Compact FX suite catalog, 8-slot rack, parameter clamping, and legacy 
 });
 
 import {
-  applyFxSlotPatchFromAgent,
-  buildChannelPeqPatchFromAgent,
-  buildConsoleSnapshot,
-  buildMasterGeqPatchFromAgent,
-  createMacroActionList,
-  findNearestGeqBandIndex,
-} from './aiConsoleAgent';
-import { createInitialGeqState, createInitialXtecState } from '../data/consolePresets';
-
-test('AI Console Agent telemetry builder, nearest GEQ index, FX/PEQ patchers, and macro builder work accurately', () => {
-  const channels = createInitialChannels();
-  const fxRack = createInitialFxRackState();
-  const geq = createInitialGeqState();
-  const xtec = createInitialXtecState();
-
-  const rta31 = new Array(31).fill(0.1);
-  rta31[21] = 0.91; // ~2500Hz feedback peak
-  const snap = buildConsoleSnapshot({
-    channels,
-    selectedChId: 1,
-    activeLcdPage: 'AI_AGENT',
-    bpm: 124,
-    autoFbeActive: false,
-    autoDucking: false,
-    usbAudioActive: true,
-    fxRackState: fxRack,
-    geqState: geq,
-    xtecState: xtec,
-    muteGroups: [false, false, false, false, false, false],
-    liveRtaSpectrum: rta31,
-    mainPeakLDb: -12.4,
-    mainPeakRDb: -12.1,
-    phaseCorrelation: 0.94,
-  });
-
-  assert.equal(snap.selectedChId, 1);
-  assert.equal(snap.fxSlots.length, 8);
-  assert.equal(snap.topRtaPeaks[0]?.freqHz, GEQ_31_FREQS[21]);
-
-  assert.equal(GEQ_31_FREQS[findNearestGeqBandIndex(2520)], 2500);
-
-  const patchedRack = applyFxSlotPatchFromAgent(fxRack, {
-    slotId: 7,
-    pluginName: 'X32 Stereo Exciter',
-    powerOn: true,
-    routeMode: 'INSERT_CH',
-    insertTargetChId: 63,
-    params: { harmonics: 72 },
-  });
-  assert.equal(patchedRack.slots[7].engine, 'X32 Stereo Exciter');
-  assert.equal(patchedRack.slots[7].pluginParams?.harmonics, 72);
-
-  const peqPatch = buildChannelPeqPatchFromAgent(channels[0], {
-    eqOn: true,
-    band: 'lomid',
-    freqHz: 315,
-    gainDb: -4.5,
-  });
-  assert.equal(peqPatch.eqBands?.lomid.freq, 315);
-  assert.equal(peqPatch.eqBands?.lomid.gain, -4.5);
-
-  const geqPatched = buildMasterGeqPatchFromAgent(geq, {
-    active: true,
-    bandAdjustments: [{ freqHz: 2500, gainDb: -6.0 }],
-    subAlignAuto: true,
-  });
-  assert.equal(geqPatched.active, true);
-  assert.equal(geqPatched.bandsA[21], -6.0);
-  assert.equal(geqPatched.subAlign.delayMs, 2.8);
-
-  const macroActs = createMacroActionList('karaoke_bolero');
-  assert.ok(macroActs.length >= 4);
-  assert.equal(macroActs[0].type, 'APPLY_CHANNEL_PRESET');
-});
-
-import {
   findNearest15BandIndex,
   computeFeedbackCutDb,
   applyFeedbackCutToChannel,
@@ -808,54 +741,62 @@ test('extractMasterProQFilterSpecs maps 6 bands safely when bypassed or active',
   assert.ok(Math.abs(active[3].gain) > 5);
 });
 
-test('buildOscSyncPacketsForChannels and network telemetry snapshot format OSC addresses and permissions', () => {
-  const channels = createInitialChannels();
-  const pkts = buildOscSyncPacketsForChannels(channels, [8, 63]);
-  assert.ok(pkts.some((p) => p.address === '/ch/08/mix/fader' && p.value >= 0 && p.value <= 1));
-  assert.ok(pkts.some((p) => p.address === '/ch/08/mix/on'));
-  assert.ok(pkts.some((p) => p.address === '/ch/08/mix/pan' && Math.abs(p.value - 0.5) < 1e-6));
-  assert.ok(pkts.some((p) => p.address === '/main/st/mix/fader'));
-  assert.ok(pkts.some((p) => p.address === '/main/st/mix/on'));
+test('Matrix MR32 acoustic delay distance, EQ/crossover curve, presets, hydration, and source labels work accurately', () => {
+  const c20 = computeSpeedOfSound(20);
+  assert.ok(c20 > 343 && c20 < 344);
+  const dist100ms = delayMsToDistance(100, 20);
+  assert.ok(Math.abs(dist100ms.meters - 34.32) < 0.2);
+  assert.ok(Math.abs(dist100ms.feet - dist100ms.meters * 3.28084) < 0.05);
 
-  const snap = buildConsoleSnapshot({
-    channels,
-    selectedChId: 8,
-    activeLcdPage: 'AI_AGENT',
-    bpm: 124,
-    autoFbeActive: false,
-    autoDucking: false,
-    usbAudioActive: false,
-    fxRackState: createInitialFxRackState(),
-    geqState: createInitialGeqState(),
-    xtecState: createInitialXtecState(),
-    muteGroups: [false, false, false, false, false, false],
-    permissions: {
-      autoDirectOnOnline: true,
-      allowConsoleDirectWrite: true,
-      allowOscLanWifiBridge: true,
-      allowWebSearchGrounding: true,
+  const init = createInitialMatrixMr32State();
+  assert.equal(Object.keys(init.buses).length, 6);
+  assert.equal(init.buses[1].name, 'FOH L');
+  assert.equal(init.buses[3].lpfOn, true);
+
+  // Sub bus has HPF at 32Hz and LPF at 105Hz -> 60Hz should be near 0dB, 2000Hz heavily attenuated
+  const sub60 = evalMatrixBusCurveDb(60, init.buses[3]);
+  const sub2k = evalMatrixBusCurveDb(2000, init.buses[3]);
+  assert.ok(sub60 > -4);
+  assert.ok(sub2k < -24);
+
+  // Broadcast preset routes vocals & FX cleanly to MTX 6
+  const bcast = applyMatrixMr32Preset(init, 'broadcast_mix');
+  assert.equal(bcast.selectedMatrixId, 6);
+  assert.equal(bcast.buses[6].name, 'STREAM MIX');
+  assert.equal(bcast.buses[6].crosspoints.CH08?.on, true);
+  assert.equal(bcast.buses[6].crosspoints.FX1?.on, true);
+
+  // Flat reset clears delays & EQ and leaves default MAIN_LR on MTX 1-2
+  const flat = applyMatrixMr32Preset(bcast, 'flat_reset');
+  assert.equal(flat.buses[3].delayMs, 0);
+  assert.equal(flat.buses[3].lpfOn, false);
+  assert.equal(flat.buses[1].crosspoints.MAIN_LR?.on, true);
+
+  // Hydration clamps invalid delay/EQ/fader values safely
+  const hydrated = hydrateMatrixMr32State(
+    {
+      selectedMatrixId: 99 as unknown as 1,
+      tempCelsius: 85,
+      buses: {
+        4: {
+          ...init.buses[4],
+          faderPct: 180,
+          delayMs: 420,
+          hpfFreq: 4,
+        },
+      } as unknown as typeof init.buses,
     },
-    networkStatus: {
-      browserOnline: true,
-      connectionKind: 'wifi',
-      lanOscConnected: true,
-      lanStatus: 'connected',
-      lanIp: '192.168.1.50',
-      lanPort: 10023,
-      lanLatencyMs: 3,
-      wifiOscConnected: false,
-      wifiStatus: 'disconnected',
-      wifiSsid: 'Studio-5G',
-      wifiHost: 'ws://192.168.1.50:8080',
-      wifiLatencyMs: null,
-      localInterfaces: [{ name: 'wlan0', address: '192.168.1.25', subnetPrefix: '192.168.1' }],
-      serverReachable: true,
-      hasGeminiKey: true,
-    },
-  });
-  assert.equal(snap.networkStatus?.browserOnline, true);
-  assert.equal(snap.networkStatus?.lanIp, '192.168.1.50');
-  assert.equal(snap.permissions?.allowOscLanWifiBridge, true);
+    init,
+  );
+  assert.equal(hydrated.selectedMatrixId, 1);
+  assert.equal(hydrated.tempCelsius, 50);
+  assert.equal(hydrated.buses[4].faderPct, 100);
+  assert.equal(hydrated.buses[4].delayMs, 150);
+  assert.equal(hydrated.buses[4].hpfFreq, 18);
+
+  const channels = createInitialChannels();
+  assert.equal(formatMatrixSourceLabel('MAIN_LR', channels).code, 'MAIN L/R');
+  assert.equal(formatMatrixSourceLabel('CH08', channels).code, channels[7].code);
 });
 
 

@@ -16,16 +16,11 @@ import {
   createInitialChannels,
   createInitialFxRackState,
   createInitialGeqState,
+  createInitialMatrixMr32State,
   createInitialProQBands,
   createInitialXtecState,
 } from './data/consolePresets';
 import {
-  AiChatMessage,
-  AiConsoleAction,
-  AiConsoleSnapshot,
-  AiNetworkPermissions,
-  AiNetworkTelemetry,
-  AiThinkingLevel,
   BankLayerId,
   ChannelStripPresetId,
   EqBandKey,
@@ -39,6 +34,12 @@ import {
   HwConnectionState,
   LcdPageId,
   LicenseState,
+  MatrixBusId,
+  MatrixCrosspoint,
+  MatrixMr32PresetId,
+  MatrixMr32State,
+  MatrixOutputBus,
+  MatrixSourceBank,
   MidiBinding,
   MixerChannel,
   MultiInputRoute,
@@ -81,13 +82,13 @@ declare global {
 import {
   DEFAULT_RECALL_SCOPE,
   applyFeedbackCutToChannel,
+  applyMatrixMr32Preset,
   applySceneWithScope,
   buildChannelStripPresetPatch,
   buildOscBridgeScript,
   buildVocalChainPatch,
   clearChannelFbeAndRestoreEq15,
   computeDelayMsFromBpm,
-  computeLogRtaSpectrum,
   computeSubAlignCorrelation,
   decodeOscMessage,
   encodeOscMessage,
@@ -96,6 +97,7 @@ import {
   getBpmDivisionMultiplier,
   getLinkPartner,
   getMuteGroupChannelIds,
+  hydrateMatrixMr32State,
   normalizeSceneName,
   parseOscParamUpdate,
   scoreAudioInputDevice,
@@ -106,98 +108,12 @@ import {
   validateOscPort,
   verifyOfflineLicenseKey,
 } from './utils/dspMath';
-import {
-  SHOW_MACRO_PRESETS,
-  applyFxSlotPatchFromAgent,
-  buildChannelDynamicsPatchFromAgent,
-  buildChannelMixPatchFromAgent,
-  buildChannelPeqPatchFromAgent,
-  buildConsoleSnapshot,
-  buildMasterGeqPatchFromAgent,
-  buildOscSyncPacketsForChannels,
-  buildXtecPatchFromAgent,
-  clampNum,
-  createMacroActionList,
-} from './utils/aiConsoleAgent';
 
 const AUTOSAVE_KEY = 'htnprox_autosave_v1';
 const ECO_KEY = 'htnprox_eco_cpu_v1';
 const LICENSE_KEY = 'htnprox_offline_license_v1';
 const MIDI_BINDINGS_KEY = 'htnprox_midi_bindings_v1';
-const AI_CHAT_STORAGE_KEY = 'htnprox_ai_chat_v1';
-const AI_PERMISSIONS_KEY = 'htnprox_ai_permissions_v1';
 const SCENE_NAMES_KEY = 'htnprox_scene_names_v1';
-
-const DEFAULT_AI_PERMISSIONS: AiNetworkPermissions = {
-  autoDirectOnOnline: true,
-  allowConsoleDirectWrite: true,
-  allowOscLanWifiBridge: true,
-  allowWebSearchGrounding: true,
-};
-
-function loadInitialAiPermissions(): AiNetworkPermissions {
-  try {
-    const raw = localStorage.getItem(AI_PERMISSIONS_KEY);
-    if (!raw) return DEFAULT_AI_PERMISSIONS;
-    const parsed = JSON.parse(raw) as Partial<AiNetworkPermissions>;
-    return {
-      autoDirectOnOnline:
-        typeof parsed.autoDirectOnOnline === 'boolean'
-          ? parsed.autoDirectOnOnline
-          : DEFAULT_AI_PERMISSIONS.autoDirectOnOnline,
-      allowConsoleDirectWrite:
-        typeof parsed.allowConsoleDirectWrite === 'boolean'
-          ? parsed.allowConsoleDirectWrite
-          : DEFAULT_AI_PERMISSIONS.allowConsoleDirectWrite,
-      allowOscLanWifiBridge:
-        typeof parsed.allowOscLanWifiBridge === 'boolean'
-          ? parsed.allowOscLanWifiBridge
-          : DEFAULT_AI_PERMISSIONS.allowOscLanWifiBridge,
-      allowWebSearchGrounding:
-        typeof parsed.allowWebSearchGrounding === 'boolean'
-          ? parsed.allowWebSearchGrounding
-          : DEFAULT_AI_PERMISSIONS.allowWebSearchGrounding,
-    };
-  } catch {
-    return DEFAULT_AI_PERMISSIONS;
-  }
-}
-
-interface NavigatorConnectionLike {
-  type?: string;
-  effectiveType?: string;
-  downlink?: number;
-  rtt?: number;
-  addEventListener?: (event: string, cb: () => void) => void;
-  removeEventListener?: (event: string, cb: () => void) => void;
-}
-
-function readNavigatorConnectionSnapshot(): {
-  connectionKind: string;
-  effectiveType?: string;
-  downlinkMbps?: number;
-  rttMs?: number;
-} {
-  if (typeof navigator === 'undefined') {
-    return { connectionKind: 'offline' };
-  }
-  const nav = navigator as Navigator & {
-    connection?: NavigatorConnectionLike;
-    mozConnection?: NavigatorConnectionLike;
-    webkitConnection?: NavigatorConnectionLike;
-  };
-  const conn = nav.connection || nav.mozConnection || nav.webkitConnection;
-  if (!navigator.onLine) {
-    return { connectionKind: 'offline' };
-  }
-  const kind = conn?.type || (conn?.effectiveType ? `wifi/lan (${conn.effectiveType})` : 'wifi/lan');
-  return {
-    connectionKind: kind,
-    effectiveType: conn?.effectiveType,
-    downlinkMbps: typeof conn?.downlink === 'number' ? conn.downlink : undefined,
-    rttMs: typeof conn?.rtt === 'number' ? conn.rtt : undefined,
-  };
-}
 
 interface ConsoleUndoSnapshot {
   channels: MixerChannel[];
@@ -205,6 +121,7 @@ interface ConsoleUndoSnapshot {
   muteGroups: boolean[];
   xtecState: XtecState;
   fxRackState: FxRackState;
+  matrixMr32State: MatrixMr32State;
 }
 
 const LCD_PAGE_CYCLE: LcdPageId[] = [
@@ -216,8 +133,7 @@ const LCD_PAGE_CYCLE: LcdPageId[] = [
   'EFFECTS',
   'AUTOFBE',
   'MUTEG',
-  'UTILITY',
-  'AI_AGENT',
+  'MATRIX',
 ];
 
 function loadInitialLicense(): LicenseState {
@@ -357,6 +273,9 @@ export default function App() {
   const [fxRackState, setFxRackState] = useState<FxRackState>(() =>
     hydrateFxRackState(savedShow?.fxRackState),
   );
+  const [matrixMr32State, setMatrixMr32State] = useState<MatrixMr32State>(() =>
+    hydrateMatrixMr32State(savedShow?.matrixMr32State, createInitialMatrixMr32State()),
+  );
   const [proQBands, setProQBands] = useState<ProQBand[]>(() =>
     Array.isArray(savedShow?.proQBands) && savedShow.proQBands.length > 0
       ? savedShow.proQBands
@@ -426,64 +345,6 @@ export default function App() {
   const [consoleUndoStack, setConsoleUndoStack] = useState<ConsoleUndoSnapshot[]>([]);
   const [consoleRedoStack, setConsoleRedoStack] = useState<ConsoleUndoSnapshot[]>([]);
   const lastUndoPushMsRef = useRef<number>(0);
-  const [aiMessages, setAiMessages] = useState<AiChatMessage[]>(() => {
-    try {
-      const raw = localStorage.getItem(AI_CHAT_STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? (parsed as AiChatMessage[]).slice(-30) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [aiIsRunning, setAiIsRunning] = useState(false);
-  const [aiThinkingLevel, setAiThinkingLevel] = useState<AiThinkingLevel>('medium');
-  const [aiAutoApply, setAiAutoApply] = useState(true);
-  const [aiPermissions, setAiPermissions] = useState<AiNetworkPermissions>(loadInitialAiPermissions);
-  const [browserOnline, setBrowserOnline] = useState<boolean>(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true,
-  );
-  const [navConnection, setNavConnection] = useState(readNavigatorConnectionSnapshot);
-  const [serverNetInfo, setServerNetInfo] = useState<{
-    serverReachable: boolean;
-    hasGeminiKey: boolean;
-    localInterfaces: { name: string; address: string; subnetPrefix: string }[];
-  }>({
-    serverReachable: false,
-    hasGeminiKey: false,
-    localInterfaces: [],
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(AI_PERMISSIONS_KEY, JSON.stringify(aiPermissions));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [aiPermissions]);
-
-  useEffect(() => {
-    try {
-      if (aiMessages.length === 0) {
-        localStorage.removeItem(AI_CHAT_STORAGE_KEY);
-      } else {
-        localStorage.setItem(AI_CHAT_STORAGE_KEY, JSON.stringify(aiMessages.slice(-30)));
-      }
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [aiMessages]);
-  const [aiUndoStack, setAiUndoStack] = useState<
-    {
-      channels: MixerChannel[];
-      fxRackState: FxRackState;
-      geqState: GeqState;
-      xtecState: XtecState;
-      autoFbeActive: boolean;
-      autoDucking: boolean;
-      bpm: number;
-    }[]
-  >([]);
   const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -583,7 +444,7 @@ export default function App() {
     fbeSubTab,
     autoDucking,
     ecoCpuMode,
-    aiPermissions,
+    matrixMr32State,
     hwState,
   });
   stateRef.current = {
@@ -608,106 +469,8 @@ export default function App() {
     fbeSubTab,
     autoDucking,
     ecoCpuMode,
-    aiPermissions,
+    matrixMr32State,
     hwState,
-  };
-
-  const refreshAiNetworkStatus = useCallback(async () => {
-    const onlineNow = typeof navigator !== 'undefined' ? navigator.onLine : true;
-    setBrowserOnline(onlineNow);
-    setNavConnection(readNavigatorConnectionSnapshot());
-
-    const hasHttpApi = typeof window !== 'undefined' && window.location?.protocol?.startsWith('http');
-    if (!hasHttpApi) {
-      setServerNetInfo((prev) => ({ ...prev, serverReachable: false }));
-      return;
-    }
-
-    try {
-      const res = await fetch('/api/network/status', { cache: 'no-store' });
-      if (!res.ok) {
-        setServerNetInfo((prev) => ({ ...prev, serverReachable: false }));
-        return;
-      }
-      const data = (await res.json()) as {
-        ok?: boolean;
-        hasGeminiKey?: boolean;
-        localInterfaces?: { name: string; address: string; subnetPrefix: string }[];
-      };
-      setServerNetInfo({
-        serverReachable: Boolean(data?.ok),
-        hasGeminiKey: Boolean(data?.hasGeminiKey),
-        localInterfaces: Array.isArray(data?.localInterfaces) ? data.localInterfaces : [],
-      });
-    } catch {
-      setServerNetInfo((prev) => ({ ...prev, serverReachable: false }));
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshAiNetworkStatus();
-
-    const handleOnline = () => {
-      setBrowserOnline(true);
-      setNavConnection(readNavigatorConnectionSnapshot());
-      if (stateRef.current.aiPermissions.autoDirectOnOnline) {
-        setAiAutoApply(true);
-        showToast('Đã kết nối Wi-Fi/LAN — AI Agent tự bật quyền thực thi trực tiếp');
-      }
-      void refreshAiNetworkStatus();
-    };
-    const handleOffline = () => {
-      setBrowserOnline(false);
-      setNavConnection(readNavigatorConnectionSnapshot());
-      void refreshAiNetworkStatus();
-    };
-
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-
-    const nav = navigator as Navigator & {
-      connection?: NavigatorConnectionLike;
-      mozConnection?: NavigatorConnectionLike;
-      webkitConnection?: NavigatorConnectionLike;
-    };
-    const conn = nav.connection || nav.mozConnection || nav.webkitConnection;
-    const handleConnChange = () => {
-      setNavConnection(readNavigatorConnectionSnapshot());
-    };
-    conn?.addEventListener?.('change', handleConnChange);
-
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-      conn?.removeEventListener?.('change', handleConnChange);
-    };
-  }, [refreshAiNetworkStatus, showToast]);
-
-  useEffect(() => {
-    if (aiPermissions.autoDirectOnOnline && (browserOnline || hwState.lanConnected || hwState.wifiConnected)) {
-      setAiAutoApply(true);
-    }
-  }, [aiPermissions.autoDirectOnOnline, browserOnline, hwState.lanConnected, hwState.wifiConnected]);
-
-  const aiNetworkStatus: AiNetworkTelemetry = {
-    browserOnline,
-    connectionKind: navConnection.connectionKind,
-    effectiveType: navConnection.effectiveType,
-    downlinkMbps: navConnection.downlinkMbps,
-    rttMs: navConnection.rttMs,
-    lanOscConnected: hwState.lanConnected,
-    lanStatus: hwState.lanStatus,
-    lanIp: hwState.lanIp,
-    lanPort: hwState.lanPort,
-    lanLatencyMs: hwState.lanLatencyMs,
-    wifiOscConnected: hwState.wifiConnected,
-    wifiStatus: hwState.wifiStatus,
-    wifiSsid: hwState.wifiSsid,
-    wifiHost: hwState.wifiHost,
-    wifiLatencyMs: hwState.wifiLatencyMs,
-    localInterfaces: serverNetInfo.localInterfaces,
-    serverReachable: serverNetInfo.serverReachable,
-    hasGeminiKey: serverNetInfo.hasGeminiKey,
   };
 
   const prevAudioSyncRef = useRef<{
@@ -721,6 +484,7 @@ export default function App() {
     talkback: boolean;
     monoSum: boolean;
     licenseActivated: boolean;
+    matrixMr32: MatrixMr32State;
   } | null>(null);
 
   // Sync audio DSP selectively whenever mixer state changes
@@ -785,6 +549,15 @@ export default function App() {
       },
     );
 
+    if (
+      !prev ||
+      prev.matrixMr32 !== matrixMr32State ||
+      prev.channels !== channels ||
+      prev.licenseActivated !== licenseState.activated
+    ) {
+      audioEngine.updateMatrixMr32(matrixMr32State, channels, licenseState.activated);
+    }
+
     prevAudioSyncRef.current = {
       channels,
       xtec: xtecState,
@@ -796,8 +569,21 @@ export default function App() {
       talkback: talkbackActive,
       monoSum: monoSumActive,
       licenseActivated: licenseState.activated,
+      matrixMr32: matrixMr32State,
     };
-  }, [channels, xtecState, fxRackState, geqState, proQBands, roomEqActive, globalParams, talkbackActive, monoSumActive, licenseState.activated]);
+  }, [
+    channels,
+    xtecState,
+    fxRackState,
+    geqState,
+    proQBands,
+    roomEqActive,
+    globalParams,
+    talkbackActive,
+    monoSumActive,
+    licenseState.activated,
+    matrixMr32State,
+  ]);
 
   // Body ECO class sync
   useEffect(() => {
@@ -820,6 +606,7 @@ export default function App() {
           xtecState,
           geqState,
           fxRackState,
+          matrixMr32State,
           globalParams,
           autoFbeActive,
           autoDucking,
@@ -854,6 +641,7 @@ export default function App() {
     xtecState,
     geqState,
     fxRackState,
+    matrixMr32State,
     globalParams,
     autoFbeActive,
     autoDucking,
@@ -913,7 +701,7 @@ export default function App() {
 
       const tSec = ts * 0.001;
       let maxMasterPct = 6;
-      const pollAllForLcd = s.activeLcdPage === 'UTILITY';
+      const pollAllForLcd = s.activeLcdPage === 'MATRIX';
       let masterUnmuted = false;
       for (let i = s.channels.length - 1; i >= 0; i--) {
         if (s.channels[i].isMaster) {
@@ -1038,6 +826,8 @@ export default function App() {
         lcdClipBadgeRef.current.dataset.clip = clipped ? '1' : '0';
       }
 
+      const mtxTel = s.activeLcdPage === 'MATRIX' ? audioEngine.getMatrixTelemetry() : undefined;
+
       lcdTickCbRef.current?.({
         tpDb: `${tpDbNum.toFixed(1)} dBTP`,
         lufsStr: lufsNum.toFixed(1),
@@ -1052,6 +842,8 @@ export default function App() {
         selectedGrPct: selGr,
         chLevels,
         chGrs,
+        mtxLevels: mtxTel?.levels,
+        mtxGrs: mtxTel?.grs,
       });
     };
 
@@ -1185,6 +977,7 @@ export default function App() {
       bpm: s.bpm,
       proQBands: s.proQBands,
       roomEqActive: s.roomEqActive,
+      matrixMr32: s.matrixMr32State,
     });
   }, []);
 
@@ -1222,6 +1015,7 @@ export default function App() {
         B: { ...s.xtecState.B },
       },
       fxRackState: hydrateFxRackState(s.fxRackState),
+      matrixMr32State: hydrateMatrixMr32State(s.matrixMr32State, createInitialMatrixMr32State()),
     };
   }, []);
 
@@ -1245,6 +1039,7 @@ export default function App() {
       setMuteGroups(last.muteGroups);
       setXtecState(last.xtecState);
       setFxRackState(last.fxRackState);
+      setMatrixMr32State(last.matrixMr32State);
       showToast('Đã hoàn tác thao tác trước (Undo)');
       return prev.slice(0, -1);
     });
@@ -1261,6 +1056,7 @@ export default function App() {
       setMuteGroups(next.muteGroups);
       setXtecState(next.xtecState);
       setFxRackState(next.fxRackState);
+      setMatrixMr32State(next.matrixMr32State);
       showToast('Đã khôi phục thao tác (Redo)');
       return prev.slice(0, -1);
     });
@@ -1564,28 +1360,6 @@ export default function App() {
     connectWifiTarget(hwState.wifiHost);
   }, [hwState.wifiConnected, hwState.wifiStatus, hwState.wifiHost, connectWifiTarget, pushPacketLog, showToast]);
 
-  const syncChannelsToOsc = useCallback(
-    (targetIds?: number[], notifyIfDisconnected = false) => {
-      const s = stateRef.current;
-      const hasTransport = s.hwState.lanConnected || wifiOscClient.isConnected;
-      if (!hasTransport) {
-        if (notifyIfDisconnected) {
-          showToast('Chưa mở kết nối LAN UDP hoặc Wi-Fi OSC tới mixer');
-        }
-        return 0;
-      }
-      const pkts = buildOscSyncPacketsForChannels(s.channels, targetIds);
-      pkts.forEach((pkt) => sendOscParam(pkt.address, pkt.value));
-      pushPacketLog(
-        'TX',
-        s.hwState.lanConnected ? 'LAN-OSC' : 'WIFI-OSC',
-        `AI Sync ${pkts.length} gói OSC (${targetIds ? targetIds.length : '32CH'} kênh)`,
-      );
-      return pkts.length;
-    },
-    [pushPacketLog, sendOscParam, showToast],
-  );
-
   useEffect(() => {
     return () => {
       wifiOscClient.disconnect(true);
@@ -1630,6 +1404,23 @@ export default function App() {
         });
       } else {
         updateChannelWithLink(chId, () => ({ fader: clamped }));
+        if (chId >= 59 && chId <= 62) {
+          const mId = (chId - 58) as MatrixBusId;
+          setMatrixMr32State((prev) => {
+            const oddId = (mId % 2 === 1 ? mId : mId - 1) as 1 | 3 | 5;
+            const evenId = (oddId + 1) as MatrixBusId;
+            const isLinkedPair = prev.buses[oddId]?.linkedNext;
+            const nextBuses = {
+              ...prev.buses,
+              [mId]: { ...prev.buses[mId], faderPct: Math.round(clamped) },
+            };
+            if (isLinkedPair) {
+              const partnerMId = mId === oddId ? evenId : oddId;
+              nextBuses[partnerMId] = { ...prev.buses[partnerMId], faderPct: Math.round(clamped) };
+            }
+            return { ...prev, buses: nextBuses };
+          });
+        }
         const oscAddr =
           chId === MASTER_CH_ID
             ? '/main/st/mix/fader'
@@ -1648,6 +1439,24 @@ export default function App() {
         const addr =
           id === MASTER_CH_ID ? '/main/st/mix/on' : `/ch/${String(id).padStart(2, '0')}/mix/on`;
         sendOscParam(addr, curCh.mute ? 1 : 0);
+        if (id >= 59 && id <= 62) {
+          const mId = (id - 58) as MatrixBusId;
+          const nextMute = !curCh.mute;
+          setMatrixMr32State((prev) => {
+            const oddId = (mId % 2 === 1 ? mId : mId - 1) as 1 | 3 | 5;
+            const evenId = (oddId + 1) as MatrixBusId;
+            const isLinkedPair = prev.buses[oddId]?.linkedNext;
+            const nextBuses = {
+              ...prev.buses,
+              [mId]: { ...prev.buses[mId], mute: nextMute },
+            };
+            if (isLinkedPair) {
+              const partnerMId = mId === oddId ? evenId : oddId;
+              nextBuses[partnerMId] = { ...prev.buses[partnerMId], mute: nextMute };
+            }
+            return { ...prev, buses: nextBuses };
+          });
+        }
       }
       updateChannelWithLink(id, (c) => ({ mute: !c.mute }));
     },
@@ -1682,6 +1491,19 @@ export default function App() {
         const partner = getLinkPartner(prev, ch);
         if (!ch || !partner) return prev;
         const nextLinked = !ch.linked;
+        if ((chId === 59 || chId === 60) && (partner.id === 59 || partner.id === 60)) {
+          setMatrixMr32State((mPrev) => ({
+            ...mPrev,
+            buses: {
+              ...mPrev.buses,
+              1: { ...mPrev.buses[1], linkedNext: nextLinked },
+              2: {
+                ...mPrev.buses[2],
+                faderPct: nextLinked ? mPrev.buses[1].faderPct : mPrev.buses[2].faderPct,
+              },
+            },
+          }));
+        }
         return prev.map((c) => {
           if (c.id === ch.id) {
             return { ...c, linked: nextLinked, pan: nextLinked ? (c.id < partner.id ? -100 : 100) : 0 };
@@ -1746,6 +1568,7 @@ export default function App() {
       xtecState,
       geqState,
       fxRackState,
+      matrixMr32State,
       globalParams,
       proQBands,
       roomEqActive,
@@ -1763,7 +1586,7 @@ export default function App() {
     } catch {
       showToast('Không thể lưu Scene vào localStorage');
     }
-  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, proQBands, roomEqActive, autoFbeActive, autoDucking, bpm, currentSceneSlot, sceneNames, showToast]);
+  }, [channels, muteGroups, xtecState, geqState, fxRackState, matrixMr32State, globalParams, proQBands, roomEqActive, autoFbeActive, autoDucking, bpm, currentSceneSlot, sceneNames, showToast]);
 
   const handleLoadScene = useCallback(
     (slot: number) => {
@@ -1797,6 +1620,9 @@ export default function App() {
         }
         if (parsed.fxRackState && recallScope.fxRouting) {
           setFxRackState(hydrateFxRackState(parsed.fxRackState));
+        }
+        if (parsed.matrixMr32State && recallScope.fxRouting) {
+          setMatrixMr32State(hydrateMatrixMr32State(parsed.matrixMr32State, createInitialMatrixMr32State()));
         }
         if (parsed.globalParams) setGlobalParams(parsed.globalParams);
         if (typeof parsed.autoDucking === 'boolean') setAutoDucking(parsed.autoDucking);
@@ -2426,6 +2252,7 @@ export default function App() {
     setGeqState(createInitialGeqState());
     setXtecState(createInitialXtecState());
     setFxRackState(createInitialFxRackState());
+    setMatrixMr32State(createInitialMatrixMr32State());
     setProQBands(createInitialProQBands());
     setRoomEqActive(false);
     setMuteGroups([false, false, false, false, false, false]);
@@ -2774,8 +2601,7 @@ export default function App() {
       'EFFECTS',
       'AUTOFBE',
       'MUTEG',
-      'UTILITY',
-      'AI_AGENT',
+      'MATRIX',
     ];
     const onKeyDown = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -2844,465 +2670,212 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeModal, lcdExpanded, handleToggleBandSynth, handleSaveCurrentScene, handleLoadScene, handleToggleWavRecord, handleUndoConsole, handleRedoConsole, requireLicense, selectedChId, updateChannelWithLink]);
 
-  const getLiveAiTelemetry = useCallback((): AiConsoleSnapshot => {
-    const s = stateRef.current;
-    const stereo = audioEngine.getMasterStereoTelemetry();
-    let liveRtaSpectrum: number[] | undefined;
-    if (audioEngine.isAudioRunning && audioEngine.masterAnalyser) {
-      audioEngine.masterAnalyser.getFloatFrequencyData(audioEngine.masterFloatFft);
-      liveRtaSpectrum = computeLogRtaSpectrum(
-        audioEngine.masterFloatFft,
-        audioEngine.sampleRate,
-        audioEngine.masterAnalyser.fftSize,
-        31,
-      );
-    }
-    return buildConsoleSnapshot({
-      channels: s.channels,
-      selectedChId: s.selectedChId,
-      activeLcdPage: s.activeLcdPage,
-      bpm: s.bpm,
-      autoFbeActive: s.autoFbeActive,
-      autoDucking: s.autoDucking,
-      usbAudioActive,
-      fxRackState: s.fxRackState,
-      geqState: s.geqState,
-      xtecState: s.xtecState,
-      muteGroups,
-      liveRtaSpectrum,
-      mainPeakLDb: stereo.peakDb,
-      mainPeakRDb: stereo.peakDb,
-      phaseCorrelation: stereo.correlation,
-      networkStatus: aiNetworkStatus,
-      permissions: s.aiPermissions,
-    });
-  }, [aiNetworkStatus, muteGroups, usbAudioActive]);
+  const handleUpdateMatrixBus = useCallback(
+    (busId: MatrixBusId, updater: (bus: MatrixOutputBus) => Partial<MatrixOutputBus>) => {
+      recordUndoSnapshot();
+      let updatedBusSnapshot: MatrixOutputBus | null = null;
+      let partnerBusSnapshot: { id: MatrixBusId; bus: MatrixOutputBus } | null = null;
 
-  const pushAiUndoSnapshot = useCallback(() => {
-    const s = stateRef.current;
-    setAiUndoStack((prev) => [
-      ...prev.slice(-11),
-      {
-        channels: s.channels.map((c) => ({
-          ...c,
-          eqBands: { ...c.eqBands },
-          eq15Gains: [...c.eq15Gains],
-          sends: [...c.sends],
-          fbeNotches: [...c.fbeNotches],
-          heater: { ...c.heater, stages: { ...c.heater.stages } },
-        })),
-        fxRackState: {
-          ...s.fxRackState,
-          slots: { ...s.fxRackState.slots },
-        },
-        geqState: {
-          ...s.geqState,
-          bandsA: [...s.geqState.bandsA],
-          bandsB: [...s.geqState.bandsB],
-          subAlign: { ...s.geqState.subAlign },
-        },
-        xtecState: { ...s.xtecState, A: { ...s.xtecState.A }, B: { ...s.xtecState.B } },
-        autoFbeActive: s.autoFbeActive,
-        autoDucking: s.autoDucking,
-        bpm: s.bpm,
-      },
-    ]);
-  }, []);
+      setMatrixMr32State((prev) => {
+        const cur = prev.buses[busId];
+        const patch = updater(cur);
+        const nextBus: MatrixOutputBus = { ...cur, ...patch };
+        updatedBusSnapshot = nextBus;
 
-  const executeAiActions = useCallback(
-    (rawActions: AiConsoleAction[], markMsgId?: string) => {
-      if (!rawActions || rawActions.length === 0) return;
-      pushAiUndoSnapshot();
+        const oddId = (busId % 2 === 1 ? busId : busId - 1) as 1 | 3 | 5;
+        const evenId = (oddId + 1) as MatrixBusId;
+        const isLinkedPair = prev.buses[oddId]?.linkedNext;
+        const nextBuses = { ...prev.buses, [busId]: nextBus };
 
-      const expanded: AiConsoleAction[] = [];
-      for (const act of rawActions) {
-        if (act.type === 'APPLY_SHOW_MACRO') {
-          const prof = String(act.payload?.profile || 'live_band');
-          expanded.push(...createMacroActionList(prof));
-        } else {
-          expanded.push(act);
+        if (isLinkedPair) {
+          const partnerId = busId === oddId ? evenId : oddId;
+          const pCur = prev.buses[partnerId];
+          const mirror: Partial<MatrixOutputBus> = {};
+          if (patch.faderPct !== undefined) mirror.faderPct = patch.faderPct;
+          if (patch.mute !== undefined) mirror.mute = patch.mute;
+          if (patch.solo !== undefined) mirror.solo = patch.solo;
+          if (patch.polarity !== undefined) mirror.polarity = patch.polarity;
+          if (patch.delayMs !== undefined) mirror.delayMs = patch.delayMs;
+          if (patch.hpfOn !== undefined) mirror.hpfOn = patch.hpfOn;
+          if (patch.hpfFreq !== undefined) mirror.hpfFreq = patch.hpfFreq;
+          if (patch.hpfSlope !== undefined) mirror.hpfSlope = patch.hpfSlope;
+          if (patch.lpfOn !== undefined) mirror.lpfOn = patch.lpfOn;
+          if (patch.lpfFreq !== undefined) mirror.lpfFreq = patch.lpfFreq;
+          if (patch.lpfSlope !== undefined) mirror.lpfSlope = patch.lpfSlope;
+          if (patch.eqOn !== undefined) mirror.eqOn = patch.eqOn;
+          if (patch.eqBands !== undefined) mirror.eqBands = patch.eqBands;
+          if (patch.limiterOn !== undefined) mirror.limiterOn = patch.limiterOn;
+          if (patch.limiterThrDb !== undefined) mirror.limiterThrDb = patch.limiterThrDb;
+          const nextPartner = { ...pCur, ...mirror };
+          nextBuses[partnerId] = nextPartner;
+          partnerBusSnapshot = { id: partnerId, bus: nextPartner };
         }
-      }
 
-      const touchedChIds = new Set<number>();
+        return { ...prev, buses: nextBuses };
+      });
 
-      for (const act of expanded) {
-        const p = act.payload || {};
-        const chId = Math.max(1, Math.min(63, Math.round(clampNum(p.chId, 1, 63, selectedChId))));
-
-        if (act.type === 'SET_CHANNEL_MIX') {
-          touchedChIds.add(chId);
-          updateChannelWithLink(chId, (c) => buildChannelMixPatchFromAgent(c, p));
-        } else if (act.type === 'SET_CHANNEL_DYNAMICS') {
-          touchedChIds.add(chId);
-          updateChannelWithLink(chId, (c) => buildChannelDynamicsPatchFromAgent(c, p));
-        } else if (act.type === 'SET_CHANNEL_PEQ') {
-          touchedChIds.add(chId);
-          updateChannelWithLink(chId, (c) => buildChannelPeqPatchFromAgent(c, p));
-        } else if (act.type === 'APPLY_CHANNEL_PRESET') {
-          touchedChIds.add(chId);
-          updateChannelWithLink(chId, (c) => {
-            let next = { ...c };
-            if (typeof p.stripPreset === 'string') {
-              next = { ...next, ...buildChannelStripPresetPatch(p.stripPreset as ChannelStripPresetId) };
+      if (busId <= 4 || (partnerBusSnapshot && partnerBusSnapshot.id <= 4)) {
+        setChannels((prevCh) =>
+          prevCh.map((c) => {
+            if (updatedBusSnapshot && busId <= 4 && c.id === 58 + busId) {
+              return {
+                ...c,
+                fader: updatedBusSnapshot.faderPct,
+                mute: updatedBusSnapshot.mute,
+              };
             }
-            if (p.vocalStyle === 'pop' || p.vocalStyle === 'bolero' || p.vocalStyle === 'live') {
-              next = { ...next, ...buildVocalChainPatch(next, p.vocalStyle, stateRef.current.fxRackState.vocalStages) };
+            if (partnerBusSnapshot && partnerBusSnapshot.id <= 4 && c.id === 58 + partnerBusSnapshot.id) {
+              return {
+                ...c,
+                fader: partnerBusSnapshot.bus.faderPct,
+                mute: partnerBusSnapshot.bus.mute,
+              };
             }
-            return next;
-          });
-        } else if (act.type === 'CONFIGURE_HEATER') {
-          touchedChIds.add(chId);
-          setChannels((prev) =>
-            prev.map((c) => {
-              if (c.id !== chId) return c;
-              const hd = { ...c.heater, stages: { ...c.heater.stages } };
-              if (p.presetKey === 'vocalAir') {
-                hd.toneHi = 4.0; hd.deEss = 3.2; hd.compModel = 'Opto 2A'; hd.compPct = 44; hd.satDrive = 7.4;
-              } else if (p.presetKey === 'kickPunch') {
-                hd.toneLow = 3.5; hd.toneMid = -2.0; hd.compPct = 55; hd.satDrive = 11.2;
-              } else if (p.presetKey === 'snareCrack') {
-                hd.toneMid = 2.5; hd.toneHi = 3.0; hd.compModel = 'FET 76'; hd.compPct = 62;
-              } else if (p.presetKey === 'flatReset') {
-                hd.toneLow = 0; hd.toneMid = 0; hd.toneHi = 0; hd.satDrive = 0; hd.deEss = 0;
-              }
-              if (typeof p.satDrive === 'number') {
-                hd.satDrive = clampNum(p.satDrive, 0, 24, hd.satDrive);
-                hd.stages.sat = hd.satDrive > 0;
-              }
-              if (typeof p.toneLow === 'number') { hd.toneLow = clampNum(p.toneLow, -12, 12, hd.toneLow); hd.stages.tone = true; }
-              if (typeof p.toneMid === 'number') { hd.toneMid = clampNum(p.toneMid, -12, 12, hd.toneMid); hd.stages.tone = true; }
-              if (typeof p.toneHi === 'number') { hd.toneHi = clampNum(p.toneHi, -12, 12, hd.toneHi); hd.stages.tone = true; }
-              if (typeof p.deEss === 'number') { hd.deEss = clampNum(p.deEss, 0, 12, hd.deEss); hd.stages.cleaner = hd.deEss > 0; }
-              if (p.compModel === 'Diode Bridge' || p.compModel === 'VCA Punch' || p.compModel === 'Opto 2A' || p.compModel === 'FET 76') {
-                hd.compModel = p.compModel;
-              }
-              if (typeof p.clipperOn === 'boolean') hd.stages.clipper = p.clipperOn;
-              return { ...c, heater: hd };
-            }),
-          );
-        } else if (act.type === 'CONFIGURE_FX_SLOT') {
-          setFxRackState((prev) => applyFxSlotPatchFromAgent(prev, p));
-        } else if (act.type === 'CONFIGURE_XTEC') {
-          setXtecState((prev) => buildXtecPatchFromAgent(prev, p));
-        } else if (act.type === 'CONFIGURE_MASTER_GEQ') {
-          setGeqState((prev) => buildMasterGeqPatchFromAgent(prev, p));
-        } else if (act.type === 'CONFIGURE_FBE_DUCK') {
-          if (typeof p.autoFbeOn === 'boolean') {
-            setAutoFbeActive(p.autoFbeOn);
-            setChannels((prev) =>
-              prev.map((c) =>
-                c.id === stateRef.current.selectedChId ? { ...c, fbeActive: p.autoFbeOn as boolean } : c,
-              ),
-            );
-          }
-          if (typeof p.autoDuckingOn === 'boolean') setAutoDucking(p.autoDuckingOn);
-          if (p.scanVocalFbe === true) {
-            [8, 9, 10, 13].forEach((id) => handleFbeScanChannel(id, 'fbe'));
-          }
-          if (typeof p.clearFbeChId === 'number') {
-            setChannels((prev) =>
-              prev.map((c) =>
-                c.id === p.clearFbeChId ? { ...c, ...clearChannelFbeAndRestoreEq15(c) } : c,
-              ),
-            );
-          }
-          if (typeof p.addNotchChId === 'number' && typeof p.notchFreqHz === 'number') {
-            const targetId = p.addNotchChId;
-            const freq = clampNum(p.notchFreqHz, 80, 16000, 2500);
-            const gain = clampNum(p.notchGainDb, -18, -1, -8);
-            setChannels((prev) =>
-              prev.map((c) =>
-                c.id === targetId
-                  ? {
-                      ...c,
-                      ...applyFeedbackCutToChannel(c, freq, gain, CH_15_EQ_FREQS, {
-                        source: 'fbe',
-                      }),
-                    }
-                  : c,
-              ),
-            );
-          }
-        } else if (act.type === 'CONTROL_MUTE_SCENE') {
-          if (typeof p.muteGroupIdx === 'number' && typeof p.muteState === 'boolean') {
-            const grpIdx = Math.max(0, Math.min(5, Math.round(p.muteGroupIdx) - 1));
-            const targetState = p.muteState;
-            setMuteGroups((prev) => prev.map((v, i) => (i === grpIdx ? targetState : v)));
-            const memberIds = getMuteGroupChannelIds(grpIdx);
-            memberIds.forEach((id) => touchedChIds.add(id));
-            setChannels((prev) =>
-              prev.map((c) => (memberIds.includes(c.id) ? { ...c, mute: targetState } : c)),
-            );
-          }
-          if (typeof p.tapBpm === 'number') {
-            const nextBpm = Math.round(clampNum(p.tapBpm, 55, 200, 124));
-            setBpm(nextBpm);
-            audioEngine.updateDelayTime(nextBpm);
-          }
-          if (typeof p.navigateLcdPage === 'string') {
-            const pg = p.navigateLcdPage as LcdPageId;
-            if (pg === 'CONNECT') {
-              setSetupSubTab('connect');
-              setSetupSubTabSignal((n) => n + 1);
-              setActiveLcdPage('SETUP');
-            } else if (LCD_PAGE_CYCLE.includes(pg)) {
-              setActiveLcdPage(pg);
-            }
-          }
-        } else if (act.type === 'NETWORK_OSC_CONTROL') {
-          if (!stateRef.current.aiPermissions.allowOscLanWifiBridge) {
-            showToast('Quyền điều khiển OSC qua LAN/Wi-Fi đang tắt');
-            continue;
-          }
-          const op = String(p.operation || '').trim();
-          const curHw = stateRef.current.hwState;
-          if (op === 'probe_lan') {
-            const ip = typeof p.lanIp === 'string' && p.lanIp.trim() ? p.lanIp.trim() : curHw.lanIp;
-            const port = typeof p.lanPort === 'number' ? p.lanPort : curHw.lanPort;
-            void probeOrConnectLanTarget(ip, port, false);
-          } else if (op === 'connect_lan') {
-            const ip = typeof p.lanIp === 'string' && p.lanIp.trim() ? p.lanIp.trim() : curHw.lanIp;
-            const port = typeof p.lanPort === 'number' ? p.lanPort : curHw.lanPort;
-            void probeOrConnectLanTarget(ip, port, true);
-          } else if (op === 'disconnect_lan') {
-            setHwState((prev) => ({
-              ...prev,
-              lanConnected: false,
-              lanStatus: 'disconnected',
-              lanLatencyMs: null,
-              lanError: null,
-            }));
-            pushPacketLog('TX', 'LAN-OSC', `AI ngắt kết nối LAN ${curHw.lanIp}:${curHw.lanPort}`);
-          } else if (op === 'connect_wifi') {
-            const host = typeof p.wifiHost === 'string' && p.wifiHost.trim() ? p.wifiHost.trim() : curHw.wifiHost;
-            connectWifiTarget(host, typeof p.wifiSsid === 'string' ? p.wifiSsid : undefined);
-          } else if (op === 'disconnect_wifi') {
-            wifiOscClient.disconnect(true);
-            setHwState((prev) => ({
-              ...prev,
-              wifiConnected: false,
-              wifiStatus: 'disconnected',
-              wifiLatencyMs: null,
-              wifiError: null,
-            }));
-            pushPacketLog('TX', 'WIFI-OSC', `AI ngắt kết nối Wi-Fi ${curHw.wifiHost}`);
-          } else if (op === 'sync_all_osc') {
-            const ids = Array.isArray(p.targetChIds)
-              ? p.targetChIds.map((x) => Number(x)).filter((n) => Number.isFinite(n))
-              : undefined;
-            const count = syncChannelsToOsc(ids && ids.length > 0 ? ids : undefined, true);
-            if (count > 0) {
-              showToast(`AI đã đồng bộ ${count} tham số OSC qua mạng LAN/Wi-Fi`);
-            }
-          } else if (op === 'send_raw_osc') {
-            const addr = typeof p.oscAddress === 'string' ? p.oscAddress.trim() : '';
-            const val = p.oscValue !== undefined ? Number(p.oscValue) : undefined;
-            if (/^\/[a-zA-Z0-9/_-]+$/.test(addr) && (val === undefined || Number.isFinite(val))) {
-              sendOscParam(addr, val);
-              pushPacketLog('TX', curHw.lanConnected ? 'LAN-OSC' : 'WIFI-OSC', `AI OSC ${addr}${val !== undefined ? `=${val}` : ''}`);
-            }
-          }
-        }
-      }
-
-      if (
-        stateRef.current.aiPermissions.allowOscLanWifiBridge &&
-        (stateRef.current.hwState.lanConnected || wifiOscClient.isConnected) &&
-        touchedChIds.size > 0
-      ) {
-        const idsSnapshot = Array.from(touchedChIds);
-        setTimeout(() => {
-          syncChannelsToOsc(idsSnapshot, false);
-        }, 40);
-      }
-
-      if (markMsgId) {
-        setAiMessages((prev) =>
-          prev.map((m) => (m.id === markMsgId ? { ...m, applied: true } : m)),
+            return c;
+          }),
         );
       }
-      showToast(`AI Agent đã áp dụng ${expanded.length} thay đổi lên bàn mixer`);
     },
-    [
-      pushAiUndoSnapshot,
-      selectedChId,
-      updateChannelWithLink,
-      handleFbeScanChannel,
-      probeOrConnectLanTarget,
-      connectWifiTarget,
-      syncChannelsToOsc,
-      sendOscParam,
-      pushPacketLog,
-      showToast,
-    ],
+    [recordUndoSnapshot],
   );
 
-  const handleUndoAiMix = useCallback(() => {
-    setAiUndoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1];
-      setChannels(last.channels);
-      setFxRackState(last.fxRackState);
-      setGeqState(last.geqState);
-      setXtecState(last.xtecState);
-      setAutoFbeActive(last.autoFbeActive);
-      setAutoDucking(last.autoDucking);
-      setBpm(last.bpm);
-      showToast('Đã hoàn tác toàn bộ chỉnh sửa của AI Agent');
-      return prev.slice(0, -1);
-    });
-  }, [showToast]);
+  const handleToggleMatrixLink = useCallback(
+    (oddBusId: 1 | 3 | 5) => {
+      recordUndoSnapshot();
+      const evenBusId = (oddBusId + 1) as MatrixBusId;
+      let nextLinkedFlag = false;
+      let oddBusFader = 82;
+      let oddBusMute = false;
 
-  const handleSendAiPrompt = useCallback(
-    async (prompt: string) => {
-      const ts = new Date().toLocaleTimeString('vi-VN', { hour12: false });
-      const userMsg: AiChatMessage = {
-        id: `usr-${Date.now()}`,
-        role: 'user',
-        text: prompt,
-        ts,
-      };
-
-      const historyPayload = aiMessages
-        .filter((m): m is AiChatMessage & { role: 'user' | 'assistant' } => m.role === 'user' || m.role === 'assistant')
-        .slice(-6)
-        .map((m) => ({ role: m.role, text: m.text }));
-
-      setAiMessages((prev) => [...prev, userMsg]);
-      setAiIsRunning(true);
-
-      try {
-        const res = await fetch('/api/ai-agent/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            prompt,
-            thinkingLevel: aiThinkingLevel,
-            snapshot: getLiveAiTelemetry(),
-            history: historyPayload,
-            permissions: aiPermissions,
-          }),
-        });
-        const data = (await res.json()) as {
-          replyText?: string;
-          thinkingSummary?: string;
-          toolNames?: string[];
-          actions?: AiConsoleAction[];
-          error?: string;
-        };
-
-        if (!res.ok) {
-          throw new Error(data?.error || `Lỗi máy chủ (${res.status})`);
-        }
-
-        const msgId = `ast-${Date.now()}`;
-        const actions = Array.isArray(data.actions) ? data.actions : [];
-        const hasNetworkOscOnly =
-          actions.length > 0 && actions.every((a) => a.type === 'NETWORK_OSC_CONTROL');
-        const canDirectConsole = aiPermissions.allowConsoleDirectWrite || hasNetworkOscOnly;
-        const shouldAutoApply = aiAutoApply && canDirectConsole && actions.length > 0;
-
-        if (shouldAutoApply) {
-          executeAiActions(actions);
-        }
-
-        const astMsg: AiChatMessage = {
-          id: msgId,
-          role: 'assistant',
-          text: data.replyText || 'Đã xử lý xong yêu cầu.',
-          ts: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
-          thinkingSummary: data.thinkingSummary || undefined,
-          toolNames: data.toolNames,
-          actions,
-          applied: shouldAutoApply,
-        };
-        setAiMessages((prev) => [...prev, astMsg]);
-      } catch (err: unknown) {
-        const errMsg = err instanceof Error ? err.message : 'Không thể kết nối tới AI Agent.';
-        setAiMessages((prev) => [
+      setMatrixMr32State((prev) => {
+        const odd = prev.buses[oddBusId];
+        const even = prev.buses[evenBusId];
+        nextLinkedFlag = !odd.linkedNext;
+        oddBusFader = odd.faderPct;
+        oddBusMute = odd.mute;
+        return {
           ...prev,
-          {
-            id: `err-${Date.now()}`,
-            role: 'error',
-            text: errMsg,
-            ts: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
+          buses: {
+            ...prev.buses,
+            [oddBusId]: { ...odd, linkedNext: nextLinkedFlag },
+            [evenBusId]: nextLinkedFlag
+              ? {
+                  ...even,
+                  faderPct: odd.faderPct,
+                  mute: odd.mute,
+                  delayMs: odd.delayMs,
+                  hpfOn: odd.hpfOn,
+                  hpfFreq: odd.hpfFreq,
+                  hpfSlope: odd.hpfSlope,
+                  lpfOn: odd.lpfOn,
+                  lpfFreq: odd.lpfFreq,
+                  lpfSlope: odd.lpfSlope,
+                }
+              : even,
           },
-        ]);
-      } finally {
-        setAiIsRunning(false);
+        };
+      });
+
+      if (oddBusId === 1 || oddBusId === 3) {
+        const oddChId = 58 + oddBusId;
+        const evenChId = 58 + evenBusId;
+        setChannels((prevCh) =>
+          prevCh.map((c) => {
+            if (c.id === oddChId) return { ...c, linked: nextLinkedFlag };
+            if (c.id === evenChId) {
+              return {
+                ...c,
+                linked: nextLinkedFlag,
+                fader: nextLinkedFlag ? oddBusFader : c.fader,
+                mute: nextLinkedFlag ? oddBusMute : c.mute,
+              };
+            }
+            return c;
+          }),
+        );
       }
+      showToast(
+        nextLinkedFlag
+          ? `Đã Link Stereo Matrix MTX ${oddBusId}-${evenBusId}`
+          : `Đã tách Mono Matrix MTX ${oddBusId} / ${evenBusId}`,
+      );
     },
-    [aiMessages, aiThinkingLevel, aiAutoApply, aiPermissions, getLiveAiTelemetry, executeAiActions],
+    [recordUndoSnapshot, showToast],
   );
 
-  const handleToggleAiPermission = useCallback(
-    (key: keyof AiNetworkPermissions) => {
-      setAiPermissions((prev) => {
-        const nextVal = !prev[key];
-        const next = { ...prev, [key]: nextVal };
-        if (key === 'autoDirectOnOnline' && nextVal && (browserOnline || hwState.lanConnected || hwState.wifiConnected)) {
-          setAiAutoApply(true);
-        }
-        return next;
+  const handleUpdateMatrixCrosspoint = useCallback(
+    (busId: MatrixBusId, sourceId: string, updater: (cur: MatrixCrosspoint) => Partial<MatrixCrosspoint>) => {
+      recordUndoSnapshot();
+      setMatrixMr32State((prev) => {
+        const bus = prev.buses[busId];
+        const curXp = bus.crosspoints[sourceId] || {
+          on: false,
+          levelPct: 82,
+          tap: 'POST' as const,
+          polarity: false,
+        };
+        const patch = updater(curXp);
+        const nextXp: MatrixCrosspoint = { ...curXp, ...patch };
+        return {
+          ...prev,
+          buses: {
+            ...prev.buses,
+            [busId]: {
+              ...bus,
+              crosspoints: {
+                ...bus.crosspoints,
+                [sourceId]: nextXp,
+              },
+            },
+          },
+        };
       });
     },
-    [browserOnline, hwState.lanConnected, hwState.wifiConnected],
+    [recordUndoSnapshot],
   );
 
-  const handleGrantAllAiNetworkPerms = useCallback(() => {
-    setAiPermissions({
-      autoDirectOnOnline: true,
-      allowConsoleDirectWrite: true,
-      allowOscLanWifiBridge: true,
-      allowWebSearchGrounding: true,
-    });
-    setAiAutoApply(true);
-    void refreshAiNetworkStatus();
-    showToast('Đã cấp toàn quyền AI trực tiếp qua Wi-Fi / LAN & Google Search');
-  }, [refreshAiNetworkStatus, showToast]);
-
-  const handleApplyLocalAiMacro = useCallback(
-    (profile: string) => {
-      const title = SHOW_MACRO_PRESETS[profile]?.title || profile;
-      const actions = createMacroActionList(profile);
-      executeAiActions(actions);
-      showToast(`Đã áp dụng cấu hình cục bộ: ${title}`);
+  const handleClearMatrixBusRoutes = useCallback(
+    (busId: MatrixBusId) => {
+      recordUndoSnapshot();
+      setMatrixMr32State((prev) => ({
+        ...prev,
+        buses: {
+          ...prev.buses,
+          [busId]: {
+            ...prev.buses[busId],
+            crosspoints: {},
+          },
+        },
+      }));
+      showToast(`Đã xóa toàn bộ Crosspoint vào MTX ${busId}`);
     },
-    [executeAiActions, showToast],
+    [recordUndoSnapshot, showToast],
   );
 
-  const handleInspectAiTarget = useCallback(
-    (target: string) => {
-      const clean = target.trim().toUpperCase();
-      const chMatch = /^CH(\d{1,2})$/.exec(clean);
-      if (chMatch) {
-        const chId = Math.max(1, Math.min(63, Number(chMatch[1])));
-        setSelectedChId(chId);
-        setActiveLcdPage('HOME');
-        return;
+  const handleApplyMatrixPreset = useCallback(
+    (presetId: MatrixMr32PresetId) => {
+      recordUndoSnapshot();
+      let appliedState: MatrixMr32State | null = null;
+      setMatrixMr32State((prev) => {
+        appliedState = applyMatrixMr32Preset(prev, presetId);
+        return appliedState;
+      });
+      if (appliedState) {
+        const snap = appliedState as MatrixMr32State;
+        setChannels((prevCh) =>
+          prevCh.map((c) => {
+            if (c.id >= 59 && c.id <= 62) {
+              const mId = (c.id - 58) as MatrixBusId;
+              const mb = snap.buses[mId];
+              return mb ? { ...c, fader: mb.faderPct, mute: mb.mute } : c;
+            }
+            return c;
+          }),
+        );
       }
-      const fxMatch = /^FX([1-8])$/.exec(clean);
-      if (fxMatch) {
-        const slot = Number(fxMatch[1]) as FxSlotId;
-        setFxRackState((p) => ({ ...p, activeSlot: slot }));
-        setActiveLcdPage('EFFECTS');
-        return;
-      }
-      if (clean === 'XTEC' || clean === 'MASTER') {
-        setFxRackState((p) => ({ ...p, activeSlot: 'XTEC' }));
-        setActiveLcdPage('EFFECTS');
-        return;
-      }
-      if (clean === 'MAIN') {
-        setActiveLcdPage('ROUTING');
-        return;
-      }
-      if (clean === 'SYSTEM' || clean === 'FBE') {
-        setActiveLcdPage('AUTOFBE');
-      }
+      showToast(`Đã nạp Preset Matrix MR32: ${presetId.toUpperCase()}`);
     },
-    [],
+    [recordUndoSnapshot, showToast],
   );
 
   return (
@@ -3539,6 +3112,7 @@ export default function App() {
               xtecState,
               geqState,
               fxRackState,
+              matrixMr32State,
               globalParams,
               autoFbeActive,
               autoDucking,
@@ -3567,6 +3141,9 @@ export default function App() {
                 if (p.xtecState) setXtecState({ ...createInitialXtecState(), ...p.xtecState });
                 if (p.geqState) setGeqState({ ...createInitialGeqState(), ...p.geqState });
                 if (p.fxRackState) setFxRackState(hydrateFxRackState(p.fxRackState));
+                if (p.matrixMr32State) {
+                  setMatrixMr32State(hydrateMatrixMr32State(p.matrixMr32State, createInitialMatrixMr32State()));
+                }
                 if (p.globalParams) setGlobalParams(p.globalParams);
                 if (typeof p.autoDucking === 'boolean') setAutoDucking(p.autoDucking);
                 if (typeof p.autoFbeActive === 'boolean' && stateRef.current.licenseState.activated) {
@@ -3989,31 +3566,24 @@ export default function App() {
             }
           }}
           onOpenShortcutsModal={() => setActiveModal('shortcuts')}
-          aiMessages={aiMessages}
-          aiIsRunning={aiIsRunning}
-          aiThinkingLevel={aiThinkingLevel}
-          aiAutoApply={aiAutoApply}
-          aiCanUndo={aiUndoStack.length > 0}
-          aiPermissions={aiPermissions}
-          aiNetworkStatus={aiNetworkStatus}
-          onChangeAiThinkingLevel={setAiThinkingLevel}
-          onChangeAiAutoApply={setAiAutoApply}
-          onToggleAiPermission={handleToggleAiPermission}
-          onGrantAllAiNetworkPerms={handleGrantAllAiNetworkPerms}
-          onRefreshAiNetwork={() => void refreshAiNetworkStatus()}
-          onSyncAllOsc={() => {
-            const count = syncChannelsToOsc(undefined, true);
-            if (count > 0) {
-              showToast(`Đã đồng bộ ${count} tham số 32CH sang Mixer OSC`);
-            }
-          }}
-          onSendAiPrompt={(prompt) => void handleSendAiPrompt(prompt)}
-          onApplyLocalAiMacro={handleApplyLocalAiMacro}
-          onApplyAiActions={(msgId, actions) => executeAiActions(actions, msgId)}
-          onInspectAiTarget={handleInspectAiTarget}
-          onUndoAiMix={handleUndoAiMix}
-          onClearAiMessages={() => setAiMessages([])}
-          getLiveAiTelemetry={getLiveAiTelemetry}
+          matrixMr32={matrixMr32State}
+          onUpdateMatrixBus={handleUpdateMatrixBus}
+          onToggleMatrixLink={handleToggleMatrixLink}
+          onSelectMatrixBus={(busId) =>
+            setMatrixMr32State((prev) => ({ ...prev, selectedMatrixId: busId }))
+          }
+          onChangeMatrixSourceBank={(bank: MatrixSourceBank) =>
+            setMatrixMr32State((prev) => ({ ...prev, sourceBank: bank }))
+          }
+          onSelectMatrixSource={(sourceId) =>
+            setMatrixMr32State((prev) => ({ ...prev, selectedSourceId: sourceId }))
+          }
+          onChangeMatrixTemp={(tempCelsius) =>
+            setMatrixMr32State((prev) => ({ ...prev, tempCelsius }))
+          }
+          onUpdateMatrixCrosspoint={handleUpdateMatrixCrosspoint}
+          onClearMatrixBusRoutes={handleClearMatrixBusRoutes}
+          onApplyMatrixPreset={handleApplyMatrixPreset}
         />
       </div>
 

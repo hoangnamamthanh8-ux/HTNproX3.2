@@ -12,6 +12,11 @@ import {
   FxRouteMode,
   FxSlotId,
   FxSlotState,
+  MatrixBusId,
+  MatrixCrosspoint,
+  MatrixMr32PresetId,
+  MatrixMr32State,
+  MatrixOutputBus,
   MixerChannel,
   MultiInputRoute,
   MultiOutputRoute,
@@ -2179,6 +2184,308 @@ export function extractMasterProQFilterSpecs(
     };
   });
 }
+
+export function computeSpeedOfSound(tempCelsius = 25): number {
+  const clamped = Math.max(-10, Math.min(50, Number.isFinite(tempCelsius) ? tempCelsius : 25));
+  return 331.3 + 0.606 * clamped;
+}
+
+export function delayMsToDistance(
+  delayMs: number,
+  tempCelsius = 25,
+): { meters: number; feet: number; speedMs: number } {
+  const speedMs = computeSpeedOfSound(tempCelsius);
+  const safeMs = Math.max(0, Math.min(250, Number.isFinite(delayMs) ? delayMs : 0));
+  const meters = (safeMs / 1000) * speedMs;
+  const feet = meters * 3.28084;
+  return { meters, feet, speedMs };
+}
+
+export function evalMatrixBusCurveDb(freq: number, bus: MatrixOutputBus): number {
+  let db = 0;
+  if (bus.hpfOn && bus.hpfFreq > 20) {
+    const ratio = bus.hpfFreq / Math.max(10, freq);
+    const order = bus.hpfSlope === 24 ? 4 : 2;
+    db -= 10 * Math.log10(1 + Math.pow(ratio, 2 * order));
+  }
+  if (bus.lpfOn && bus.lpfFreq < 19500) {
+    const ratio = Math.max(10, freq) / bus.lpfFreq;
+    const order = bus.lpfSlope === 24 ? 4 : 2;
+    db -= 10 * Math.log10(1 + Math.pow(ratio, 2 * order));
+  }
+  if (bus.eqOn) {
+    const { low, mid, high } = bus.eqBands;
+    // Low shelf
+    if (Math.abs(low.gain) > 0.01) {
+      db += low.gain / (1 + Math.pow(freq / Math.max(20, low.freq), 2));
+    }
+    // Mid bell
+    if (Math.abs(mid.gain) > 0.01) {
+      const octDiff = Math.log2(Math.max(20, freq) / Math.max(20, mid.freq));
+      const bw = Math.max(0.18, 1.4 / Math.max(0.3, mid.q));
+      db += mid.gain * Math.exp(-(octDiff * octDiff) / (2 * bw * bw));
+    }
+    // High shelf
+    if (Math.abs(high.gain) > 0.01) {
+      db += high.gain / (1 + Math.pow(Math.max(200, high.freq) / Math.max(20, freq), 2));
+    }
+  }
+  return Math.max(-36, Math.min(18, db));
+}
+
+export function hydrateMatrixMr32State(
+  saved: Partial<MatrixMr32State> | undefined,
+  fallback: MatrixMr32State,
+): MatrixMr32State {
+  if (!saved || !saved.buses) return fallback;
+  const buses = { ...fallback.buses };
+  ([1, 2, 3, 4, 5, 6] as MatrixBusId[]).forEach((id) => {
+    const defBus = fallback.buses[id];
+    const sb = (saved.buses as Partial<Record<MatrixBusId, Partial<MatrixOutputBus>>>)?.[id];
+    if (!sb) return;
+    const crosspoints: Record<string, MatrixCrosspoint> = {};
+    if (sb.crosspoints && typeof sb.crosspoints === 'object') {
+      Object.entries(sb.crosspoints).forEach(([k, v]) => {
+        if (v && typeof v === 'object') {
+          crosspoints[k] = {
+            on: Boolean(v.on),
+            levelPct: typeof v.levelPct === 'number' ? Math.max(0, Math.min(100, v.levelPct)) : 82,
+            tap: v.tap === 'PRE' ? 'PRE' : 'POST',
+            polarity: Boolean(v.polarity),
+          };
+        }
+      });
+    } else {
+      Object.assign(crosspoints, defBus.crosspoints);
+    }
+    buses[id] = {
+      ...defBus,
+      ...sb,
+      id,
+      name: typeof sb.name === 'string' && sb.name.trim() ? sb.name.slice(0, 14) : defBus.name,
+      faderPct: typeof sb.faderPct === 'number' ? Math.max(0, Math.min(100, sb.faderPct)) : defBus.faderPct,
+      delayMs: typeof sb.delayMs === 'number' ? Math.max(0, Math.min(150, sb.delayMs)) : defBus.delayMs,
+      hpfFreq: typeof sb.hpfFreq === 'number' ? Math.max(18, Math.min(500, sb.hpfFreq)) : defBus.hpfFreq,
+      lpfFreq: typeof sb.lpfFreq === 'number' ? Math.max(60, Math.min(20000, sb.lpfFreq)) : defBus.lpfFreq,
+      hpfSlope: sb.hpfSlope === 12 ? 12 : 24,
+      lpfSlope: sb.lpfSlope === 12 ? 12 : 24,
+      eqBands: {
+        low: { ...defBus.eqBands.low, ...(sb.eqBands?.low || {}) },
+        mid: { ...defBus.eqBands.mid, ...(sb.eqBands?.mid || {}) },
+        high: { ...defBus.eqBands.high, ...(sb.eqBands?.high || {}) },
+      },
+      crosspoints,
+    };
+  });
+  const selId = saved.selectedMatrixId;
+  return {
+    selectedMatrixId:
+      selId === 1 || selId === 2 || selId === 3 || selId === 4 || selId === 5 || selId === 6
+        ? selId
+        : fallback.selectedMatrixId,
+    sourceBank:
+      saved.sourceBank === 'CH1_16' || saved.sourceBank === 'CH17_32' || saved.sourceBank === 'ACTIVE'
+        ? saved.sourceBank
+        : 'BUSES',
+    selectedSourceId: typeof saved.selectedSourceId === 'string' ? saved.selectedSourceId : fallback.selectedSourceId,
+    tempCelsius: typeof saved.tempCelsius === 'number' ? Math.max(-10, Math.min(50, saved.tempCelsius)) : 25,
+    buses,
+  };
+}
+
+export function applyMatrixMr32Preset(
+  current: MatrixMr32State,
+  presetId: MatrixMr32PresetId,
+): MatrixMr32State {
+  const mkXp = (on: boolean, levelPct = 82, tap: 'PRE' | 'POST' = 'POST'): MatrixCrosspoint => ({
+    on,
+    levelPct,
+    tap,
+    polarity: false,
+  });
+
+  const nextBuses: Record<MatrixBusId, MatrixOutputBus> = {
+    1: { ...current.buses[1], crosspoints: { ...current.buses[1].crosspoints } },
+    2: { ...current.buses[2], crosspoints: { ...current.buses[2].crosspoints } },
+    3: { ...current.buses[3], crosspoints: { ...current.buses[3].crosspoints } },
+    4: { ...current.buses[4], crosspoints: { ...current.buses[4].crosspoints } },
+    5: { ...current.buses[5], crosspoints: { ...current.buses[5].crosspoints } },
+    6: { ...current.buses[6], crosspoints: { ...current.buses[6].crosspoints } },
+  };
+
+  if (presetId === 'flat_reset') {
+    ([1, 2, 3, 4, 5, 6] as MatrixBusId[]).forEach((id) => {
+      nextBuses[id] = {
+        ...nextBuses[id],
+        name: `MTX ${id}`,
+        linkedNext: id === 1,
+        faderPct: 82,
+        mute: false,
+        solo: false,
+        polarity: false,
+        delayMs: 0,
+        hpfOn: false,
+        hpfFreq: 30,
+        lpfOn: false,
+        lpfFreq: 18000,
+        eqOn: false,
+        eqBands: {
+          low: { freq: 85, gain: 0, q: 0.9 },
+          mid: { freq: 850, gain: 0, q: 1.2 },
+          high: { freq: 6500, gain: 0, q: 0.9 },
+        },
+        limiterOn: true,
+        limiterThrDb: -1.5,
+        crosspoints: id <= 2 ? { MAIN_LR: mkXp(true, 82, 'POST') } : {},
+      };
+    });
+    return { ...current, buses: nextBuses };
+  }
+
+  if (presetId === 'foh_sub_delay') {
+    nextBuses[1] = {
+      ...nextBuses[1],
+      name: 'FOH L',
+      linkedNext: true,
+      faderPct: 82,
+      delayMs: 0,
+      hpfOn: true,
+      hpfFreq: 32,
+      hpfSlope: 24,
+      lpfOn: false,
+      limiterOn: true,
+      limiterThrDb: -1.0,
+      crosspoints: { MAIN_LR: mkXp(true, 82, 'POST') },
+    };
+    nextBuses[2] = {
+      ...nextBuses[2],
+      name: 'FOH R',
+      linkedNext: false,
+      faderPct: 82,
+      delayMs: 0,
+      hpfOn: true,
+      hpfFreq: 32,
+      hpfSlope: 24,
+      lpfOn: false,
+      limiterOn: true,
+      limiterThrDb: -1.0,
+      crosspoints: { MAIN_LR: mkXp(true, 82, 'POST') },
+    };
+    nextBuses[3] = {
+      ...nextBuses[3],
+      name: 'SUB LPF',
+      faderPct: 84,
+      delayMs: 2.8,
+      hpfOn: true,
+      hpfFreq: 32,
+      hpfSlope: 24,
+      lpfOn: true,
+      lpfFreq: 105,
+      lpfSlope: 24,
+      eqOn: true,
+      eqBands: { low: { freq: 55, gain: 2.2, q: 0.9 }, mid: { freq: 120, gain: -1.5, q: 1.4 }, high: { freq: 4000, gain: 0, q: 0.9 } },
+      crosspoints: { MAIN_MONO: mkXp(true, 82, 'POST'), BUS1: mkXp(true, 55, 'POST') },
+    };
+    nextBuses[4] = {
+      ...nextBuses[4],
+      name: 'DELAY TWR',
+      faderPct: 78,
+      delayMs: 35.0,
+      hpfOn: true,
+      hpfFreq: 95,
+      hpfSlope: 24,
+      lpfOn: false,
+      crosspoints: { MAIN_LR: mkXp(true, 76, 'POST') },
+    };
+    return { ...current, buses: nextBuses };
+  }
+
+  if (presetId === 'split_zones') {
+    nextBuses[1] = { ...nextBuses[1], name: 'HALL MAIN', linkedNext: true, delayMs: 0, hpfOn: true, hpfFreq: 35, lpfOn: false, crosspoints: { MAIN_LR: mkXp(true, 82, 'POST') } };
+    nextBuses[2] = { ...nextBuses[2], name: 'BALCONY', linkedNext: false, delayMs: 26.0, hpfOn: true, hpfFreq: 85, lpfOn: false, crosspoints: { MAIN_LR: mkXp(true, 78, 'POST') } };
+    nextBuses[3] = { ...nextBuses[3], name: 'FRONT FILL', delayMs: 8.5, hpfOn: true, hpfFreq: 100, lpfOn: false, crosspoints: { MAIN_MONO: mkXp(true, 74, 'POST'), BUS5: mkXp(true, 45, 'POST') } };
+    nextBuses[4] = { ...nextBuses[4], name: 'OUT FILL', delayMs: 14.0, hpfOn: true, hpfFreq: 80, lpfOn: false, crosspoints: { MAIN_LR: mkXp(true, 75, 'POST') } };
+    nextBuses[5] = { ...nextBuses[5], name: 'LOBBY', delayMs: 42.0, hpfOn: true, hpfFreq: 110, lpfOn: false, crosspoints: { MAIN_LR: mkXp(true, 66, 'POST'), AUX1: mkXp(true, 32, 'PRE') } };
+    nextBuses[6] = { ...nextBuses[6], name: 'VIP ROOM', delayMs: 0, hpfOn: true, hpfFreq: 60, lpfOn: false, crosspoints: { MAIN_LR: mkXp(true, 72, 'POST'), CH08: mkXp(true, 48, 'PRE') } };
+    return { ...current, buses: nextBuses };
+  }
+
+  if (presetId === 'broadcast_mix') {
+    nextBuses[6] = {
+      ...nextBuses[6],
+      name: 'STREAM MIX',
+      faderPct: 84,
+      delayMs: 0,
+      hpfOn: true,
+      hpfFreq: 42,
+      hpfSlope: 12,
+      lpfOn: false,
+      eqOn: true,
+      eqBands: {
+        low: { freq: 75, gain: 1.5, q: 0.9 },
+        mid: { freq: 380, gain: -1.5, q: 1.2 },
+        high: { freq: 10000, gain: 2.0, q: 0.9 },
+      },
+      limiterOn: true,
+      limiterThrDb: -0.8,
+      crosspoints: {
+        MAIN_LR: mkXp(true, 80, 'POST'),
+        CH08: mkXp(true, 62, 'PRE'),
+        CH09: mkXp(true, 58, 'PRE'),
+        FX1: mkXp(true, 38, 'POST'),
+        FX3: mkXp(true, 32, 'POST'),
+      },
+    };
+    return { ...current, selectedMatrixId: 6, buses: nextBuses };
+  }
+
+  // mono_fill
+  nextBuses[3] = {
+    ...nextBuses[3],
+    name: 'MONO FILL',
+    delayMs: 12.0,
+    hpfOn: true,
+    hpfFreq: 90,
+    hpfSlope: 24,
+    lpfOn: false,
+    crosspoints: {
+      MAIN_MONO: mkXp(true, 82, 'POST'),
+      CH08: mkXp(true, 50, 'PRE'),
+    },
+  };
+  return { ...current, selectedMatrixId: 3, buses: nextBuses };
+}
+
+export function formatMatrixSourceLabel(
+  sourceId: string,
+  channels: MixerChannel[],
+): { code: string; name: string } {
+  if (sourceId === 'MAIN_LR') return { code: 'MAIN L/R', name: 'Main Stereo' };
+  if (sourceId === 'MAIN_MONO') return { code: 'MAIN M/C', name: 'Main Mono' };
+  const busMatch = /^BUS(\d)$/.exec(sourceId);
+  if (busMatch) {
+    const ch = channels.find((c) => c.id === 36 + Number(busMatch[1]));
+    return { code: ch?.code || sourceId, name: ch?.name || sourceId };
+  }
+  const auxMatch = /^AUX(\d)$/.exec(sourceId);
+  if (auxMatch) {
+    const ch = channels.find((c) => c.id === 44 + Number(auxMatch[1]));
+    return { code: ch?.code || sourceId, name: ch?.name || sourceId };
+  }
+  const fxMatch = /^FX(\d)$/.exec(sourceId);
+  if (fxMatch) {
+    const ch = channels.find((c) => c.id === 32 + Number(fxMatch[1]));
+    return { code: ch?.code || sourceId, name: ch?.name || sourceId };
+  }
+  const chMatch = /^CH(\d{2})$/.exec(sourceId);
+  if (chMatch) {
+    const chId = Number(chMatch[1]);
+    const ch = channels.find((c) => c.id === chId);
+    return { code: ch?.code || sourceId, name: ch?.name || `CH${chId}` };
+  }
+  return { code: sourceId, name: sourceId };
+}
+
 
 
 

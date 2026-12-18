@@ -8,6 +8,10 @@ import {
   HeaterState,
   InOutEdge,
   InOutNodeDef,
+  MatrixBusId,
+  MatrixCrosspoint,
+  MatrixMr32State,
+  MatrixOutputBus,
   MixerChannel,
   OutputBusTarget,
   ProQBand,
@@ -1329,3 +1333,181 @@ export const INOUT_EDGES: InOutEdge[] = [
   ['r20', 'out-1', 'L'], ['r20', 'out-2', 'R'],
   ['r26', 'out-15', 'L'], ['r26', 'out-16', 'R'],
 ];
+
+export const MATRIX_BUS_IDS: MatrixBusId[] = [1, 2, 3, 4, 5, 6];
+
+export interface MatrixSourceDef {
+  id: string;
+  code: string;
+  name: string;
+  group: 'MAIN' | 'BUS' | 'AUX' | 'FX' | 'CH';
+  chId?: number;
+}
+
+export const MATRIX_BUS_SOURCES: MatrixSourceDef[] = [
+  { id: 'MAIN_LR', code: 'MAIN L/R', name: 'Main Stereo L/R', group: 'MAIN', chId: MASTER_CH_ID },
+  { id: 'MAIN_MONO', code: 'MAIN M/C', name: 'Main Mono / Sub Sum', group: 'MAIN', chId: MASTER_CH_ID },
+  { id: 'BUS1', code: 'BUS 1', name: 'Subgroup 1 (Drums)', group: 'BUS', chId: 37 },
+  { id: 'BUS2', code: 'BUS 2', name: 'Subgroup 2 (Drums)', group: 'BUS', chId: 38 },
+  { id: 'BUS3', code: 'BUS 3', name: 'Subgroup 3 (Bass/Inst)', group: 'BUS', chId: 39 },
+  { id: 'BUS4', code: 'BUS 4', name: 'Subgroup 4 (Gtr/Keys)', group: 'BUS', chId: 40 },
+  { id: 'BUS5', code: 'BUS 5', name: 'Subgroup 5 (Vocal Grp)', group: 'BUS', chId: 41 },
+  { id: 'BUS6', code: 'BUS 6', name: 'Subgroup 6 (Vocal BGV)', group: 'BUS', chId: 42 },
+  { id: 'BUS7', code: 'BUS 7', name: 'Subgroup 7 (Brass/Str)', group: 'BUS', chId: 43 },
+  { id: 'BUS8', code: 'BUS 8', name: 'Subgroup 8 (Playback)', group: 'BUS', chId: 44 },
+  { id: 'AUX1', code: 'MON 1', name: 'Stage Monitor 1', group: 'AUX', chId: 45 },
+  { id: 'AUX2', code: 'MON 2', name: 'Stage Monitor 2', group: 'AUX', chId: 46 },
+  { id: 'AUX3', code: 'IEM 1', name: 'In-Ear Monitor 1', group: 'AUX', chId: 47 },
+  { id: 'AUX4', code: 'IEM 2', name: 'In-Ear Monitor 2', group: 'AUX', chId: 48 },
+  { id: 'AUX5', code: 'AUX 5', name: 'Zone Aux 5', group: 'AUX', chId: 49 },
+  { id: 'AUX6', code: 'AUX 6', name: 'Zone Aux 6', group: 'AUX', chId: 50 },
+  { id: 'FX1', code: 'FX1 RET', name: 'FX1 Reverb Return', group: 'FX', chId: FX1_CH_ID },
+  { id: 'FX2', code: 'FX2 RET', name: 'FX2 Plate/Hall Return', group: 'FX', chId: FX2_CH_ID },
+  { id: 'FX3', code: 'FX3 RET', name: 'FX3 Delay Return', group: 'FX', chId: FX3_CH_ID },
+  { id: 'FX4', code: 'FX4 RET', name: 'FX4 Mod Return', group: 'FX', chId: FX4_CH_ID },
+];
+
+export const MATRIX_CHANNEL_SOURCES: MatrixSourceDef[] = Array.from({ length: 32 }, (_, idx) => {
+  const chId = idx + 1;
+  const code = `CH${String(chId).padStart(2, '0')}`;
+  return {
+    id: code,
+    code,
+    name: `Channel ${chId}`,
+    group: 'CH',
+    chId,
+  };
+});
+
+export const MATRIX_ALL_SOURCES: MatrixSourceDef[] = [...MATRIX_BUS_SOURCES, ...MATRIX_CHANNEL_SOURCES];
+
+export function createMatrixCrosspoint(
+  on = false,
+  levelPct = 82,
+  tap: 'PRE' | 'POST' = 'POST',
+  polarity = false,
+): MatrixCrosspoint {
+  return { on, levelPct, tap, polarity };
+}
+
+function createMatrixBusDefaults(
+  id: MatrixBusId,
+  name: string,
+  overrides?: Partial<MatrixOutputBus>,
+): MatrixOutputBus {
+  return {
+    id,
+    name,
+    linkedNext: id === 1,
+    faderPct: 82,
+    mute: false,
+    solo: false,
+    polarity: false,
+    delayMs: 0,
+    hpfOn: true,
+    hpfFreq: 35,
+    hpfSlope: 24,
+    lpfOn: false,
+    lpfFreq: 18000,
+    lpfSlope: 24,
+    eqOn: true,
+    eqBands: {
+      low: { freq: 85, gain: 0, q: 0.9 },
+      mid: { freq: 850, gain: 0, q: 1.2 },
+      high: { freq: 6500, gain: 0, q: 0.9 },
+    },
+    limiterOn: true,
+    limiterThrDb: -1.5,
+    crosspoints: {},
+    ...overrides,
+  };
+}
+
+export function createInitialMatrixMr32State(): MatrixMr32State {
+  return {
+    selectedMatrixId: 1,
+    sourceBank: 'BUSES',
+    selectedSourceId: 'MAIN_LR',
+    tempCelsius: 25,
+    buses: {
+      1: createMatrixBusDefaults(1, 'FOH L', {
+        linkedNext: true,
+        hpfFreq: 32,
+        limiterThrDb: -1.0,
+        crosspoints: {
+          MAIN_LR: createMatrixCrosspoint(true, 82, 'POST'),
+        },
+      }),
+      2: createMatrixBusDefaults(2, 'FOH R', {
+        linkedNext: false,
+        hpfFreq: 32,
+        limiterThrDb: -1.0,
+        crosspoints: {
+          MAIN_LR: createMatrixCrosspoint(true, 82, 'POST'),
+        },
+      }),
+      3: createMatrixBusDefaults(3, 'SUB LPF', {
+        linkedNext: false,
+        hpfOn: true,
+        hpfFreq: 32,
+        hpfSlope: 24,
+        lpfOn: true,
+        lpfFreq: 105,
+        lpfSlope: 24,
+        delayMs: 2.8,
+        eqBands: {
+          low: { freq: 55, gain: 2.0, q: 0.9 },
+          mid: { freq: 120, gain: -1.5, q: 1.4 },
+          high: { freq: 4000, gain: 0, q: 0.9 },
+        },
+        limiterThrDb: -1.5,
+        crosspoints: {
+          MAIN_MONO: createMatrixCrosspoint(true, 82, 'POST'),
+          BUS1: createMatrixCrosspoint(true, 55, 'POST'),
+        },
+      }),
+      4: createMatrixBusDefaults(4, 'DELAY TWR', {
+        linkedNext: false,
+        hpfOn: true,
+        hpfFreq: 95,
+        hpfSlope: 24,
+        delayMs: 35.0,
+        limiterThrDb: -2.0,
+        crosspoints: {
+          MAIN_LR: createMatrixCrosspoint(true, 76, 'POST'),
+        },
+      }),
+      5: createMatrixBusDefaults(5, 'LOBBY ZONE', {
+        linkedNext: false,
+        hpfOn: true,
+        hpfFreq: 100,
+        hpfSlope: 12,
+        delayMs: 18.0,
+        limiterThrDb: -3.0,
+        crosspoints: {
+          MAIN_LR: createMatrixCrosspoint(true, 68, 'POST'),
+          AUX1: createMatrixCrosspoint(true, 35, 'PRE'),
+        },
+      }),
+      6: createMatrixBusDefaults(6, 'STREAM MIX', {
+        linkedNext: false,
+        hpfOn: true,
+        hpfFreq: 42,
+        hpfSlope: 12,
+        delayMs: 0,
+        eqBands: {
+          low: { freq: 80, gain: 1.0, q: 0.9 },
+          mid: { freq: 400, gain: -1.0, q: 1.2 },
+          high: { freq: 10000, gain: 1.5, q: 0.9 },
+        },
+        limiterThrDb: -0.8,
+        crosspoints: {
+          MAIN_LR: createMatrixCrosspoint(true, 82, 'POST'),
+          FX1: createMatrixCrosspoint(true, 28, 'POST'),
+          CH08: createMatrixCrosspoint(true, 45, 'PRE'),
+        },
+      }),
+    },
+  };
+}
+

@@ -621,7 +621,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
             {[
-              ['F1 – F9', 'Chuyển nhanh 9 trang LCD (gộp SETUP/IO + AI AGENT)'],
+              ['F1 – F8', 'Chuyển nhanh 8 trang LCD (gộp SETUP/IO + MATRIX MR32)'],
               ['Space', 'Bật / Tắt Live Band Synth 32CH'],
               ['← / →', 'Chọn kênh kế tiếp / trước đó'],
               ['M / S', 'Mute / Solo kênh đang chọn'],

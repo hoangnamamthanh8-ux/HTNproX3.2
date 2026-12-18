@@ -24,8 +24,7 @@ export type LcdPageId =
   | 'AUTOFBE'
   | 'CONNECT'
   | 'MUTEG'
-  | 'UTILITY'
-  | 'AI_AGENT';
+  | 'MATRIX';
 
 export type SetupSubTab = 'connect' | 'channels' | 'scenes';
 
@@ -474,6 +473,7 @@ export interface FullShowPayload {
   xtecState: XtecState;
   geqState: GeqState;
   fxRackState: FxRackState;
+  matrixMr32State?: MatrixMr32State;
   globalParams: GlobalParams;
   autoFbeActive: boolean;
   autoDucking?: boolean;
@@ -497,134 +497,61 @@ export interface FullShowPayload {
   };
 }
 
-export type AiThinkingLevel = 'low' | 'medium' | 'high';
+export type MatrixBusId = 1 | 2 | 3 | 4 | 5 | 6;
+export type MatrixSourceBank = 'BUSES' | 'CH1_16' | 'CH17_32' | 'ACTIVE';
+export type MatrixTapMode = 'PRE' | 'POST';
+export type MatrixSlope = 12 | 24;
+export type MatrixMr32PresetId =
+  | 'foh_sub_delay'
+  | 'split_zones'
+  | 'broadcast_mix'
+  | 'mono_fill'
+  | 'flat_reset';
 
-export interface AiNetworkPermissions {
-  autoDirectOnOnline: boolean;
-  allowConsoleDirectWrite: boolean;
-  allowOscLanWifiBridge: boolean;
-  allowWebSearchGrounding: boolean;
+export interface MatrixCrosspoint {
+  on: boolean;
+  levelPct: number;
+  tap: MatrixTapMode;
+  polarity: boolean;
 }
 
-export interface AiNetworkTelemetry {
-  browserOnline: boolean;
-  connectionKind: string;
-  effectiveType?: string;
-  downlinkMbps?: number;
-  rttMs?: number;
-  lanOscConnected: boolean;
-  lanStatus: OscLinkStatus;
-  lanIp: string;
-  lanPort: number;
-  lanLatencyMs: number | null;
-  wifiOscConnected: boolean;
-  wifiStatus: OscLinkStatus;
-  wifiSsid: string;
-  wifiHost: string;
-  wifiLatencyMs: number | null;
-  localInterfaces: { name: string; address: string; subnetPrefix: string }[];
-  serverReachable: boolean;
-  hasGeminiKey: boolean;
-}
-
-export type AiConsoleActionType =
-  | 'SET_CHANNEL_MIX'
-  | 'SET_CHANNEL_DYNAMICS'
-  | 'SET_CHANNEL_PEQ'
-  | 'APPLY_CHANNEL_PRESET'
-  | 'CONFIGURE_HEATER'
-  | 'CONFIGURE_FX_SLOT'
-  | 'CONFIGURE_XTEC'
-  | 'CONFIGURE_MASTER_GEQ'
-  | 'CONFIGURE_FBE_DUCK'
-  | 'CONTROL_MUTE_SCENE'
-  | 'APPLY_SHOW_MACRO'
-  | 'NETWORK_OSC_CONTROL';
-
-export interface AiConsoleAction {
-  id: string;
-  type: AiConsoleActionType;
-  label: string;
-  target: string;
-  payload: Record<string, unknown>;
-}
-
-export interface AiTelemetryChannelSummary {
-  id: number;
-  code: string;
-  name: string;
-  kind: ChannelKind;
-  fader: number;
+export interface MatrixEqBand {
+  freq: number;
   gain: number;
+  q: number;
+}
+
+export interface MatrixOutputBus {
+  id: MatrixBusId;
+  name: string;
+  linkedNext: boolean;
+  faderPct: number;
   mute: boolean;
   solo: boolean;
-  pan: number;
-  fxSend: number;
+  polarity: boolean;
+  delayMs: number;
   hpfOn: boolean;
   hpfFreq: number;
+  hpfSlope: MatrixSlope;
+  lpfOn: boolean;
+  lpfFreq: number;
+  lpfSlope: MatrixSlope;
   eqOn: boolean;
-  eqModel: EqModel;
-  eqBands: Record<EqBandKey, EqBandParam>;
-  gateOn: boolean;
-  gateThr: number;
-  compOn: boolean;
-  compThr: number;
-  compRatio: string;
-  xtecInsert: boolean;
-  fbeNotchesCount: number;
-  inputSource: string;
-  meterPct: number;
-}
-
-export interface AiConsoleSnapshot {
-  selectedChId: number;
-  activeLcdPage: LcdPageId;
-  bpm: number;
-  autoFbeActive: boolean;
-  autoDucking: boolean;
-  usbAudioActive: boolean;
-  mainPeakLDb: number;
-  mainPeakRDb: number;
-  phaseCorrelation: number;
-  topRtaPeaks: { freqHz: number; db: number }[];
-  channels: AiTelemetryChannelSummary[];
-  master: {
-    fader: number;
-    mute: boolean;
-    geqActive: boolean;
-    geqAbSlot: 'A' | 'B';
-    subDelayMs: number;
-    subCorrPct: number;
-    xtecBypass: boolean;
-    xtecLoFreq: number;
-    xtecLoBoost: number;
-    xtecHiFreq: number;
-    xtecHiBoost: number;
+  eqBands: {
+    low: MatrixEqBand;
+    mid: MatrixEqBand;
+    high: MatrixEqBand;
   };
-  fxSlots: {
-    slotId: FxSlotId;
-    engine: string;
-    power: boolean;
-    routeMode: FxRouteMode;
-    insertTargetChId?: number;
-    mix: number;
-    decay: number;
-    preDelay: number;
-    pluginParams?: Record<string, number>;
-  }[];
-  muteGroups: boolean[];
-  networkStatus?: AiNetworkTelemetry;
-  permissions?: AiNetworkPermissions;
+  limiterOn: boolean;
+  limiterThrDb: number;
+  crosspoints: Record<string, MatrixCrosspoint>;
 }
 
-export interface AiChatMessage {
-  id: string;
-  role: 'user' | 'assistant' | 'error';
-  text: string;
-  ts: string;
-  thinkingSummary?: string;
-  toolNames?: string[];
-  actions?: AiConsoleAction[];
-  applied?: boolean;
+export interface MatrixMr32State {
+  selectedMatrixId: MatrixBusId;
+  sourceBank: MatrixSourceBank;
+  selectedSourceId: string;
+  tempCelsius: number;
+  buses: Record<MatrixBusId, MatrixOutputBus>;
 }
 

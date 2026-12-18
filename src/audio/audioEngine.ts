@@ -15,6 +15,8 @@ import {
   FxSlotId,
   GeqState,
   GlobalParams,
+  MatrixBusId,
+  MatrixMr32State,
   MixerChannel,
   OutputBusTarget,
   ProQBand,
@@ -83,6 +85,25 @@ export interface ChannelDspChain {
   lastDuckTarget: number;
 }
 
+export interface MatrixDspChain {
+  id: MatrixBusId;
+  sumGain: GainNode;
+  hpf1: BiquadFilterNode;
+  hpf2: BiquadFilterNode;
+  lpf1: BiquadFilterNode;
+  lpf2: BiquadFilterNode;
+  eqLow: BiquadFilterNode;
+  eqMid: BiquadFilterNode;
+  eqHigh: BiquadFilterNode;
+  delay: DelayNode;
+  limiter: DynamicsCompressorNode;
+  outGain: GainNode;
+  analyser: AnalyserNode;
+  fftData: Uint8Array<ArrayBuffer>;
+  taps: Map<string, { gains: GainNode[]; srcNodes: AudioNode[] }>;
+  routeSig: string;
+}
+
 export class MixerAudioEngine {
   ctx: AudioContext | null = null;
   masterBusGain: GainNode | null = null;
@@ -113,12 +134,11 @@ export class MixerAudioEngine {
   mon1BusGain: GainNode | null = null;
   mon2BusGain: GainNode | null = null;
   iem1BusGain: GainNode | null = null;
-  mtx1BusGain: GainNode | null = null;
-  mtx1Lpf: BiquadFilterNode | null = null;
   mon1Analyser: AnalyserNode | null = null;
   mon2Analyser: AnalyserNode | null = null;
   iem1Analyser: AnalyserNode | null = null;
   mtx1Analyser: AnalyserNode | null = null;
+  matrixChains = new Map<MatrixBusId, MatrixDspChain>();
 
   fxSlotInputGains: Record<1 | 2 | 3 | 4, GainNode | null> = { 1: null, 2: null, 3: null, 4: null };
   private fxRouteSignature = '';
@@ -246,6 +266,7 @@ export class MixerAudioEngine {
       bpm: number;
       proQBands?: ProQBand[];
       roomEqActive?: boolean;
+      matrixMr32?: MatrixMr32State;
     },
   ): AudioContext {
     this.currentBpm = ctxParams.bpm || 124;
@@ -354,15 +375,91 @@ export class MixerAudioEngine {
     this.iem1Analyser.fftSize = 1024;
     this.iem1BusGain.connect(this.iem1Analyser);
 
-    this.mtx1BusGain = ctx.createGain();
-    this.mtx1BusGain.gain.value = 0.85;
-    this.mtx1Lpf = ctx.createBiquadFilter();
-    this.mtx1Lpf.type = 'lowpass';
-    this.mtx1Lpf.frequency.value = 110;
-    this.mtx1Analyser = ctx.createAnalyser();
-    this.mtx1Analyser.fftSize = 1024;
-    this.mtx1BusGain.connect(this.mtx1Lpf);
-    this.mtx1Lpf.connect(this.mtx1Analyser);
+    // Initialize 6-bus Matrix MR32 DSP chains (Crosspoint Sum -> HPF 12/24 -> LPF 12/24 -> 3-Band PEQ -> Delay -> Limiter -> Output)
+    this.matrixChains.clear();
+    ([1, 2, 3, 4, 5, 6] as MatrixBusId[]).forEach((mId) => {
+      const sumGain = ctx.createGain();
+      sumGain.gain.value = 1.0;
+
+      const hpf1 = ctx.createBiquadFilter();
+      hpf1.type = 'highpass';
+      hpf1.frequency.value = 30;
+      const hpf2 = ctx.createBiquadFilter();
+      hpf2.type = 'highpass';
+      hpf2.frequency.value = 30;
+
+      const lpf1 = ctx.createBiquadFilter();
+      lpf1.type = 'lowpass';
+      lpf1.frequency.value = 20000;
+      const lpf2 = ctx.createBiquadFilter();
+      lpf2.type = 'lowpass';
+      lpf2.frequency.value = 20000;
+
+      const eqLow = ctx.createBiquadFilter();
+      eqLow.type = 'lowshelf';
+      eqLow.frequency.value = 85;
+      eqLow.gain.value = 0;
+
+      const eqMid = ctx.createBiquadFilter();
+      eqMid.type = 'peaking';
+      eqMid.frequency.value = 850;
+      eqMid.Q.value = 1.2;
+      eqMid.gain.value = 0;
+
+      const eqHigh = ctx.createBiquadFilter();
+      eqHigh.type = 'highshelf';
+      eqHigh.frequency.value = 6500;
+      eqHigh.gain.value = 0;
+
+      const delay = ctx.createDelay(0.25);
+      delay.delayTime.value = 0;
+
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -1.5;
+      limiter.ratio.value = 20;
+      limiter.knee.value = 2;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.08;
+
+      const outGain = ctx.createGain();
+      outGain.gain.value = 1.0;
+
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.72;
+
+      sumGain.connect(hpf1);
+      hpf1.connect(hpf2);
+      hpf2.connect(lpf1);
+      lpf1.connect(lpf2);
+      lpf2.connect(eqLow);
+      eqLow.connect(eqMid);
+      eqMid.connect(eqHigh);
+      eqHigh.connect(delay);
+      delay.connect(limiter);
+      limiter.connect(outGain);
+      outGain.connect(analyser);
+
+      this.matrixChains.set(mId, {
+        id: mId,
+        sumGain,
+        hpf1,
+        hpf2,
+        lpf1,
+        lpf2,
+        eqLow,
+        eqMid,
+        eqHigh,
+        delay,
+        limiter,
+        outGain,
+        analyser,
+        fftData: new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount)),
+        taps: new Map(),
+        routeSig: '',
+      });
+    });
+    this.mtx1Analyser = this.matrixChains.get(1)?.analyser ?? null;
 
     this.masterBusGain.connect(this.masterPreAnalyser);
     this.masterBusGain.connect(this.masterHpf);
@@ -386,7 +483,6 @@ export class MixerAudioEngine {
     this.defaultOutGain.gain.value = this.defaultDestinationMuted ? 0 : 1;
     this.masterAnalyser.connect(this.defaultOutGain);
     this.defaultOutGain.connect(ctx.destination);
-    this.masterAnalyser.connect(this.mtx1BusGain);
 
     this.masterSplitter = ctx.createChannelSplitter(2);
     this.masterAnalyserL = ctx.createAnalyser();
@@ -739,6 +835,9 @@ export class MixerAudioEngine {
 
     this.syncDynamicFxRouting(ctxParams.fxRack);
     this.updateAllChannels(channels, ctxParams);
+    if (ctxParams.matrixMr32) {
+      this.updateMatrixMr32(ctxParams.matrixMr32, channels, ctxParams.licenseActivated);
+    }
     return ctx;
   }
 
@@ -1182,9 +1281,6 @@ export class MixerAudioEngine {
         0.02,
       );
     }
-    if (this.mtx1Lpf) {
-      this.mtx1Lpf.frequency.setTargetAtTime(Math.max(40, Math.min(300, geq.subAlign.lpfHz || 110)), now, 0.02);
-    }
     const bands = geq.abSlot === 'B' ? geq.bandsB : geq.bandsA;
     this.masterGeqFilters.forEach((gf, i) => {
       const gVal = geq.active && licenseActivated ? bands[i] || 0 : 0;
@@ -1213,7 +1309,6 @@ export class MixerAudioEngine {
     const mon1Ch = channels.find((c) => c.id === 45);
     const mon2Ch = channels.find((c) => c.id === 46);
     const iem1Ch = channels.find((c) => c.id === 47);
-    const mtx1Ch = channels.find((c) => c.id === 59);
     if (this.mon1BusGain) {
       this.mon1BusGain.gain.setTargetAtTime(mon1Ch && !mon1Ch.mute ? faderPctToLinearGain(mon1Ch.fader) : 0, now, 0.015);
     }
@@ -1223,15 +1318,176 @@ export class MixerAudioEngine {
     if (this.iem1BusGain) {
       this.iem1BusGain.gain.setTargetAtTime(iem1Ch && !iem1Ch.mute ? faderPctToLinearGain(iem1Ch.fader) : 0, now, 0.015);
     }
-    if (this.mtx1BusGain) {
-      const subPol = geq.subAlign.polInvert ? -1 : 1;
-      const mtxGain = mtx1Ch && !mtx1Ch.mute ? faderPctToLinearGain(mtx1Ch.fader) * subPol : 0;
-      this.mtx1BusGain.gain.setTargetAtTime(mtxGain, now, 0.015);
-    }
     this.updateMasterGeq(geq, licenseActivated);
     if (proQBands) {
       this.updateMasterRoomEq(proQBands, Boolean(roomEqActive), licenseActivated);
     }
+  }
+
+  private resolveMatrixSourceNodes(
+    sourceId: string,
+    tap: 'PRE' | 'POST',
+    channels: MixerChannel[],
+  ): AudioNode[] {
+    if (sourceId === 'MAIN_LR' || sourceId === 'MAIN_MONO') {
+      const node = tap === 'PRE' ? this.masterBusGain : this.masterAnalyser;
+      return node ? [node] : [];
+    }
+    if (sourceId === 'AUX1') return this.mon1BusGain ? [this.mon1BusGain] : [];
+    if (sourceId === 'AUX2') return this.mon2BusGain ? [this.mon2BusGain] : [];
+    if (sourceId === 'AUX3' || sourceId === 'AUX4' || sourceId === 'AUX5' || sourceId === 'AUX6') {
+      return this.iem1BusGain ? [this.iem1BusGain] : [];
+    }
+    const fxMatch = /^FX([1-4])$/.exec(sourceId);
+    if (fxMatch) {
+      const chId = 32 + Number(fxMatch[1]);
+      const d = this.chains.get(chId);
+      return d ? [tap === 'PRE' ? d.trimGain : d.faderGain] : [];
+    }
+    const chMatch = /^CH(\d{2})$/.exec(sourceId);
+    if (chMatch) {
+      const chId = Number(chMatch[1]);
+      const d = this.chains.get(chId);
+      return d ? [tap === 'PRE' ? d.trimGain : d.faderGain] : [];
+    }
+    const busMatch = /^BUS([1-8])$/.exec(sourceId);
+    if (busMatch) {
+      const grpIdx = Number(busMatch[1]) - 1;
+      const nodes: AudioNode[] = [];
+      for (let i = 0; i < channels.length; i++) {
+        const ch = channels[i];
+        if (ch.kind === 'input' && ch.grpIdx === grpIdx) {
+          const d = this.chains.get(ch.id);
+          if (d) nodes.push(tap === 'PRE' ? d.trimGain : d.faderGain);
+        }
+      }
+      return nodes;
+    }
+    return [];
+  }
+
+  updateMatrixMr32(matrixState: MatrixMr32State, channels: MixerChannel[], licenseActivated = true) {
+    if (!this.ctx || this.matrixChains.size === 0) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const anySolo = ([1, 2, 3, 4, 5, 6] as MatrixBusId[]).some((id) => matrixState.buses[id]?.solo);
+
+    ([1, 2, 3, 4, 5, 6] as MatrixBusId[]).forEach((mId) => {
+      const chain = this.matrixChains.get(mId);
+      const bus = matrixState.buses[mId];
+      if (!chain || !bus) return;
+
+      // 1. Update dynamic crosspoint topology only when active routes / tap modes change
+      const activeEntries = Object.entries(bus.crosspoints).filter(([, xp]) => xp.on);
+      const sigParts: string[] = [];
+      for (const [srcId, xp] of activeEntries) {
+        const srcNodes = this.resolveMatrixSourceNodes(srcId, xp.tap, channels);
+        sigParts.push(`${srcId}:${xp.tap}:${srcNodes.length}`);
+      }
+      sigParts.sort();
+      const nextSig = sigParts.join('|');
+
+      if (chain.routeSig !== nextSig) {
+        chain.routeSig = nextSig;
+        chain.taps.forEach((entry) => {
+          entry.gains.forEach((g, idx) => {
+            const src = entry.srcNodes[idx];
+            try {
+              src?.disconnect(g);
+            } catch {
+              // ignore
+            }
+            try {
+              g.disconnect();
+            } catch {
+              // ignore
+            }
+          });
+        });
+        chain.taps.clear();
+
+        for (const [srcId, xp] of activeEntries) {
+          const srcNodes = this.resolveMatrixSourceNodes(srcId, xp.tap, channels);
+          if (srcNodes.length === 0) continue;
+          const gains: GainNode[] = [];
+          srcNodes.forEach((src) => {
+            const g = ctx.createGain();
+            g.gain.value = 0;
+            src.connect(g);
+            g.connect(chain.sumGain);
+            gains.push(g);
+          });
+          chain.taps.set(srcId, { gains, srcNodes });
+        }
+      }
+
+      // 2. Smoothly update crosspoint gains & polarities
+      for (const [srcId, xp] of activeEntries) {
+        const entry = chain.taps.get(srcId);
+        if (!entry) continue;
+        const pol = xp.polarity ? -1 : 1;
+        const normScale = entry.gains.length > 1 ? 1 / Math.sqrt(entry.gains.length) : 1;
+        const targetGain = faderPctToLinearGain(xp.levelPct) * pol * normScale;
+        entry.gains.forEach((g) => {
+          g.gain.setTargetAtTime(targetGain, now, 0.015);
+        });
+      }
+
+      // 3. Update HPF / LPF (12 or 24 dB/oct Butterworth cascade)
+      const hpfHz = bus.hpfOn ? Math.max(18, Math.min(500, bus.hpfFreq)) : 15;
+      chain.hpf1.frequency.setTargetAtTime(hpfHz, now, 0.02);
+      chain.hpf2.frequency.setTargetAtTime(bus.hpfOn && bus.hpfSlope === 24 ? hpfHz : 15, now, 0.02);
+
+      const lpfHz = bus.lpfOn ? Math.max(60, Math.min(20000, bus.lpfFreq)) : 20000;
+      chain.lpf1.frequency.setTargetAtTime(lpfHz, now, 0.02);
+      chain.lpf2.frequency.setTargetAtTime(bus.lpfOn && bus.lpfSlope === 24 ? lpfHz : 20000, now, 0.02);
+
+      // 4. Update 3-band EQ
+      const eqActive = bus.eqOn && licenseActivated;
+      chain.eqLow.frequency.setTargetAtTime(Math.max(25, Math.min(400, bus.eqBands.low.freq)), now, 0.02);
+      chain.eqLow.gain.setTargetAtTime(eqActive ? bus.eqBands.low.gain : 0, now, 0.02);
+      chain.eqMid.frequency.setTargetAtTime(Math.max(120, Math.min(6000, bus.eqBands.mid.freq)), now, 0.02);
+      chain.eqMid.Q.setTargetAtTime(Math.max(0.3, Math.min(6, bus.eqBands.mid.q)), now, 0.02);
+      chain.eqMid.gain.setTargetAtTime(eqActive ? bus.eqBands.mid.gain : 0, now, 0.02);
+      chain.eqHigh.frequency.setTargetAtTime(Math.max(1500, Math.min(18000, bus.eqBands.high.freq)), now, 0.02);
+      chain.eqHigh.gain.setTargetAtTime(eqActive ? bus.eqBands.high.gain : 0, now, 0.02);
+
+      // 5. Update acoustic time-alignment delay (0 - 150 ms)
+      const delaySec = Math.max(0, Math.min(0.24, (bus.delayMs || 0) / 1000));
+      chain.delay.delayTime.setTargetAtTime(delaySec, now, 0.02);
+
+      // 6. Update safety limiter
+      chain.limiter.threshold.setTargetAtTime(bus.limiterOn ? Math.max(-24, Math.min(0, bus.limiterThrDb)) : 0, now, 0.02);
+      chain.limiter.ratio.setTargetAtTime(bus.limiterOn ? 20 : 1, now, 0.02);
+
+      // 7. Output gain (fader, mute, solo, polarity)
+      const audible = !bus.mute && (!anySolo || bus.solo);
+      const outLin = audible ? faderPctToLinearGain(bus.faderPct) * (bus.polarity ? -1 : 1) : 0;
+      chain.outGain.gain.setTargetAtTime(outLin, now, 0.015);
+    });
+  }
+
+  getMatrixTelemetry(): { levels: number[]; grs: number[] } {
+    const levels: number[] = [];
+    const grs: number[] = [];
+    const running = this.isAudioRunning && Boolean(this.ctx);
+    ([1, 2, 3, 4, 5, 6] as MatrixBusId[]).forEach((mId) => {
+      const chain = this.matrixChains.get(mId);
+      if (!running || !chain) {
+        levels.push(4);
+        grs.push(0);
+        return;
+      }
+      chain.analyser.getByteFrequencyData(chain.fftData);
+      let sum = 0;
+      for (let i = 0; i < 32; i++) sum += chain.fftData[i];
+      const lvl = Math.min(100, Math.max(4, (sum / 32 / 255) * 145));
+      const red = Math.abs(chain.limiter.reduction || 0);
+      const gr = Math.min(100, (red / 12) * 100);
+      levels.push(lvl);
+      grs.push(gr);
+    });
+    return { levels, grs };
   }
 
   updateAllChannels(
@@ -1576,6 +1832,8 @@ export class MixerAudioEngine {
     }
     this.ctx = null;
     this.chains.clear();
+    this.matrixChains.clear();
+    this.mtx1Analyser = null;
     this.masterProQFilters = [];
     this.fxRouteSignature = '';
     this.masterWorklet = null;

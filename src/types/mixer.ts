@@ -28,6 +28,18 @@ export type LcdPageId =
 
 export type SetupSubTab = 'connect' | 'channels' | 'scenes';
 
+export type LcdThemeId = 'obsidian' | 'navy' | 'slate' | 'amber' | 'emerald' | 'daylight';
+export type LcdContrastLevel = 'normal' | 'high' | 'bright';
+
+export interface LcdThemePreset {
+  id: LcdThemeId;
+  label: string;
+  shortLabel: string;
+  desc: string;
+  swatchClass: string;
+  isLight?: boolean;
+}
+
 export type StripIconKey =
   | 'auto'
   | 'drums'

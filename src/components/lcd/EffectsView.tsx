@@ -39,7 +39,6 @@ import {
   resolveX32PluginDef,
 } from '../../utils/dspMath';
 import { RotaryKnob } from '../Knob';
-import { LcdLockedOverlay } from '../LcdLockedOverlay';
 import { MeterTickPayload } from './MetersHomeView';
 
 interface EffectsViewProps {
@@ -57,6 +56,11 @@ interface EffectsViewProps {
     slot: FxSlotId,
     patch: Partial<FxSlotState> | ((prev: FxSlotState) => Partial<FxSlotState>),
   ) => void;
+  sendsOnFaderIdx?: number | null;
+  onToggleSof?: (idx: number) => void;
+  onUpdateChannelSend?: (chId: number, slotIdx: number, pct: number) => void;
+  onToggleFxReturnMute?: (fxChId: number) => void;
+  onChangeFxReturnFader?: (fxChId: number, pct: number) => void;
   onSelectVocalPreset: (preset: 'pop' | 'bolero' | 'live') => void;
   onToggleVocalStage: (id: number) => void;
   onApplyVocalChain: (chId: number) => void;
@@ -159,6 +163,11 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   onSelectSlot,
   onToggleSlotPower,
   onUpdateSlot,
+  sendsOnFaderIdx = null,
+  onToggleSof,
+  onUpdateChannelSend,
+  onToggleFxReturnMute,
+  onChangeFxReturnFader,
   onSelectVocalPreset,
   onToggleVocalStage,
   onApplyVocalChain,
@@ -190,20 +199,27 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
       for (let i = 0; i < 8; i++) {
         const slotIdx = (i + 1) as FxSlotId;
         const slotObj = rack.slots[slotIdx];
-        const mappedChId =
-          slotIdx <= 4
-            ? 32 + slotIdx
-            : slotObj?.routeMode === 'INSERT_CH' && slotObj.insertTargetChId
+        let inPct = 6;
+        let outPct = 6;
+
+        if (slotIdx <= 4) {
+          const sendIn = info.fxInLevels?.[slotIdx as 1 | 2 | 3 | 4] ?? 6;
+          const retOut = info.chLevels.get(32 + slotIdx) ?? 6;
+          inPct = Math.max(6, Math.round(sendIn));
+          outPct = slotObj?.power ? Math.max(6, Math.round(retOut)) : 6;
+        } else {
+          const mappedChId =
+            slotObj?.routeMode === 'INSERT_CH' && slotObj.insertTargetChId
               ? slotObj.insertTargetChId
               : MASTER_CH_ID;
-        const baseLvl = info.chLevels.get(mappedChId) ?? info.masterLevelPct ?? 12;
-        const lvl = !slotObj?.power
-          ? 6
-          : slotIdx <= 4
-            ? baseLvl
+          const baseLvl = info.chLevels.get(mappedChId) ?? info.masterLevelPct ?? 12;
+          const lvl = !slotObj?.power
+            ? 6
             : Math.max(8, Math.round(baseLvl * (0.85 + (i - 4) * 0.03)));
-        const inPct = Math.max(6, Math.round(lvl * 0.9));
-        const outPct = Math.max(6, Math.round(lvl));
+          inPct = Math.max(6, Math.round(lvl * 0.9));
+          outPct = Math.max(6, Math.round(lvl));
+        }
+
         const m = meterRefs.current[slotIdx];
         if (m?.inEl && lastIn[i] !== inPct) {
           lastIn[i] = inPct;
@@ -283,7 +299,7 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   };
 
   const updateSlotEcho = (slotId: FxSlotId, patch: Partial<EchoParams>) => {
-    if (!licenseActivated) {
+    if (slotId >= 5 && !licenseActivated) {
       onOpenLicenseModal();
       return;
     }
@@ -302,7 +318,7 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   };
 
   const updatePluginParam = (slotId: FxSlotId, paramKey: string, val: number) => {
-    if (!licenseActivated) {
+    if (slotId >= 5 && !licenseActivated) {
       onOpenLicenseModal();
       return;
     }
@@ -438,12 +454,19 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   return (
     <div className="relative flex-1 min-h-0 flex flex-col gap-1.5 overflow-y-auto pr-0.5">
       {!licenseActivated && (
-        <LcdLockedOverlay
-          title="X32 Compact Plugin Rack FX1–FX8, Xtec EQ1 & 9 Mode Pro"
-          subtitle="Bộ 23 plugin Mixer X32 Compact (FX1–FX8), 9 chế độ Echo/Reverb Pro, Dual Xtec EQ1 và Chuỗi Vocal 11 tầng yêu cầu kích hoạt Key Offline."
-          serial={licenseSerial}
-          onUnlockClick={onOpenLicenseModal}
-        />
+        <div className="flex flex-wrap items-center justify-between gap-1.5 bg-amber-950/35 border border-amber-500/45 rounded px-2 py-1 shrink-0">
+          <div className="flex items-center gap-1.5 text-[7.5px] text-amber-200">
+            <span className="font-extrabold text-amber-300">FX1–FX4 Send/Return đang hoạt động trực tiếp</span>
+            <span className="text-slate-300 hidden sm:inline">· Serial {licenseSerial} · Nhập Key để mở 23 Plugin, 9 Mode Pro, Xtec &amp; FX5–FX8.</span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenLicenseModal}
+            className="hw-btn active-orange px-2 py-0.5 rounded text-[7px] font-extrabold shrink-0"
+          >
+            🔑 Nhập Key Pro
+          </button>
+        </div>
       )}
 
       {/* Top 8-Slot X32 Compact FX Rack (FX1-FX4 Send/Ret + FX5-FX8 Insert) + XTEC Card */}
@@ -1092,6 +1115,161 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Live FX1-FX4 Send & Return Mixer Strip */}
+            {typeof activeSlot === 'number' &&
+              activeSlot <= 4 &&
+              (() => {
+                const sendBusIdx = activeSlot - 1;
+                const fxRetCh = channels.find((c) => c.id === 32 + activeSlot);
+                const selInputCh =
+                  channels.find((c) => c.id === selectedChId && c.kind === 'input') ||
+                  channels.find((c) => c.id === 8) ||
+                  channels[0];
+                const selSendPct = selInputCh?.sends?.[sendBusIdx] ?? selInputCh?.fxSend ?? 0;
+                const isSofActive = sendsOnFaderIdx === sendBusIdx;
+                const quickSendIds = Array.from(
+                  new Set([selInputCh?.id ?? 8, 8, 9, 10, 11, 2].filter((id) => id >= 1 && id <= 32)),
+                ).slice(0, 6);
+
+                return (
+                  <div className="bg-[#060b14] border border-sky-500/35 rounded p-1.5 flex flex-col gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[7.5px] font-extrabold text-sky-300 uppercase">
+                          Send → FX{activeSlot} → Return
+                        </span>
+                        {selInputCh && onUpdateChannelSend && (
+                          <div className="flex items-center gap-1 bg-black/50 border border-slate-800 rounded px-1.5 py-0.5">
+                            <span className="text-[7px] font-bold text-amber-300">
+                              {selInputCh.code} ({selInputCh.name}):
+                            </span>
+                            <input
+                              type="range"
+                              aria-label={`Send ${selInputCh.code} sang FX${activeSlot}`}
+                              min={0}
+                              max={100}
+                              step={1}
+                              value={Math.round(selSendPct)}
+                              onChange={(e) =>
+                                onUpdateChannelSend(selInputCh.id, sendBusIdx, Number(e.target.value))
+                              }
+                              className="w-20 h-1.5 accent-purple-400 cursor-pointer"
+                            />
+                            <span className="text-[7px] font-mono-tech font-bold text-purple-300 w-7 text-right">
+                              {Math.round(selSendPct)}%
+                            </span>
+                            {[0, 35, 65].map((presetPct) => (
+                              <button
+                                key={presetPct}
+                                type="button"
+                                onClick={() =>
+                                  onUpdateChannelSend(selInputCh.id, sendBusIdx, presetPct)
+                                }
+                                className="hw-btn px-1 py-0.2 rounded text-[6.5px] font-bold text-slate-300"
+                              >
+                                {presetPct}%
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {fxRetCh && onChangeFxReturnFader && (
+                          <div className="flex items-center gap-1 bg-black/50 border border-slate-800 rounded px-1.5 py-0.5">
+                            <span className="text-[7px] font-bold text-emerald-300">
+                              RET FX{activeSlot}:
+                            </span>
+                            <input
+                              type="range"
+                              aria-label={`Return Fader FX${activeSlot}`}
+                              min={0}
+                              max={100}
+                              step={1}
+                              value={Math.round(fxRetCh.fader)}
+                              onChange={(e) =>
+                                onChangeFxReturnFader(fxRetCh.id, Number(e.target.value))
+                              }
+                              className="w-20 h-1.5 accent-emerald-400 cursor-pointer"
+                            />
+                            <span className="text-[7px] font-mono-tech font-bold text-emerald-300 w-7 text-right">
+                              {Math.round(fxRetCh.fader)}%
+                            </span>
+                            {onToggleFxReturnMute && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleFxReturnMute(fxRetCh.id)}
+                                aria-pressed={fxRetCh.mute}
+                                className={`hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold ${
+                                  fxRetCh.mute ? 'active-red' : 'text-slate-300'
+                                }`}
+                              >
+                                {fxRetCh.mute ? 'MUTED' : 'ON'}
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {onToggleSof && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleSof(sendBusIdx)}
+                            aria-pressed={isSofActive}
+                            title="Biến 32 fader bên dưới thành cần gạt Send sang FX này"
+                            className={`hw-btn px-2 py-0.5 rounded text-[7px] font-extrabold ${
+                              isSofActive ? 'active-orange' : 'text-sky-300'
+                            }`}
+                          >
+                            {isSofActive ? `SOF FX${activeSlot} ON` : `SOF FX${activeSlot}`}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {onUpdateChannelSend && (
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
+                        {quickSendIds.map((chId) => {
+                          const ch = channels.find((x) => x.id === chId);
+                          if (!ch) return null;
+                          const val = Math.round(ch.sends?.[sendBusIdx] ?? ch.fxSend ?? 0);
+                          return (
+                            <label
+                              key={ch.id}
+                              className={`rounded border px-1.5 py-0.5 flex flex-col gap-0.5 ${
+                                ch.id === selectedChId
+                                  ? 'bg-purple-950/35 border-purple-400/60'
+                                  : 'bg-[#04070d] border-slate-800'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between text-[6.5px]">
+                                <span className="font-bold text-slate-200 truncate">
+                                  {ch.code} {ch.name}
+                                </span>
+                                <span className="font-mono-tech font-bold text-purple-300 ml-1">
+                                  {val}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                aria-label={`Gửi ${ch.code} sang FX${activeSlot}`}
+                                min={0}
+                                max={100}
+                                step={1}
+                                value={val}
+                                onChange={(e) =>
+                                  onUpdateChannelSend(ch.id, sendBusIdx, Number(e.target.value))
+                                }
+                                className="w-full h-1 accent-purple-400 cursor-pointer"
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
             {/* Main Hardware Interior: SVG Visualizer + 6 Dedicated Plugin Rotary Knobs */}
             <div className="grid grid-cols-1 md:grid-cols-[200px_1fr] gap-2 items-center border-b border-white/10 pb-1.5">

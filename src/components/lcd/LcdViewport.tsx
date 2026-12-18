@@ -4,6 +4,8 @@ import {
   AiChatMessage,
   AiConsoleAction,
   AiConsoleSnapshot,
+  AiNetworkPermissions,
+  AiNetworkTelemetry,
   AiThinkingLevel,
   BankLayerId,
   ChannelStripPresetId,
@@ -66,6 +68,8 @@ interface LcdViewportProps {
   activeEqBand: EqBandKey;
   proQBands: ProQBand[];
   selectedProQIdx: number;
+  roomEqActive?: boolean;
+  onToggleRoomEq?: () => void;
   geq: GeqState;
   xtec: XtecState;
   fxRack: FxRackState;
@@ -240,8 +244,14 @@ interface LcdViewportProps {
   aiThinkingLevel: AiThinkingLevel;
   aiAutoApply: boolean;
   aiCanUndo: boolean;
+  aiPermissions: AiNetworkPermissions;
+  aiNetworkStatus: AiNetworkTelemetry;
   onChangeAiThinkingLevel: (level: AiThinkingLevel) => void;
   onChangeAiAutoApply: (val: boolean) => void;
+  onToggleAiPermission: (key: keyof AiNetworkPermissions) => void;
+  onGrantAllAiNetworkPerms: () => void;
+  onRefreshAiNetwork: () => void;
+  onSyncAllOsc: () => void;
   onSendAiPrompt: (prompt: string) => void;
   onApplyLocalAiMacro: (profile: string) => void;
   onApplyAiActions: (msgId: string, actions: AiConsoleAction[]) => void;
@@ -435,6 +445,8 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onUpdateChannel={props.onUpdateChannel}
             geqBands={geq.abSlot === 'B' ? geq.bandsB : geq.bandsA}
             geqActive={geq.active}
+            roomEqActive={props.roomEqActive}
+            onToggleRoomEq={props.onToggleRoomEq}
             onSelectGeqBand={(idx) => props.onUpdateGeq((p) => ({ ...p, selectedBand: idx }))}
             registerTick={props.registerTick}
           />
@@ -697,8 +709,14 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             thinkingLevel={props.aiThinkingLevel}
             autoApply={props.aiAutoApply}
             canUndoAi={props.aiCanUndo}
+            aiPermissions={props.aiPermissions}
+            networkStatus={props.aiNetworkStatus}
             onChangeThinkingLevel={props.onChangeAiThinkingLevel}
             onChangeAutoApply={props.onChangeAiAutoApply}
+            onToggleAiPermission={props.onToggleAiPermission}
+            onGrantAllAiNetworkPerms={props.onGrantAllAiNetworkPerms}
+            onRefreshNetwork={props.onRefreshAiNetwork}
+            onSyncAllOsc={props.onSyncAllOsc}
             onSendPrompt={props.onSendAiPrompt}
             onApplyLocalMacro={props.onApplyLocalAiMacro}
             onApplyActions={props.onApplyAiActions}

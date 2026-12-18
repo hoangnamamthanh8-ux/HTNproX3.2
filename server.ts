@@ -1,6 +1,7 @@
 import dgram from 'dgram';
 import express from 'express';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { runMixerAiAgent } from './server/aiAgent.ts';
@@ -25,16 +26,49 @@ function buildOscXinfoPacket(): Buffer {
   return Buffer.from([0x2f, 0x78, 0x69, 0x6e, 0x66, 0x6f, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00]);
 }
 
+function getLocalIpv4Interfaces(): { name: string; address: string; subnetPrefix: string }[] {
+  const result: { name: string; address: string; subnetPrefix: string }[] = [];
+  const ifaces = os.networkInterfaces();
+  for (const [name, entries] of Object.entries(ifaces)) {
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (entry.family === 'IPv4' && !entry.internal && entry.address) {
+        const parts = entry.address.split('.');
+        result.push({
+          name,
+          address: entry.address,
+          subnetPrefix: parts.length === 4 ? `${parts[0]}.${parts[1]}.${parts[2]}` : entry.address,
+        });
+      }
+    }
+  }
+  return result.slice(0, 8);
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '512kb' }));
 
   app.get('/api/health', (_req, res) => {
+    const localInterfaces = getLocalIpv4Interfaces();
     res.json({
       ok: true,
       hasGeminiKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
       oscUdpReady: true,
+      localInterfaces,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/network/status', (_req, res) => {
+    const localInterfaces = getLocalIpv4Interfaces();
+    res.json({
+      ok: true,
+      online: localInterfaces.length > 0,
+      hasGeminiKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      oscUdpReady: true,
+      localInterfaces,
       timestamp: new Date().toISOString(),
     });
   });
@@ -185,11 +219,22 @@ async function startServer() {
           text: item.text.slice(0, 1500),
         }));
 
+      const rawPerms =
+        body.permissions && typeof body.permissions === 'object'
+          ? (body.permissions as Record<string, unknown>)
+          : {};
+      const permissions = {
+        allowConsoleDirectWrite: rawPerms.allowConsoleDirectWrite !== false,
+        allowOscLanWifiBridge: rawPerms.allowOscLanWifiBridge !== false,
+        allowWebSearchGrounding: rawPerms.allowWebSearchGrounding !== false,
+      };
+
       const result = await runMixerAiAgent({
         prompt,
         thinkingLevel,
         snapshot,
         history,
+        permissions,
       });
 
       res.json(result);

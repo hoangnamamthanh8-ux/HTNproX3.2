@@ -30,8 +30,14 @@ import {
   evaluateGateEnvelope,
   computeDelayMsFromBpm,
   getBpmDivisionMultiplier,
+  resolveFxSlotCategory,
+  computeDelaySlotDspParams,
+  computeModulationSlotDspParams,
+  resolveInsertSlotsForTarget,
+  extractMasterProQFilterSpecs,
 } from './dspMath';
-import { createInitialChannels } from '../data/consolePresets';
+import { createInitialChannels, createInitialProQBands } from '../data/consolePresets';
+import { buildOscSyncPacketsForChannels } from './aiConsoleAgent';
 
 test('fader calibration maps 0%, 82% (0dB unity), and 100% (+10dB) cleanly', () => {
   assert.equal(faderPctToLinearGain(0), 0);
@@ -746,5 +752,111 @@ test('computeDelayMsFromBpm handles musical divisions and clamps within [40, 100
   assert.equal(clamped.bpmSync, true);
   assert.equal(clamped.delayMs, 250);
 });
+
+test('resolveFxSlotCategory maps X32 plugins and legacy names accurately', () => {
+  assert.equal(resolveFxSlotCategory(X32_PLUGIN_CATALOG, 'X32 Hall Reverb'), 'REVERB');
+  assert.equal(resolveFxSlotCategory(X32_PLUGIN_CATALOG, 'X32 Stereo Delay'), 'DELAY');
+  assert.equal(resolveFxSlotCategory(X32_PLUGIN_CATALOG, 'X32 Stereo Chorus'), 'MODULATION');
+  assert.equal(resolveFxSlotCategory(X32_PLUGIN_CATALOG, 'X32 Ultimo Comp'), 'DYNAMICS');
+  assert.equal(resolveFxSlotCategory(X32_PLUGIN_CATALOG, 'X32 Stereo Exciter'), 'EQ_ENHANCER');
+  assert.equal(resolveFxSlotCategory(X32_PLUGIN_CATALOG, 'XR12 Stereo Tape Echo'), 'DELAY');
+});
+
+test('computeDelaySlotDspParams and computeModulationSlotDspParams derive real stereo Web Audio parameters', () => {
+  const rack = createInitialFxRackState();
+  const dly = computeDelaySlotDspParams(rack.slots[3], 120);
+  assert.ok(dly.delayLSec >= 0.2 && dly.delayLSec <= 0.3);
+  assert.ok(dly.delayRSec > dly.delayLSec * 0.9);
+  assert.ok(dly.feedbackL > 0.3 && dly.wetGain > 0.3);
+
+  const mod = computeModulationSlotDspParams(rack.slots[4]);
+  assert.ok(mod.rateHz > 0.1 && mod.baseDelaySec > 0.005);
+  assert.ok(mod.depthSec > 0 && mod.wetGain > 0.4);
+  assert.ok(mod.lfoInvertGain < 0); // default 120 deg phase gives opposite stereo polarity
+
+  const bypassedMod = computeModulationSlotDspParams({ ...rack.slots[4], power: false });
+  assert.equal(bypassedMod.wetGain, 0);
+  assert.equal(bypassedMod.depthSec, 0);
+});
+
+test('resolveInsertSlotsForTarget separates CH08 INSERT_CH slots from MASTER L/R inserts', () => {
+  const rack = createInitialFxRackState();
+  // Default rack has FX6 = X32 Ultimo Comp inserted on CH08, FX5/7/8 inserted on Master 63
+  const ch8Inserts = resolveInsertSlotsForTarget(rack, 8, X32_PLUGIN_CATALOG);
+  const masterInserts = resolveInsertSlotsForTarget(rack, 63, X32_PLUGIN_CATALOG);
+  const ch1Inserts = resolveInsertSlotsForTarget(rack, 1, X32_PLUGIN_CATALOG);
+
+  assert.equal(ch8Inserts.length, 1);
+  assert.equal(ch8Inserts[0].slot.insertTargetChId, 8);
+  assert.equal(ch8Inserts[0].pluginDef.name, 'X32 Ultimo Comp');
+
+  assert.ok(masterInserts.some((x) => x.slot.engine === 'X32 Fair Comp'));
+  assert.ok(!masterInserts.some((x) => x.slot.engine === 'X32 Ultimo Comp'));
+  assert.equal(ch1Inserts.length, 0);
+});
+
+test('extractMasterProQFilterSpecs maps 6 bands safely when bypassed or active', () => {
+  const bands = createInitialProQBands();
+  const bypassed = extractMasterProQFilterSpecs(bands, false);
+  assert.equal(bypassed.length, 6);
+  assert.ok(bypassed.every((f) => f.gain === 0));
+
+  const active = extractMasterProQFilterSpecs(bands, true);
+  assert.equal(active[0].type, 'highpass');
+  assert.equal(active[1].type, 'peaking');
+  assert.equal(active[5].type, 'highshelf');
+  assert.ok(Math.abs(active[3].gain) > 5);
+});
+
+test('buildOscSyncPacketsForChannels and network telemetry snapshot format OSC addresses and permissions', () => {
+  const channels = createInitialChannels();
+  const pkts = buildOscSyncPacketsForChannels(channels, [8, 63]);
+  assert.ok(pkts.some((p) => p.address === '/ch/08/mix/fader' && p.value >= 0 && p.value <= 1));
+  assert.ok(pkts.some((p) => p.address === '/ch/08/mix/on'));
+  assert.ok(pkts.some((p) => p.address === '/ch/08/mix/pan' && Math.abs(p.value - 0.5) < 1e-6));
+  assert.ok(pkts.some((p) => p.address === '/main/st/mix/fader'));
+  assert.ok(pkts.some((p) => p.address === '/main/st/mix/on'));
+
+  const snap = buildConsoleSnapshot({
+    channels,
+    selectedChId: 8,
+    activeLcdPage: 'AI_AGENT',
+    bpm: 124,
+    autoFbeActive: false,
+    autoDucking: false,
+    usbAudioActive: false,
+    fxRackState: createInitialFxRackState(),
+    geqState: createInitialGeqState(),
+    xtecState: createInitialXtecState(),
+    muteGroups: [false, false, false, false, false, false],
+    permissions: {
+      autoDirectOnOnline: true,
+      allowConsoleDirectWrite: true,
+      allowOscLanWifiBridge: true,
+      allowWebSearchGrounding: true,
+    },
+    networkStatus: {
+      browserOnline: true,
+      connectionKind: 'wifi',
+      lanOscConnected: true,
+      lanStatus: 'connected',
+      lanIp: '192.168.1.50',
+      lanPort: 10023,
+      lanLatencyMs: 3,
+      wifiOscConnected: false,
+      wifiStatus: 'disconnected',
+      wifiSsid: 'Studio-5G',
+      wifiHost: 'ws://192.168.1.50:8080',
+      wifiLatencyMs: null,
+      localInterfaces: [{ name: 'wlan0', address: '192.168.1.25', subnetPrefix: '192.168.1' }],
+      serverReachable: true,
+      hasGeminiKey: true,
+    },
+  });
+  assert.equal(snap.networkStatus?.browserOnline, true);
+  assert.equal(snap.networkStatus?.lanIp, '192.168.1.50');
+  assert.equal(snap.permissions?.allowOscLanWifiBridge, true);
+});
+
 
 

@@ -478,6 +478,7 @@ export interface FullShowPayload {
   autoFbeActive: boolean;
   autoDucking?: boolean;
   proQBands?: ProQBand[];
+  roomEqActive?: boolean;
   activeBankLayer: BankLayerId;
   selectedChId: number;
   recallScope?: SceneRecallScope;
@@ -498,6 +499,34 @@ export interface FullShowPayload {
 
 export type AiThinkingLevel = 'low' | 'medium' | 'high';
 
+export interface AiNetworkPermissions {
+  autoDirectOnOnline: boolean;
+  allowConsoleDirectWrite: boolean;
+  allowOscLanWifiBridge: boolean;
+  allowWebSearchGrounding: boolean;
+}
+
+export interface AiNetworkTelemetry {
+  browserOnline: boolean;
+  connectionKind: string;
+  effectiveType?: string;
+  downlinkMbps?: number;
+  rttMs?: number;
+  lanOscConnected: boolean;
+  lanStatus: OscLinkStatus;
+  lanIp: string;
+  lanPort: number;
+  lanLatencyMs: number | null;
+  wifiOscConnected: boolean;
+  wifiStatus: OscLinkStatus;
+  wifiSsid: string;
+  wifiHost: string;
+  wifiLatencyMs: number | null;
+  localInterfaces: { name: string; address: string; subnetPrefix: string }[];
+  serverReachable: boolean;
+  hasGeminiKey: boolean;
+}
+
 export type AiConsoleActionType =
   | 'SET_CHANNEL_MIX'
   | 'SET_CHANNEL_DYNAMICS'
@@ -509,7 +538,8 @@ export type AiConsoleActionType =
   | 'CONFIGURE_MASTER_GEQ'
   | 'CONFIGURE_FBE_DUCK'
   | 'CONTROL_MUTE_SCENE'
-  | 'APPLY_SHOW_MACRO';
+  | 'APPLY_SHOW_MACRO'
+  | 'NETWORK_OSC_CONTROL';
 
 export interface AiConsoleAction {
   id: string;
@@ -583,6 +613,8 @@ export interface AiConsoleSnapshot {
     pluginParams?: Record<string, number>;
   }[];
   muteGroups: boolean[];
+  networkStatus?: AiNetworkTelemetry;
+  permissions?: AiNetworkPermissions;
 }
 
 export interface AiChatMessage {

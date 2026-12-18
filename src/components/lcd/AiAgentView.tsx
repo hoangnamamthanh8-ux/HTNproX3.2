@@ -2,19 +2,27 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Check,
+  Globe,
   Mic,
   MicOff,
+  Network,
   Play,
+  RefreshCw,
   RotateCcw,
   Send,
+  ShieldCheck,
   Sliders,
   Trash2,
   Wand2,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import {
   AiChatMessage,
   AiConsoleAction,
   AiConsoleSnapshot,
+  AiNetworkPermissions,
+  AiNetworkTelemetry,
   AiThinkingLevel,
   FxRackState,
   GeqState,
@@ -37,8 +45,14 @@ interface AiAgentViewProps {
   thinkingLevel: AiThinkingLevel;
   autoApply: boolean;
   canUndoAi: boolean;
+  aiPermissions: AiNetworkPermissions;
+  networkStatus: AiNetworkTelemetry;
   onChangeThinkingLevel: (level: AiThinkingLevel) => void;
   onChangeAutoApply: (val: boolean) => void;
+  onToggleAiPermission: (key: keyof AiNetworkPermissions) => void;
+  onGrantAllAiNetworkPerms: () => void;
+  onRefreshNetwork: () => void;
+  onSyncAllOsc: () => void;
   onSendPrompt: (prompt: string) => void;
   onApplyLocalMacro: (profile: string) => void;
   onApplyActions: (msgId: string, actions: AiConsoleAction[]) => void;
@@ -62,28 +76,28 @@ const QUICK_MISSIONS: QuickMission[] = [
     title: 'Cân Karaoke Bolero mượt ấm',
     subtitle: 'Vocal 11-Stage · Vintage Reverb · Rhythm Delay',
     prompt:
-      'Hãy kiểm tra telemetry hiện tại và cân chỉnh toàn diện cấu hình Karaoke Bolero mượt ấm cho CH01 (giọng hát), bật X32 Vintage Reverb trên FX1, X32 Rhythm Delay 260ms trên FX3, Dual Xtec EQ1 ấm mượt và Master GEQ Bolero.',
+      'Hãy kiểm tra telemetry hiện tại và cân chỉnh toàn diện cấu hình Karaoke Bolero mượt ấm cho CH08 (LEAD giọng chính), bật X32 Vintage Reverb trên FX1, X32 Rhythm Delay 260ms trên FX3, Dual Xtec EQ1 ấm mượt và Master GEQ Bolero.',
   },
   {
     id: 'antifb',
     title: 'Chống hú rít FBE & Dọn ù RTA',
     subtitle: 'Phân tích đỉnh cộng hưởng · HPF · Notch hẹp',
     prompt:
-      'Phân tích ngay đỉnh tần số RTA trong telemetry và cấu hình các kênh Vocal/Mic (CH01, CH02, CH08): bật HPF cắt ù trầm, dọn vùng 250-400Hz bị ù nền, bật Auto FBE quét điểm hú và cắt các đỉnh dễ hú trên Master GEQ.',
+      'Phân tích ngay đỉnh tần số RTA trong telemetry và cấu hình các kênh Vocal/Mic (CH08 LEAD, CH09 BGV1, CH13 MC): bật HPF cắt ù trầm, dọn vùng 250-400Hz bị ù nền, bật Auto FBE quét điểm hú và cắt các đỉnh dễ hú trên Master GEQ.',
   },
   {
     id: 'remix',
     title: 'Setup Sân khấu Remix / Live Band',
     subtitle: 'Plate Reverb · 3-Tap Delay · Exciter Punch',
     prompt:
-      'Thiết lập bàn mixer cho Sân khấu Remix / Live sôi động: chỉnh Vocal nổi khối sáng rõ qua Plate Reverb + 3-Tap Delay, kích X32 Stereo Exciter & Sub Punch trên FX7, cân pha Sub Align và nâng lực Kick/Music.',
+      'Thiết lập bàn mixer cho Sân khấu Remix / Live sôi động: chỉnh CH08 LEAD nổi khối sáng rõ qua Plate Reverb + 3-Tap Delay, kích X32 Stereo Exciter & Big Bottom Punch trên FX7, cân pha Sub Align và nâng lực Kick CH01 / Nhạc CH11-12.',
   },
   {
     id: 'mc',
     title: 'Hội nghị / MC phát biểu rõ nét',
     subtitle: 'Speech Clarity · Tight Gate · MC Auto Duck',
     prompt:
-      'Tối ưu cho MC phát biểu hội nghị: chỉnh kênh MC nói cực rõ dải 2.6kHz, giảm vang FX Send xuống thấp tránh dội âm phòng, bật Noise Gate và kích hoạt MC Auto Ducking tự giảm nhạc nền khi có tiếng nói.',
+      'Tối ưu cho MC phát biểu hội nghị: chỉnh kênh CH13 MC nói cực rõ dải 2.6kHz, giảm vang FX Send xuống thấp tránh dội âm phòng, bật Noise Gate và kích hoạt MC Auto Ducking tự giảm nhạc nền CH11-12 khi có tiếng nói.',
   },
   {
     id: 'master',
@@ -98,6 +112,13 @@ const QUICK_MISSIONS: QuickMission[] = [
     subtitle: 'Rà soát toàn bộ 32 kênh · FX1–FX8 · Clipping',
     prompt:
       'Hãy audit toàn bộ trạng thái các kênh đang hoạt động, Gain Stage, Mute/Solo bất thường, HPF bị bỏ quên, cân bằng 8 khe FX1–FX8 và các đỉnh hú RTA hiện tại. Nếu phát hiện điểm chưa tối ưu hãy sửa trực tiếp giúp tôi.',
+  },
+  {
+    id: 'lan_sync',
+    title: 'Dò LAN/Wi-Fi & Đồng bộ Mixer OSC',
+    subtitle: 'Kiểm tra mạng máy tính · Probe X32 · Sync 32CH',
+    prompt:
+      'Hãy kiểm tra trạng thái kết nối mạng Wi-Fi/LAN của máy tính trong networkStatus, dò tìm kết nối OSC tới bàn mixer X32/XR qua địa chỉ IP LAN hiện tại và đồng bộ toàn bộ mức Fader/Mute/Pan từ console lên phần cứng.',
   },
 ];
 
@@ -124,8 +145,14 @@ export const AiAgentView: React.FC<AiAgentViewProps> = ({
   thinkingLevel,
   autoApply,
   canUndoAi,
+  aiPermissions,
+  networkStatus,
   onChangeThinkingLevel,
   onChangeAutoApply,
+  onToggleAiPermission,
+  onGrantAllAiNetworkPerms,
+  onRefreshNetwork,
+  onSyncAllOsc,
   onSendPrompt,
   onApplyLocalMacro,
   onApplyActions,
@@ -318,6 +345,124 @@ export const AiAgentView: React.FC<AiAgentViewProps> = ({
           </div>
         </section>
 
+        {/* Network Connectivity & Direct AI Permissions Panel */}
+        <section className="bg-[#0b111e] border border-slate-800 rounded p-2.5 flex flex-col gap-2 shrink-0">
+          <div className="flex items-center justify-between gap-1.5">
+            <h3 className="text-[11px] font-bold text-slate-100 flex items-center gap-1.5">
+              {networkStatus.browserOnline ? (
+                <Wifi className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+              ) : (
+                <WifiOff className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+              )}
+              <span>Quyền AI qua Wi-Fi / LAN</span>
+            </h3>
+            <button
+              type="button"
+              onClick={onRefreshNetwork}
+              title="Làm mới trạng thái mạng Wi-Fi / LAN & máy chủ AI"
+              className="px-1.5 py-0.5 rounded bg-[#060911] border border-slate-700 hover:border-cyan-500 text-[9px] font-bold text-sky-300 flex items-center gap-1"
+            >
+              <RefreshCw className="w-2.5 h-2.5" aria-hidden="true" />
+              <span>Quét</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1 text-[9px] font-mono-tech">
+            <div className="bg-[#060911] border border-slate-800/80 rounded px-2 py-1">
+              <div className="text-slate-400">Mạng máy tính</div>
+              <div className={`font-bold truncate ${networkStatus.browserOnline ? 'text-emerald-300' : 'text-rose-300'}`}>
+                {networkStatus.browserOnline
+                  ? `ONLINE (${networkStatus.connectionKind.toUpperCase()})`
+                  : 'OFFLINE'}
+              </div>
+            </div>
+            <div className="bg-[#060911] border border-slate-800/80 rounded px-2 py-1">
+              <div className="text-slate-400">Mixer OSC Link</div>
+              <div
+                className={`font-bold truncate ${
+                  networkStatus.lanOscConnected || networkStatus.wifiOscConnected
+                    ? 'text-cyan-300'
+                    : 'text-slate-400'
+                }`}
+              >
+                {networkStatus.lanOscConnected
+                  ? `LAN ${networkStatus.lanIp}`
+                  : networkStatus.wifiOscConnected
+                    ? 'WI-FI WS ON'
+                    : 'Chưa nối OSC'}
+              </div>
+            </div>
+          </div>
+
+          {networkStatus.localInterfaces.length > 0 && (
+            <div className="text-[9px] font-mono-tech text-slate-400 bg-[#060911] border border-slate-800/70 rounded px-2 py-1 truncate">
+              Card mạng: {networkStatus.localInterfaces.map((i) => `${i.name}:${i.address}`).join(' · ')}
+            </div>
+          )}
+
+          <div className="flex flex-col gap-1 text-[9.5px]">
+            {(
+              [
+                ['autoDirectOnOnline', 'Tự cấp quyền trực tiếp khi có Wi-Fi/LAN'],
+                ['allowConsoleDirectWrite', 'Ghi thẳng lệnh DSP / 32CH / FX'],
+                ['allowOscLanWifiBridge', 'Điều khiển & Đồng bộ OSC qua LAN/Wi-Fi'],
+                ['allowWebSearchGrounding', 'Tra cứu thông số thiết bị qua Web'],
+              ] as [keyof AiNetworkPermissions, string][]
+            ).map(([permKey, label]) => {
+              const enabled = aiPermissions[permKey];
+              return (
+                <button
+                  key={permKey}
+                  type="button"
+                  role="switch"
+                  aria-checked={enabled}
+                  onClick={() => onToggleAiPermission(permKey)}
+                  className={`w-full px-2 py-1 rounded border flex items-center justify-between gap-2 text-left transition-colors ${
+                    enabled
+                      ? 'bg-[#0c1a2a] border-emerald-500/45 text-slate-100'
+                      : 'bg-[#060911] border-slate-800 text-slate-400'
+                  }`}
+                >
+                  <span className="truncate font-medium">{label}</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded text-[8.5px] font-extrabold shrink-0 ${
+                      enabled ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {enabled ? 'CẤP QUYỀN' : 'KHÓA'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex gap-1.5">
+            {(!aiPermissions.allowConsoleDirectWrite ||
+              !aiPermissions.allowOscLanWifiBridge ||
+              !aiPermissions.allowWebSearchGrounding ||
+              !autoApply) && (
+              <button
+                type="button"
+                onClick={onGrantAllAiNetworkPerms}
+                className="flex-1 py-1.5 px-2 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[9.5px] font-extrabold flex items-center justify-center gap-1"
+              >
+                <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                <span>Cấp toàn quyền</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onSyncAllOsc}
+              disabled={!aiPermissions.allowOscLanWifiBridge}
+              title="Đẩy toàn bộ trạng thái Fader/Mute/Pan xuống mixer qua LAN/Wi-Fi OSC"
+              className="flex-1 py-1.5 px-2 rounded border border-sky-500/50 bg-[#0d1d2f] hover:bg-[#132942] disabled:opacity-40 text-sky-200 text-[9.5px] font-bold flex items-center justify-center gap-1"
+            >
+              <Network className="w-3 h-3" aria-hidden="true" />
+              <span>Đồng bộ OSC</span>
+            </button>
+          </div>
+        </section>
+
         {/* Agent Execution Controls */}
         <section className="bg-[#0b111e] border border-slate-800 rounded p-2.5 flex flex-col gap-2 shrink-0">
           <div className="flex items-center justify-between gap-2">
@@ -439,14 +584,27 @@ export const AiAgentView: React.FC<AiAgentViewProps> = ({
       {/* RIGHT CONVERSATIONAL AI SOUND ENGINEER WORKSPACE */}
       <div className="flex-1 min-w-0 bg-[#0b111e] border border-slate-800 rounded flex flex-col overflow-hidden">
         {/* Top Workspace Bar */}
-        <header className="px-3 py-2 border-b border-slate-800 bg-[#080d18] flex items-center justify-between gap-4 shrink-0">
+        <header className="px-3 py-2 border-b border-slate-800 bg-[#080d18] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Bot className="w-4 h-4 text-cyan-400 shrink-0" aria-hidden="true" />
             <h2 className="text-[12px] font-bold text-slate-100 truncate">
               Trợ lý Kỹ sư Âm thanh AI
             </h2>
-            <span className="text-[10px] text-slate-400 whitespace-nowrap hidden sm:inline">
-              · Tự động đọc RTA & điều khiển 32CH / 23 X32 FX
+            <span
+              className={`px-1.5 py-0.5 rounded border text-[9px] font-extrabold whitespace-nowrap flex items-center gap-1 ${
+                networkStatus.browserOnline
+                  ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
+                  : 'bg-rose-950/60 border-rose-500/50 text-rose-300'
+              }`}
+            >
+              <Globe className="w-2.5 h-2.5" aria-hidden="true" />
+              <span>
+                {networkStatus.browserOnline
+                  ? autoApply && aiPermissions.allowConsoleDirectWrite
+                    ? 'WI-FI / LAN · TRỰC TIẾP'
+                    : 'WI-FI / LAN ONLINE'
+                  : 'OFFLINE'}
+              </span>
             </span>
           </div>
           <button

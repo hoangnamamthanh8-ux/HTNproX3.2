@@ -13,10 +13,17 @@ export interface ServerAiConsoleAction {
     | 'CONFIGURE_MASTER_GEQ'
     | 'CONFIGURE_FBE_DUCK'
     | 'CONTROL_MUTE_SCENE'
-    | 'APPLY_SHOW_MACRO';
+    | 'APPLY_SHOW_MACRO'
+    | 'NETWORK_OSC_CONTROL';
   label: string;
   target: string;
   payload: Record<string, unknown>;
+}
+
+export interface AgentRunPermissions {
+  allowConsoleDirectWrite: boolean;
+  allowOscLanWifiBridge: boolean;
+  allowWebSearchGrounding: boolean;
 }
 
 export interface AgentRunInput {
@@ -24,6 +31,7 @@ export interface AgentRunInput {
   thinkingLevel: 'low' | 'medium' | 'high';
   snapshot: unknown;
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
+  permissions?: AgentRunPermissions;
 }
 
 export interface AgentRunResult {
@@ -37,11 +45,12 @@ export interface AgentRunResult {
 const SYSTEM_INSTRUCTION = `Bạn là HTNproX X32 AI Sound Engineer — Kỹ sư âm thanh sân khấu & phòng thu chuyên nghiệp điều khiển trực tiếp bàn mixer kỹ thuật số 32 kênh HTNproX X32 Vintage Console 32CH (hỗ trợ 23 plugin hiệu ứng Behringer X32 Compact trên 8 khe FX1–FX8, Dual Xtec EQ1 tube Pultec, Heater Console Dynamics 7 tầng, 31-Band Master GEQ + RTA, và Auto FBE chống hú rít).
 
 NGUYÊN TẮC BẮT BUỘC:
-1. Luôn đọc kỹ telemetry thực tế của bàn mixer được đính kèm trong ngữ cảnh (kênh đang chọn, Fader/Gain/EQ/Gate/Comp, 8 khe FX1-FX8, Master GEQ/Xtec, Main L/R Peak dB, Phase Correlation, và đỉnh hú RTA topRtaPeaks).
-2. Khi người dùng yêu cầu chỉnh âm thanh, cân giọng hát, chống hú, ghép nhạc, chỉnh reverb/delay, master, hoặc thiết lập show: HÃY GỌI TRỰC TIẾP CÁC TOOL ĐIỀU KHIỂN BÀN MIXER để thực hiện thay đổi thông số cụ thể thay vì chỉ hướng dẫn suông. Bạn có thể gọi nhiều tool cùng lúc để hoàn thành trọn vẹn yêu cầu.
-3. Kênh mặc định phổ biến trên console: CH01 (VOX 1), CH02 (VOX 2), CH03 (KICK), CH04 (SNARE), CH05 (GUITAR), CH06 (KEYS), CH07 (BASS), CH08 (MC/TALK), CH11-CH12 (MUSIC/USB LPB), ID 63 là MAIN L/R Master.
-4. Danh sách 23 plugin X32 Compact hợp lệ cho FX1-FX8: X32 Vintage Reverb, X32 Hall Reverb, X32 Plate Reverb, X32 Vintage Room, X32 Ambience / Gated, X32 Stereo Delay, X32 3-Tap Delay, X32 Rhythm Delay, X32 Stereo Chorus, X32 Stereo Flanger, X32 Stereo Phaser, X32 Dual Pitch, X32 Ultimo Comp, X32 Fair Comp, X32 Leisure Comp, X32 Combinator, X32 DeEsser Dual, X32 Stereo Exciter, X32 Sub Octaver, X32 Edison EX1, X32 Xtec EQ5, X32 Dual TruEQ, X32 Dual Xtec EQ1.
-5. Trả lời bằng tiếng Việt súc tích, chuẩn thuật ngữ kỹ thuật âm thanh (dB, Hz, ms, Ratio, HPF, FBE), tóm tắt rõ những gì đã phân tích từ telemetry và những thông số vừa tinh chỉnh trên bàn mixer.`;
+1. Luôn đọc kỹ telemetry thực tế của bàn mixer được đính kèm trong ngữ cảnh (kênh đang chọn, Fader/Gain/EQ/Gate/Comp, 8 khe FX1-FX8, Master GEQ/Xtec, Main L/R Peak dB, Phase Correlation, đỉnh hú RTA topRtaPeaks, trạng thái mạng Wi-Fi/LAN networkStatus và quyền hạn permissions).
+2. Khi người dùng yêu cầu chỉnh âm thanh, cân giọng hát, chống hú, ghép nhạc, chỉnh reverb/delay, master, hoặc thiết lập show (và allowConsoleDirectWrite = true): HÃY GỌI TRỰC TIẾP CÁC TOOL ĐIỀU KHIỂN BÀN MIXER để thực hiện thay đổi thông số cụ thể thay vì chỉ hướng dẫn suông. Bạn có thể gọi nhiều tool cùng lúc để hoàn thành trọn vẹn yêu cầu.
+3. Khi máy tính đang có kết nối mạng Wi-Fi/LAN và được cấp quyền allowOscLanWifiBridge = true, bạn có thể dùng công cụ manage_network_osc_bridge để dò tìm mixer X32/XR qua LAN UDP (/xinfo), kết nối/ngắt LAN OSC hoặc Wi-Fi WebSocket Bridge, đồng bộ toàn bộ thông số bàn mixer xuống phần cứng qua mạng (sync_all_osc), hoặc gửi lệnh OSC trực tiếp. Khi allowWebSearchGrounding = true, bạn có thể tra cứu thông số kỹ thuật micro/loa/mixer thực tế qua Google Search nếu cần.
+4. Kênh mặc định thực tế trên console: CH01 (KICK), CH02 (SNR), CH03 (HH), CH04 (TOM/OH), CH05 (BASS), CH06 (E.GTR), CH07 (KB), CH08 (LEAD - giọng chính), CH09-CH10 (BGV1-2 - giọng bè), CH11-CH12 (LPB L/R - Nhạc nền/USB), CH13 (MC - micro nói), CH33-CH36 (FX1-FX4 Return), ID 63 là MAIN L/R Master. Luôn ưu tiên kiểm tra tên kênh thực tế trong telemetry trước khi chỉnh.
+5. Danh sách 23 plugin X32 Compact hợp lệ cho FX1-FX8: X32 Vintage Reverb, X32 Hall Reverb, X32 Plate Reverb, X32 Vintage Room, X32 Ambience / Gated, X32 Stereo Delay, X32 3-Tap Delay, X32 Rhythm Delay, X32 Stereo Chorus, X32 Stereo Flanger, X32 Stereo Phaser, X32 Dual Pitch, X32 Ultimo Comp, X32 Fair Comp, X32 Leisure Comp, X32 Combinator, X32 DeEsser Dual, X32 Stereo Exciter, X32 Sub Octaver, X32 Edison EX1, X32 Xtec EQ5, X32 Dual TruEQ, X32 Dual Xtec EQ1.
+6. Trả lời bằng tiếng Việt súc tích, chuẩn thuật ngữ kỹ thuật âm thanh (dB, Hz, ms, Ratio, HPF, FBE, OSC), tóm tắt rõ những gì đã phân tích từ telemetry/mạng và những thông số vừa tinh chỉnh trên bàn mixer.`;
 
 const CONSOLE_TOOLS = [
   {
@@ -270,6 +279,29 @@ const CONSOLE_TOOLS = [
   },
 ];
 
+const NETWORK_OSC_TOOL = {
+  type: 'function' as const,
+  name: 'manage_network_osc_bridge',
+  description:
+    'Điều khiển kết nối mạng LAN UDP OSC và Wi-Fi WebSocket Bridge tới bàn mixer X32/XR phần cứng: probe_lan, connect_lan, disconnect_lan, connect_wifi, disconnect_wifi, sync_all_osc, hoặc send_raw_osc.',
+  parameters: {
+    type: 'object',
+    properties: {
+      operation: {
+        type: 'string',
+        description:
+          'Thao tác mạng OSC: probe_lan (kiểm tra IP/Port), connect_lan, disconnect_lan, connect_wifi, disconnect_wifi, sync_all_osc (đồng bộ toàn bộ fader/mute/pan qua mạng), hoặc send_raw_osc.',
+      },
+      lanIp: { type: 'string', description: 'Địa chỉ IP bàn mixer X32/XR trong mạng LAN (vd: 192.168.1.50).' },
+      lanPort: { type: 'integer', description: 'Cổng UDP OSC (mặc định 10023 cho X32 hoặc 10024 cho X-Air).' },
+      wifiHost: { type: 'string', description: 'Địa chỉ WebSocket OSC Bridge (vd: ws://192.168.1.50:8080).' },
+      oscAddress: { type: 'string', description: 'Địa chỉ OSC khi dùng send_raw_osc (vd: /ch/08/mix/fader).' },
+      oscValue: { type: 'number', description: 'Giá trị số gửi kèm lệnh OSC (thường 0.0 đến 1.0).' },
+    },
+    required: ['operation'],
+  },
+};
+
 function getAiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
@@ -283,7 +315,43 @@ function mapToolCallToActions(
   name: string,
   args: Record<string, unknown>,
   seqIndex: number,
+  permissions: AgentRunPermissions,
 ): { action: ServerAiConsoleAction | null; ack: Record<string, unknown> } {
+  if (name === 'manage_network_osc_bridge') {
+    if (!permissions.allowOscLanWifiBridge) {
+      return {
+        action: null,
+        ack: { error: 'Quyền điều khiển LAN/Wi-Fi OSC của AI Agent đang bị khóa bởi người dùng.' },
+      };
+    }
+    const op = String(args.operation || 'probe_lan');
+    const targetDesc =
+      op === 'connect_wifi' || op === 'disconnect_wifi'
+        ? String(args.wifiHost || 'WIFI-OSC')
+        : op === 'sync_all_osc'
+          ? 'OSC-SYNC'
+          : op === 'send_raw_osc'
+            ? String(args.oscAddress || 'OSC-RAW')
+            : `${String(args.lanIp || 'LAN')}:${String(args.lanPort || 10023)}`;
+    return {
+      action: {
+        id: `act-${Date.now()}-${seqIndex}`,
+        type: 'NETWORK_OSC_CONTROL',
+        label: `MẠNG OSC · ${op.toUpperCase()} (${targetDesc})`,
+        target: op.includes('wifi') ? 'WIFI' : 'LAN',
+        payload: args,
+      },
+      ack: { status: 'ok', operation: op, target: targetDesc },
+    };
+  }
+
+  if (!permissions.allowConsoleDirectWrite) {
+    return {
+      action: null,
+      ack: { error: 'Quyền ghi trực tiếp lên bàn mixer đang tạm tắt (chế độ chỉ đọc).' },
+    };
+  }
+
   const id = `act-${Date.now()}-${seqIndex}`;
   const chLabel = typeof args.chId === 'number'
     ? (args.chId === 63 ? 'MAIN' : `CH${String(args.chId).padStart(2, '0')}`)
@@ -477,9 +545,26 @@ export async function runMixerAiAgent(input: AgentRunInput): Promise<AgentRunRes
     throw err;
   }
 
+  const permissions: AgentRunPermissions = input.permissions || {
+    allowConsoleDirectWrite: true,
+    allowOscLanWifiBridge: true,
+    allowWebSearchGrounding: true,
+  };
+
+  const functionTools = [
+    ...(permissions.allowConsoleDirectWrite ? CONSOLE_TOOLS : []),
+    ...(permissions.allowOscLanWifiBridge ? [NETWORK_OSC_TOOL] : []),
+  ];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const activeTools: any[] = [
+    ...(permissions.allowWebSearchGrounding ? [{ type: 'google_search' as const }] : []),
+    ...functionTools,
+  ];
+
   const model = 'gemini-4-hydrogen';
   const contextText = [
-    '[LIVE CONSOLE TELEMETRY JSON]',
+    `[GRANTED AI PERMISSIONS]: consoleDirectWrite=${permissions.allowConsoleDirectWrite}, oscLanWifiBridge=${permissions.allowOscLanWifiBridge}, webSearchGrounding=${permissions.allowWebSearchGrounding}`,
+    '[LIVE CONSOLE & NETWORK TELEMETRY JSON]',
     JSON.stringify(input.snapshot),
     '',
     `[YÊU CẦU KỸ SƯ ÂM THANH]: ${input.prompt}`,
@@ -501,20 +586,43 @@ export async function runMixerAiAgent(input: AgentRunInput): Promise<AgentRunRes
   const toolNames: string[] = [];
   const thoughtParts: string[] = [];
   let replyText = '';
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let toolsForRound: any[] = activeTools;
 
   for (let round = 0; round < 3; round++) {
-    const interaction = await ai.interactions.create({
-      model,
-      input: stepTimeline,
-      system_instruction: SYSTEM_INSTRUCTION,
-      tools: CONSOLE_TOOLS,
-      generation_config: { thinking_level: input.thinkingLevel },
-      store: false,
-    });
+    let interaction;
+    try {
+      interaction = await ai.interactions.create({
+        model,
+        input: stepTimeline,
+        system_instruction: SYSTEM_INSTRUCTION,
+        ...(toolsForRound.length > 0 ? { tools: toolsForRound } : {}),
+        generation_config: { thinking_level: input.thinkingLevel },
+        store: false,
+      });
+    } catch (err) {
+      // Fallback gracefully if google_search + custom function tools are rejected in the same call
+      if (permissions.allowWebSearchGrounding && toolsForRound.some((t) => t?.type === 'google_search')) {
+        toolsForRound = functionTools;
+        interaction = await ai.interactions.create({
+          model,
+          input: stepTimeline,
+          system_instruction: SYSTEM_INSTRUCTION,
+          ...(toolsForRound.length > 0 ? { tools: toolsForRound } : {}),
+          generation_config: { thinking_level: input.thinkingLevel },
+          store: false,
+        });
+      } else {
+        throw err;
+      }
+    }
 
     const steps = interaction.steps ?? [];
     for (const s of steps) {
       stepTimeline.push(s);
+      if (s.type === 'google_search_call') {
+        toolNames.push('google_search');
+      }
       if (s.type === 'thought' && Array.isArray(s.summary)) {
         const txt = s.summary
           .filter((c): c is { type: 'text'; text: string } => c.type === 'text' && typeof c.text === 'string')
@@ -529,7 +637,16 @@ export async function runMixerAiAgent(input: AgentRunInput): Promise<AgentRunRes
     );
 
     if (pendingCalls.length === 0) {
-      replyText = (interaction.output_text ?? '').trim();
+      const stepTexts = steps
+        .filter((s) => s.type === 'model_output' && Array.isArray((s as { content?: unknown[] }).content))
+        .flatMap((s) =>
+          ((s as { content: Array<{ type?: string; text?: string }> }).content || [])
+            .filter((c) => c.type === 'text' && typeof c.text === 'string')
+            .map((c) => c.text || ''),
+        )
+        .join('')
+        .trim();
+      replyText = stepTexts || (interaction.output_text ?? '').trim();
       break;
     }
 
@@ -539,7 +656,7 @@ export async function runMixerAiAgent(input: AgentRunInput): Promise<AgentRunRes
         call.arguments && typeof call.arguments === 'object'
           ? (call.arguments as Record<string, unknown>)
           : {};
-      const mapped = mapToolCallToActions(call.name, argsObj, actions.length + idx + 1);
+      const mapped = mapToolCallToActions(call.name, argsObj, actions.length + idx + 1, permissions);
       if (mapped.action) actions.push(mapped.action);
       return {
         type: 'function_result' as const,

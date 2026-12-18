@@ -23,6 +23,8 @@ import {
   AiChatMessage,
   AiConsoleAction,
   AiConsoleSnapshot,
+  AiNetworkPermissions,
+  AiNetworkTelemetry,
   AiThinkingLevel,
   BankLayerId,
   ChannelStripPresetId,
@@ -112,6 +114,7 @@ import {
   buildChannelPeqPatchFromAgent,
   buildConsoleSnapshot,
   buildMasterGeqPatchFromAgent,
+  buildOscSyncPacketsForChannels,
   buildXtecPatchFromAgent,
   clampNum,
   createMacroActionList,
@@ -122,7 +125,79 @@ const ECO_KEY = 'htnprox_eco_cpu_v1';
 const LICENSE_KEY = 'htnprox_offline_license_v1';
 const MIDI_BINDINGS_KEY = 'htnprox_midi_bindings_v1';
 const AI_CHAT_STORAGE_KEY = 'htnprox_ai_chat_v1';
+const AI_PERMISSIONS_KEY = 'htnprox_ai_permissions_v1';
 const SCENE_NAMES_KEY = 'htnprox_scene_names_v1';
+
+const DEFAULT_AI_PERMISSIONS: AiNetworkPermissions = {
+  autoDirectOnOnline: true,
+  allowConsoleDirectWrite: true,
+  allowOscLanWifiBridge: true,
+  allowWebSearchGrounding: true,
+};
+
+function loadInitialAiPermissions(): AiNetworkPermissions {
+  try {
+    const raw = localStorage.getItem(AI_PERMISSIONS_KEY);
+    if (!raw) return DEFAULT_AI_PERMISSIONS;
+    const parsed = JSON.parse(raw) as Partial<AiNetworkPermissions>;
+    return {
+      autoDirectOnOnline:
+        typeof parsed.autoDirectOnOnline === 'boolean'
+          ? parsed.autoDirectOnOnline
+          : DEFAULT_AI_PERMISSIONS.autoDirectOnOnline,
+      allowConsoleDirectWrite:
+        typeof parsed.allowConsoleDirectWrite === 'boolean'
+          ? parsed.allowConsoleDirectWrite
+          : DEFAULT_AI_PERMISSIONS.allowConsoleDirectWrite,
+      allowOscLanWifiBridge:
+        typeof parsed.allowOscLanWifiBridge === 'boolean'
+          ? parsed.allowOscLanWifiBridge
+          : DEFAULT_AI_PERMISSIONS.allowOscLanWifiBridge,
+      allowWebSearchGrounding:
+        typeof parsed.allowWebSearchGrounding === 'boolean'
+          ? parsed.allowWebSearchGrounding
+          : DEFAULT_AI_PERMISSIONS.allowWebSearchGrounding,
+    };
+  } catch {
+    return DEFAULT_AI_PERMISSIONS;
+  }
+}
+
+interface NavigatorConnectionLike {
+  type?: string;
+  effectiveType?: string;
+  downlink?: number;
+  rtt?: number;
+  addEventListener?: (event: string, cb: () => void) => void;
+  removeEventListener?: (event: string, cb: () => void) => void;
+}
+
+function readNavigatorConnectionSnapshot(): {
+  connectionKind: string;
+  effectiveType?: string;
+  downlinkMbps?: number;
+  rttMs?: number;
+} {
+  if (typeof navigator === 'undefined') {
+    return { connectionKind: 'offline' };
+  }
+  const nav = navigator as Navigator & {
+    connection?: NavigatorConnectionLike;
+    mozConnection?: NavigatorConnectionLike;
+    webkitConnection?: NavigatorConnectionLike;
+  };
+  const conn = nav.connection || nav.mozConnection || nav.webkitConnection;
+  if (!navigator.onLine) {
+    return { connectionKind: 'offline' };
+  }
+  const kind = conn?.type || (conn?.effectiveType ? `wifi/lan (${conn.effectiveType})` : 'wifi/lan');
+  return {
+    connectionKind: kind,
+    effectiveType: conn?.effectiveType,
+    downlinkMbps: typeof conn?.downlink === 'number' ? conn.downlink : undefined,
+    rttMs: typeof conn?.rtt === 'number' ? conn.rtt : undefined,
+  };
+}
 
 interface ConsoleUndoSnapshot {
   channels: MixerChannel[];
@@ -288,6 +363,7 @@ export default function App() {
       : createInitialProQBands(),
   );
   const [selectedProQIdx, setSelectedProQIdx] = useState<number>(3);
+  const [roomEqActive, setRoomEqActive] = useState<boolean>(() => Boolean(savedShow?.roomEqActive));
   const [globalParams, setGlobalParams] = useState<GlobalParams>(
     savedShow?.globalParams || { monLevel: 80, talkLevel: 55 },
   );
@@ -363,6 +439,28 @@ export default function App() {
   const [aiIsRunning, setAiIsRunning] = useState(false);
   const [aiThinkingLevel, setAiThinkingLevel] = useState<AiThinkingLevel>('medium');
   const [aiAutoApply, setAiAutoApply] = useState(true);
+  const [aiPermissions, setAiPermissions] = useState<AiNetworkPermissions>(loadInitialAiPermissions);
+  const [browserOnline, setBrowserOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [navConnection, setNavConnection] = useState(readNavigatorConnectionSnapshot);
+  const [serverNetInfo, setServerNetInfo] = useState<{
+    serverReachable: boolean;
+    hasGeminiKey: boolean;
+    localInterfaces: { name: string; address: string; subnetPrefix: string }[];
+  }>({
+    serverReachable: false,
+    hasGeminiKey: false,
+    localInterfaces: [],
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(AI_PERMISSIONS_KEY, JSON.stringify(aiPermissions));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [aiPermissions]);
 
   useEffect(() => {
     try {
@@ -471,6 +569,8 @@ export default function App() {
     xtecState,
     fxRackState,
     geqState,
+    proQBands,
+    roomEqActive,
     muteGroups,
     globalParams,
     talkbackActive,
@@ -483,6 +583,8 @@ export default function App() {
     fbeSubTab,
     autoDucking,
     ecoCpuMode,
+    aiPermissions,
+    hwState,
   });
   stateRef.current = {
     channels,
@@ -492,6 +594,8 @@ export default function App() {
     xtecState,
     fxRackState,
     geqState,
+    proQBands,
+    roomEqActive,
     muteGroups,
     globalParams,
     talkbackActive,
@@ -504,6 +608,106 @@ export default function App() {
     fbeSubTab,
     autoDucking,
     ecoCpuMode,
+    aiPermissions,
+    hwState,
+  };
+
+  const refreshAiNetworkStatus = useCallback(async () => {
+    const onlineNow = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    setBrowserOnline(onlineNow);
+    setNavConnection(readNavigatorConnectionSnapshot());
+
+    const hasHttpApi = typeof window !== 'undefined' && window.location?.protocol?.startsWith('http');
+    if (!hasHttpApi) {
+      setServerNetInfo((prev) => ({ ...prev, serverReachable: false }));
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/network/status', { cache: 'no-store' });
+      if (!res.ok) {
+        setServerNetInfo((prev) => ({ ...prev, serverReachable: false }));
+        return;
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        hasGeminiKey?: boolean;
+        localInterfaces?: { name: string; address: string; subnetPrefix: string }[];
+      };
+      setServerNetInfo({
+        serverReachable: Boolean(data?.ok),
+        hasGeminiKey: Boolean(data?.hasGeminiKey),
+        localInterfaces: Array.isArray(data?.localInterfaces) ? data.localInterfaces : [],
+      });
+    } catch {
+      setServerNetInfo((prev) => ({ ...prev, serverReachable: false }));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAiNetworkStatus();
+
+    const handleOnline = () => {
+      setBrowserOnline(true);
+      setNavConnection(readNavigatorConnectionSnapshot());
+      if (stateRef.current.aiPermissions.autoDirectOnOnline) {
+        setAiAutoApply(true);
+        showToast('Đã kết nối Wi-Fi/LAN — AI Agent tự bật quyền thực thi trực tiếp');
+      }
+      void refreshAiNetworkStatus();
+    };
+    const handleOffline = () => {
+      setBrowserOnline(false);
+      setNavConnection(readNavigatorConnectionSnapshot());
+      void refreshAiNetworkStatus();
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    const nav = navigator as Navigator & {
+      connection?: NavigatorConnectionLike;
+      mozConnection?: NavigatorConnectionLike;
+      webkitConnection?: NavigatorConnectionLike;
+    };
+    const conn = nav.connection || nav.mozConnection || nav.webkitConnection;
+    const handleConnChange = () => {
+      setNavConnection(readNavigatorConnectionSnapshot());
+    };
+    conn?.addEventListener?.('change', handleConnChange);
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      conn?.removeEventListener?.('change', handleConnChange);
+    };
+  }, [refreshAiNetworkStatus, showToast]);
+
+  useEffect(() => {
+    if (aiPermissions.autoDirectOnOnline && (browserOnline || hwState.lanConnected || hwState.wifiConnected)) {
+      setAiAutoApply(true);
+    }
+  }, [aiPermissions.autoDirectOnOnline, browserOnline, hwState.lanConnected, hwState.wifiConnected]);
+
+  const aiNetworkStatus: AiNetworkTelemetry = {
+    browserOnline,
+    connectionKind: navConnection.connectionKind,
+    effectiveType: navConnection.effectiveType,
+    downlinkMbps: navConnection.downlinkMbps,
+    rttMs: navConnection.rttMs,
+    lanOscConnected: hwState.lanConnected,
+    lanStatus: hwState.lanStatus,
+    lanIp: hwState.lanIp,
+    lanPort: hwState.lanPort,
+    lanLatencyMs: hwState.lanLatencyMs,
+    wifiOscConnected: hwState.wifiConnected,
+    wifiStatus: hwState.wifiStatus,
+    wifiSsid: hwState.wifiSsid,
+    wifiHost: hwState.wifiHost,
+    wifiLatencyMs: hwState.wifiLatencyMs,
+    localInterfaces: serverNetInfo.localInterfaces,
+    serverReachable: serverNetInfo.serverReachable,
+    hasGeminiKey: serverNetInfo.hasGeminiKey,
   };
 
   const prevAudioSyncRef = useRef<{
@@ -511,6 +715,8 @@ export default function App() {
     xtec: XtecState;
     fxRack: FxRackState;
     geq: GeqState;
+    proQBands: ProQBand[];
+    roomEqActive: boolean;
     global: GlobalParams;
     talkback: boolean;
     monoSum: boolean;
@@ -551,6 +757,8 @@ export default function App() {
         talkback: talkbackActive,
         monoSum: monoSumActive,
         licenseActivated: licenseState.activated,
+        proQBands,
+        roomEqActive,
       },
       {
         prevChannels: prev?.channels,
@@ -560,6 +768,8 @@ export default function App() {
           !masterChanged &&
           !busAuxChanged &&
           prev!.geq === geqState &&
+          prev!.proQBands === proQBands &&
+          prev!.roomEqActive === roomEqActive &&
           prev!.global === globalParams &&
           prev!.talkback === talkbackActive &&
           prev!.licenseActivated === licenseState.activated,
@@ -580,12 +790,14 @@ export default function App() {
       xtec: xtecState,
       fxRack: fxRackState,
       geq: geqState,
+      proQBands,
+      roomEqActive,
       global: globalParams,
       talkback: talkbackActive,
       monoSum: monoSumActive,
       licenseActivated: licenseState.activated,
     };
-  }, [channels, xtecState, fxRackState, geqState, globalParams, talkbackActive, monoSumActive, licenseState.activated]);
+  }, [channels, xtecState, fxRackState, geqState, proQBands, roomEqActive, globalParams, talkbackActive, monoSumActive, licenseState.activated]);
 
   // Body ECO class sync
   useEffect(() => {
@@ -612,6 +824,7 @@ export default function App() {
           autoFbeActive,
           autoDucking,
           proQBands,
+          roomEqActive,
           activeBankLayer,
           selectedChId,
           recallScope,
@@ -645,6 +858,7 @@ export default function App() {
     autoFbeActive,
     autoDucking,
     proQBands,
+    roomEqActive,
     activeBankLayer,
     selectedChId,
     recallScope,
@@ -969,6 +1183,8 @@ export default function App() {
       monoSum: s.monoSumActive,
       licenseActivated: s.licenseState.activated,
       bpm: s.bpm,
+      proQBands: s.proQBands,
+      roomEqActive: s.roomEqActive,
     });
   }, []);
 
@@ -1162,6 +1378,123 @@ export default function App() {
     [hwState.lanConnected, hwState.lanIp, hwState.lanPort],
   );
 
+  const probeOrConnectLanTarget = useCallback(
+    async (rawIp: string, rawPort: number, connectOnSuccess: boolean) => {
+      const targetHost = rawIp.trim();
+      const targetPort = Number(rawPort);
+      if (!validateOscHost(targetHost) || !validateOscPort(targetPort)) {
+        const errMsg = !validateOscHost(targetHost)
+          ? 'Địa chỉ IP / Hostname mixer không hợp lệ.'
+          : 'Cổng UDP OSC phải nằm trong khoảng 1–65535.';
+        setHwState((p) => ({
+          ...p,
+          lanConnected: false,
+          lanStatus: 'error',
+          lanLatencyMs: null,
+          lanError: errMsg,
+        }));
+        showToast(errMsg);
+        return;
+      }
+
+      setHwState((p) => ({
+        ...p,
+        lanIp: targetHost,
+        lanPort: targetPort,
+        lanStatus: 'connecting',
+        lanError: null,
+      }));
+      pushPacketLog('TX', 'LAN-OSC', `Probe /xinfo -> ${targetHost}:${targetPort}`);
+
+      try {
+        const hasHttpApi = typeof window !== 'undefined' && window.location?.protocol?.startsWith('http');
+        if (hasHttpApi) {
+          const t0 = performance.now();
+          const res = await fetch('/api/osc/probe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ip: targetHost, port: targetPort, timeoutMs: 1200 }),
+          });
+          const data = (await res.json()) as {
+            ok?: boolean;
+            reachable?: boolean;
+            latencyMs?: number | null;
+            xinfo?: string;
+            error?: string;
+          };
+          if (data.reachable) {
+            const rtt = data.latencyMs ?? Math.max(1, Math.round(performance.now() - t0));
+            setHwState((p) => ({
+              ...p,
+              lanIp: targetHost,
+              lanPort: targetPort,
+              lanConnected: connectOnSuccess ? true : p.lanConnected,
+              lanStatus: connectOnSuccess ? 'connected' : p.lanStatus,
+              lanLatencyMs: rtt,
+              lanError: null,
+            }));
+            pushPacketLog(
+              'RX',
+              'LAN-OSC',
+              `${connectOnSuccess ? 'Connected' : 'Probe OK'} ${targetHost}:${targetPort} (${rtt}ms) ${data.xinfo || ''}`.trim(),
+            );
+            showToast(
+              connectOnSuccess
+                ? `Đã kết nối LAN OSC -> ${targetHost}:${targetPort} (${rtt}ms)`
+                : `Probe LAN OSC OK -> ${targetHost}:${targetPort} (${rtt}ms)`,
+            );
+            return;
+          }
+          const reason =
+            data.error || `Không có phản hồi /xinfo từ ${targetHost}:${targetPort}`;
+          setHwState((p) => ({
+            ...p,
+            lanConnected: false,
+            lanStatus: 'error',
+            lanLatencyMs: null,
+            lanError: reason,
+          }));
+          pushPacketLog('RX', 'LAN-OSC', `Probe thất bại: ${reason}`);
+          showToast(reason);
+          return;
+        }
+
+        if (window.htnproxDesktop?.sendOsc) {
+          const bytes = Array.from(encodeOscMessage('/xinfo'));
+          const res = await window.htnproxDesktop.sendOsc(targetHost, targetPort, bytes);
+          if (res.ok) {
+            setHwState((p) => ({
+              ...p,
+              lanIp: targetHost,
+              lanPort: targetPort,
+              lanConnected: connectOnSuccess ? true : p.lanConnected,
+              lanStatus: connectOnSuccess ? 'connected' : p.lanStatus,
+              lanLatencyMs: 2,
+              lanError: null,
+            }));
+            pushPacketLog('RX', 'LAN-OSC', `Electron UDP Ready -> ${targetHost}:${targetPort}`);
+            showToast(`Đã bật LAN UDP OSC -> ${targetHost}:${targetPort}`);
+          } else {
+            const errMsg = res.error || 'Không gửi được gói UDP LAN OSC.';
+            setHwState((p) => ({ ...p, lanConnected: false, lanStatus: 'error', lanLatencyMs: null, lanError: errMsg }));
+            showToast(errMsg);
+          }
+          return;
+        }
+
+        const fallbackErr = 'Chế độ file offline không thể mở socket UDP LAN trực tiếp; hãy dùng Electron Desktop hoặc Wi-Fi WS Bridge.';
+        setHwState((p) => ({ ...p, lanConnected: false, lanStatus: 'error', lanLatencyMs: null, lanError: fallbackErr }));
+        showToast(fallbackErr);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Lỗi kết nối LAN OSC.';
+        setHwState((p) => ({ ...p, lanConnected: false, lanStatus: 'error', lanLatencyMs: null, lanError: msg }));
+        pushPacketLog('RX', 'LAN-OSC', `Lỗi probe: ${msg}`);
+        showToast(msg);
+      }
+    },
+    [pushPacketLog, showToast],
+  );
+
   const handleToggleLan = useCallback(async () => {
     if (hwState.lanConnected || hwState.lanStatus === 'connecting') {
       setHwState((p) => ({
@@ -1176,104 +1509,42 @@ export default function App() {
       return;
     }
 
-    const targetHost = hwState.lanIp.trim();
-    const targetPort = Number(hwState.lanPort);
-    if (!validateOscHost(targetHost) || !validateOscPort(targetPort)) {
-      const errMsg = !validateOscHost(targetHost)
-        ? 'Địa chỉ IP / Hostname mixer không hợp lệ.'
-        : 'Cổng UDP OSC phải nằm trong khoảng 1–65535.';
+    await probeOrConnectLanTarget(hwState.lanIp, hwState.lanPort, true);
+  }, [hwState.lanConnected, hwState.lanStatus, hwState.lanIp, hwState.lanPort, probeOrConnectLanTarget, pushPacketLog, showToast]);
+
+  const connectWifiTarget = useCallback(
+    (wsUrl: string, ssid?: string) => {
+      const cleanHost = wsUrl.trim();
       setHwState((p) => ({
         ...p,
-        lanConnected: false,
-        lanStatus: 'error',
-        lanLatencyMs: null,
-        lanError: errMsg,
+        wifiHost: cleanHost,
+        wifiSsid: ssid?.trim() ? ssid.trim() : p.wifiSsid,
       }));
-      showToast(errMsg);
-      return;
-    }
-
-    setHwState((p) => ({
-      ...p,
-      lanStatus: 'connecting',
-      lanError: null,
-    }));
-    pushPacketLog('TX', 'LAN-OSC', `Probe /xinfo -> ${targetHost}:${targetPort}`);
-
-    try {
-      const hasHttpApi = typeof window !== 'undefined' && window.location?.protocol?.startsWith('http');
-      if (hasHttpApi) {
-        const t0 = performance.now();
-        const res = await fetch('/api/osc/probe', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ip: targetHost, port: targetPort, timeoutMs: 1200 }),
-        });
-        const data = (await res.json()) as {
-          ok?: boolean;
-          reachable?: boolean;
-          latencyMs?: number | null;
-          xinfo?: string;
-          error?: string;
-        };
-        if (data.reachable) {
-          const rtt = data.latencyMs ?? Math.max(1, Math.round(performance.now() - t0));
+      wifiOscClient.connect(cleanHost, hwState.wifiAutoReconnect ?? true, {
+        onStatusChange: (status, latencyMs, error) => {
           setHwState((p) => ({
             ...p,
-            lanConnected: true,
-            lanStatus: 'connected',
-            lanLatencyMs: rtt,
-            lanError: null,
+            wifiConnected: status === 'connected',
+            wifiStatus: status,
+            wifiLatencyMs: latencyMs,
+            wifiError: error ?? null,
           }));
-          pushPacketLog('RX', 'LAN-OSC', `Connected ${targetHost}:${targetPort} (${rtt}ms) ${data.xinfo || ''}`.trim());
-          showToast(`Đã kết nối LAN OSC -> ${targetHost}:${targetPort} (${rtt}ms)`);
-          return;
-        }
-        const reason =
-          data.error || `Không có phản hồi /xinfo từ ${targetHost}:${targetPort}`;
-        setHwState((p) => ({
-          ...p,
-          lanConnected: false,
-          lanStatus: 'error',
-          lanLatencyMs: null,
-          lanError: reason,
-        }));
-        pushPacketLog('RX', 'LAN-OSC', `Probe thất bại: ${reason}`);
-        showToast(reason);
-        return;
-      }
-
-      if (window.htnproxDesktop?.sendOsc) {
-        const bytes = Array.from(encodeOscMessage('/xinfo'));
-        const res = await window.htnproxDesktop.sendOsc(targetHost, targetPort, bytes);
-        if (res.ok) {
-          setHwState((p) => ({
-            ...p,
-            lanConnected: true,
-            lanStatus: 'connected',
-            lanLatencyMs: 2,
-            lanError: null,
-          }));
-          pushPacketLog('RX', 'LAN-OSC', `Electron UDP Ready -> ${targetHost}:${targetPort}`);
-          showToast(`Đã bật LAN UDP OSC -> ${targetHost}:${targetPort}`);
-        } else {
-          const errMsg = res.error || 'Không gửi được gói UDP LAN OSC.';
-          setHwState((p) => ({ ...p, lanConnected: false, lanStatus: 'error', lanLatencyMs: null, lanError: errMsg }));
-          showToast(errMsg);
-        }
-        return;
-      }
-
-      const fallbackErr = 'Chế độ file offline không thể mở socket UDP LAN trực tiếp; hãy dùng Electron Desktop hoặc Wi-Fi WS Bridge.';
-      setHwState((p) => ({ ...p, lanConnected: false, lanStatus: 'error', lanLatencyMs: null, lanError: fallbackErr }));
-      showToast(fallbackErr);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Lỗi kết nối LAN OSC.';
-      setHwState((p) => ({ ...p, lanConnected: false, lanStatus: 'error', lanLatencyMs: null, lanError: msg }));
-      pushPacketLog('RX', 'LAN-OSC', `Lỗi probe: ${msg}`);
-      showToast(msg);
-    }
-  }, [hwState.lanConnected, hwState.lanStatus, hwState.lanIp, hwState.lanPort, pushPacketLog, showToast]);
+          if (status === 'connected' && !error) {
+            showToast(`Wi-Fi OSC đã kết nối -> ${cleanHost}`);
+          } else if (status === 'error' && error) {
+            pushPacketLog('RX', 'WIFI-OSC', error);
+          }
+        },
+        onOscMessage: (decoded) => {
+          applyIncomingOscMessage(decoded, 'WIFI-OSC');
+        },
+        onLog: (dir, transport, msg) => {
+          pushPacketLog(dir, transport, msg);
+        },
+      });
+    },
+    [applyIncomingOscMessage, hwState.wifiAutoReconnect, pushPacketLog, showToast],
+  );
 
   const handleToggleWifi = useCallback(() => {
     if (hwState.wifiConnected || hwState.wifiStatus === 'connecting') {
@@ -1290,29 +1561,30 @@ export default function App() {
       return;
     }
 
-    wifiOscClient.connect(hwState.wifiHost, hwState.wifiAutoReconnect ?? true, {
-      onStatusChange: (status, latencyMs, error) => {
-        setHwState((p) => ({
-          ...p,
-          wifiConnected: status === 'connected',
-          wifiStatus: status,
-          wifiLatencyMs: latencyMs,
-          wifiError: error ?? null,
-        }));
-        if (status === 'connected' && !error) {
-          showToast(`Wi-Fi OSC đã kết nối -> ${hwState.wifiHost}`);
-        } else if (status === 'error' && error) {
-          pushPacketLog('RX', 'WIFI-OSC', error);
+    connectWifiTarget(hwState.wifiHost);
+  }, [hwState.wifiConnected, hwState.wifiStatus, hwState.wifiHost, connectWifiTarget, pushPacketLog, showToast]);
+
+  const syncChannelsToOsc = useCallback(
+    (targetIds?: number[], notifyIfDisconnected = false) => {
+      const s = stateRef.current;
+      const hasTransport = s.hwState.lanConnected || wifiOscClient.isConnected;
+      if (!hasTransport) {
+        if (notifyIfDisconnected) {
+          showToast('Chưa mở kết nối LAN UDP hoặc Wi-Fi OSC tới mixer');
         }
-      },
-      onOscMessage: (decoded) => {
-        applyIncomingOscMessage(decoded, 'WIFI-OSC');
-      },
-      onLog: (dir, transport, msg) => {
-        pushPacketLog(dir, transport, msg);
-      },
-    });
-  }, [applyIncomingOscMessage, hwState.wifiConnected, hwState.wifiStatus, hwState.wifiHost, hwState.wifiAutoReconnect, pushPacketLog, showToast]);
+        return 0;
+      }
+      const pkts = buildOscSyncPacketsForChannels(s.channels, targetIds);
+      pkts.forEach((pkt) => sendOscParam(pkt.address, pkt.value));
+      pushPacketLog(
+        'TX',
+        s.hwState.lanConnected ? 'LAN-OSC' : 'WIFI-OSC',
+        `AI Sync ${pkts.length} gói OSC (${targetIds ? targetIds.length : '32CH'} kênh)`,
+      );
+      return pkts.length;
+    },
+    [pushPacketLog, sendOscParam, showToast],
+  );
 
   useEffect(() => {
     return () => {
@@ -1476,6 +1748,7 @@ export default function App() {
       fxRackState,
       globalParams,
       proQBands,
+      roomEqActive,
       autoFbeActive,
       autoDucking,
       bpm,
@@ -1490,7 +1763,7 @@ export default function App() {
     } catch {
       showToast('Không thể lưu Scene vào localStorage');
     }
-  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, proQBands, autoFbeActive, autoDucking, bpm, currentSceneSlot, sceneNames, showToast]);
+  }, [channels, muteGroups, xtecState, geqState, fxRackState, globalParams, proQBands, roomEqActive, autoFbeActive, autoDucking, bpm, currentSceneSlot, sceneNames, showToast]);
 
   const handleLoadScene = useCallback(
     (slot: number) => {
@@ -1518,6 +1791,9 @@ export default function App() {
         }
         if (Array.isArray(parsed.proQBands) && parsed.proQBands.length > 0 && recallScope.eq) {
           setProQBands(parsed.proQBands);
+        }
+        if (typeof parsed.roomEqActive === 'boolean' && recallScope.eq) {
+          setRoomEqActive(parsed.roomEqActive);
         }
         if (parsed.fxRackState && recallScope.fxRouting) {
           setFxRackState(hydrateFxRackState(parsed.fxRackState));
@@ -2151,6 +2427,7 @@ export default function App() {
     setXtecState(createInitialXtecState());
     setFxRackState(createInitialFxRackState());
     setProQBands(createInitialProQBands());
+    setRoomEqActive(false);
     setMuteGroups([false, false, false, false, false, false]);
     setGlobalParams({ monLevel: 80, talkLevel: 55 });
     setConsoleUndoStack([]);
@@ -2596,8 +2873,10 @@ export default function App() {
       mainPeakLDb: stereo.peakDb,
       mainPeakRDb: stereo.peakDb,
       phaseCorrelation: stereo.correlation,
+      networkStatus: aiNetworkStatus,
+      permissions: s.aiPermissions,
     });
-  }, [muteGroups, usbAudioActive]);
+  }, [aiNetworkStatus, muteGroups, usbAudioActive]);
 
   const pushAiUndoSnapshot = useCallback(() => {
     const s = stateRef.current;
@@ -2645,17 +2924,23 @@ export default function App() {
         }
       }
 
+      const touchedChIds = new Set<number>();
+
       for (const act of expanded) {
         const p = act.payload || {};
         const chId = Math.max(1, Math.min(63, Math.round(clampNum(p.chId, 1, 63, selectedChId))));
 
         if (act.type === 'SET_CHANNEL_MIX') {
+          touchedChIds.add(chId);
           updateChannelWithLink(chId, (c) => buildChannelMixPatchFromAgent(c, p));
         } else if (act.type === 'SET_CHANNEL_DYNAMICS') {
+          touchedChIds.add(chId);
           updateChannelWithLink(chId, (c) => buildChannelDynamicsPatchFromAgent(c, p));
         } else if (act.type === 'SET_CHANNEL_PEQ') {
+          touchedChIds.add(chId);
           updateChannelWithLink(chId, (c) => buildChannelPeqPatchFromAgent(c, p));
         } else if (act.type === 'APPLY_CHANNEL_PRESET') {
+          touchedChIds.add(chId);
           updateChannelWithLink(chId, (c) => {
             let next = { ...c };
             if (typeof p.stripPreset === 'string') {
@@ -2667,6 +2952,7 @@ export default function App() {
             return next;
           });
         } else if (act.type === 'CONFIGURE_HEATER') {
+          touchedChIds.add(chId);
           setChannels((prev) =>
             prev.map((c) => {
               if (c.id !== chId) return c;
@@ -2712,7 +2998,7 @@ export default function App() {
           }
           if (typeof p.autoDuckingOn === 'boolean') setAutoDucking(p.autoDuckingOn);
           if (p.scanVocalFbe === true) {
-            [1, 2, 8].forEach((id) => handleFbeScanChannel(id, 'fbe'));
+            [8, 9, 10, 13].forEach((id) => handleFbeScanChannel(id, 'fbe'));
           }
           if (typeof p.clearFbeChId === 'number') {
             setChannels((prev) =>
@@ -2744,6 +3030,7 @@ export default function App() {
             const targetState = p.muteState;
             setMuteGroups((prev) => prev.map((v, i) => (i === grpIdx ? targetState : v)));
             const memberIds = getMuteGroupChannelIds(grpIdx);
+            memberIds.forEach((id) => touchedChIds.add(id));
             setChannels((prev) =>
               prev.map((c) => (memberIds.includes(c.id) ? { ...c, mute: targetState } : c)),
             );
@@ -2763,7 +3050,71 @@ export default function App() {
               setActiveLcdPage(pg);
             }
           }
+        } else if (act.type === 'NETWORK_OSC_CONTROL') {
+          if (!stateRef.current.aiPermissions.allowOscLanWifiBridge) {
+            showToast('Quyền điều khiển OSC qua LAN/Wi-Fi đang tắt');
+            continue;
+          }
+          const op = String(p.operation || '').trim();
+          const curHw = stateRef.current.hwState;
+          if (op === 'probe_lan') {
+            const ip = typeof p.lanIp === 'string' && p.lanIp.trim() ? p.lanIp.trim() : curHw.lanIp;
+            const port = typeof p.lanPort === 'number' ? p.lanPort : curHw.lanPort;
+            void probeOrConnectLanTarget(ip, port, false);
+          } else if (op === 'connect_lan') {
+            const ip = typeof p.lanIp === 'string' && p.lanIp.trim() ? p.lanIp.trim() : curHw.lanIp;
+            const port = typeof p.lanPort === 'number' ? p.lanPort : curHw.lanPort;
+            void probeOrConnectLanTarget(ip, port, true);
+          } else if (op === 'disconnect_lan') {
+            setHwState((prev) => ({
+              ...prev,
+              lanConnected: false,
+              lanStatus: 'disconnected',
+              lanLatencyMs: null,
+              lanError: null,
+            }));
+            pushPacketLog('TX', 'LAN-OSC', `AI ngắt kết nối LAN ${curHw.lanIp}:${curHw.lanPort}`);
+          } else if (op === 'connect_wifi') {
+            const host = typeof p.wifiHost === 'string' && p.wifiHost.trim() ? p.wifiHost.trim() : curHw.wifiHost;
+            connectWifiTarget(host, typeof p.wifiSsid === 'string' ? p.wifiSsid : undefined);
+          } else if (op === 'disconnect_wifi') {
+            wifiOscClient.disconnect(true);
+            setHwState((prev) => ({
+              ...prev,
+              wifiConnected: false,
+              wifiStatus: 'disconnected',
+              wifiLatencyMs: null,
+              wifiError: null,
+            }));
+            pushPacketLog('TX', 'WIFI-OSC', `AI ngắt kết nối Wi-Fi ${curHw.wifiHost}`);
+          } else if (op === 'sync_all_osc') {
+            const ids = Array.isArray(p.targetChIds)
+              ? p.targetChIds.map((x) => Number(x)).filter((n) => Number.isFinite(n))
+              : undefined;
+            const count = syncChannelsToOsc(ids && ids.length > 0 ? ids : undefined, true);
+            if (count > 0) {
+              showToast(`AI đã đồng bộ ${count} tham số OSC qua mạng LAN/Wi-Fi`);
+            }
+          } else if (op === 'send_raw_osc') {
+            const addr = typeof p.oscAddress === 'string' ? p.oscAddress.trim() : '';
+            const val = p.oscValue !== undefined ? Number(p.oscValue) : undefined;
+            if (/^\/[a-zA-Z0-9/_-]+$/.test(addr) && (val === undefined || Number.isFinite(val))) {
+              sendOscParam(addr, val);
+              pushPacketLog('TX', curHw.lanConnected ? 'LAN-OSC' : 'WIFI-OSC', `AI OSC ${addr}${val !== undefined ? `=${val}` : ''}`);
+            }
+          }
         }
+      }
+
+      if (
+        stateRef.current.aiPermissions.allowOscLanWifiBridge &&
+        (stateRef.current.hwState.lanConnected || wifiOscClient.isConnected) &&
+        touchedChIds.size > 0
+      ) {
+        const idsSnapshot = Array.from(touchedChIds);
+        setTimeout(() => {
+          syncChannelsToOsc(idsSnapshot, false);
+        }, 40);
       }
 
       if (markMsgId) {
@@ -2773,7 +3124,18 @@ export default function App() {
       }
       showToast(`AI Agent đã áp dụng ${expanded.length} thay đổi lên bàn mixer`);
     },
-    [pushAiUndoSnapshot, selectedChId, updateChannelWithLink, handleFbeScanChannel, showToast],
+    [
+      pushAiUndoSnapshot,
+      selectedChId,
+      updateChannelWithLink,
+      handleFbeScanChannel,
+      probeOrConnectLanTarget,
+      connectWifiTarget,
+      syncChannelsToOsc,
+      sendOscParam,
+      pushPacketLog,
+      showToast,
+    ],
   );
 
   const handleUndoAiMix = useCallback(() => {
@@ -2819,6 +3181,7 @@ export default function App() {
             thinkingLevel: aiThinkingLevel,
             snapshot: getLiveAiTelemetry(),
             history: historyPayload,
+            permissions: aiPermissions,
           }),
         });
         const data = (await res.json()) as {
@@ -2835,7 +3198,10 @@ export default function App() {
 
         const msgId = `ast-${Date.now()}`;
         const actions = Array.isArray(data.actions) ? data.actions : [];
-        const shouldAutoApply = aiAutoApply && actions.length > 0;
+        const hasNetworkOscOnly =
+          actions.length > 0 && actions.every((a) => a.type === 'NETWORK_OSC_CONTROL');
+        const canDirectConsole = aiPermissions.allowConsoleDirectWrite || hasNetworkOscOnly;
+        const shouldAutoApply = aiAutoApply && canDirectConsole && actions.length > 0;
 
         if (shouldAutoApply) {
           executeAiActions(actions);
@@ -2867,8 +3233,34 @@ export default function App() {
         setAiIsRunning(false);
       }
     },
-    [aiMessages, aiThinkingLevel, aiAutoApply, getLiveAiTelemetry, executeAiActions],
+    [aiMessages, aiThinkingLevel, aiAutoApply, aiPermissions, getLiveAiTelemetry, executeAiActions],
   );
+
+  const handleToggleAiPermission = useCallback(
+    (key: keyof AiNetworkPermissions) => {
+      setAiPermissions((prev) => {
+        const nextVal = !prev[key];
+        const next = { ...prev, [key]: nextVal };
+        if (key === 'autoDirectOnOnline' && nextVal && (browserOnline || hwState.lanConnected || hwState.wifiConnected)) {
+          setAiAutoApply(true);
+        }
+        return next;
+      });
+    },
+    [browserOnline, hwState.lanConnected, hwState.wifiConnected],
+  );
+
+  const handleGrantAllAiNetworkPerms = useCallback(() => {
+    setAiPermissions({
+      autoDirectOnOnline: true,
+      allowConsoleDirectWrite: true,
+      allowOscLanWifiBridge: true,
+      allowWebSearchGrounding: true,
+    });
+    setAiAutoApply(true);
+    void refreshAiNetworkStatus();
+    showToast('Đã cấp toàn quyền AI trực tiếp qua Wi-Fi / LAN & Google Search');
+  }, [refreshAiNetworkStatus, showToast]);
 
   const handleApplyLocalAiMacro = useCallback(
     (profile: string) => {
@@ -3030,6 +3422,8 @@ export default function App() {
           activeEqBand={activeEqBand}
           proQBands={proQBands}
           selectedProQIdx={selectedProQIdx}
+          roomEqActive={roomEqActive}
+          onToggleRoomEq={() => setRoomEqActive((v) => !v)}
           geq={geqState}
           xtec={xtecState}
           fxRack={fxRackState}
@@ -3149,6 +3543,7 @@ export default function App() {
               autoFbeActive,
               autoDucking,
               proQBands,
+              roomEqActive,
               activeBankLayer,
               selectedChId,
               recallScope,
@@ -3178,6 +3573,7 @@ export default function App() {
                   setAutoFbeActive(p.autoFbeActive);
                 }
                 if (Array.isArray(p.proQBands) && p.proQBands.length > 0) setProQBands(p.proQBands);
+                if (typeof p.roomEqActive === 'boolean') setRoomEqActive(p.roomEqActive);
                 if (p.activeBankLayer) setActiveBankLayer(p.activeBankLayer);
                 if (typeof p.selectedChId === 'number' && p.selectedChId >= 1 && p.selectedChId <= 63) {
                   setSelectedChId(p.selectedChId);
@@ -3598,8 +3994,19 @@ export default function App() {
           aiThinkingLevel={aiThinkingLevel}
           aiAutoApply={aiAutoApply}
           aiCanUndo={aiUndoStack.length > 0}
+          aiPermissions={aiPermissions}
+          aiNetworkStatus={aiNetworkStatus}
           onChangeAiThinkingLevel={setAiThinkingLevel}
           onChangeAiAutoApply={setAiAutoApply}
+          onToggleAiPermission={handleToggleAiPermission}
+          onGrantAllAiNetworkPerms={handleGrantAllAiNetworkPerms}
+          onRefreshAiNetwork={() => void refreshAiNetworkStatus()}
+          onSyncAllOsc={() => {
+            const count = syncChannelsToOsc(undefined, true);
+            if (count > 0) {
+              showToast(`Đã đồng bộ ${count} tham số 32CH sang Mixer OSC`);
+            }
+          }}
           onSendAiPrompt={(prompt) => void handleSendAiPrompt(prompt)}
           onApplyLocalAiMacro={handleApplyLocalAiMacro}
           onApplyAiActions={(msgId, actions) => executeAiActions(actions, msgId)}

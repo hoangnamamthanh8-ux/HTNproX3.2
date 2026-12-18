@@ -8,30 +8,38 @@ import {
   HI_FREQS,
   LO_FREQS,
   MASTER_CH_ID,
+  X32_PLUGIN_CATALOG,
 } from '../data/consolePresets';
 import {
   FxRackState,
+  FxSlotId,
   GeqState,
   GlobalParams,
   MixerChannel,
   OutputBusTarget,
+  ProQBand,
   TestSignalMode,
   WinAudioProfile,
   WinSoundcardMode,
   XtecState,
 } from '../types/mixer';
 import {
+  computeDelaySlotDspParams,
   computeFeedbackCutDb,
+  computeModulationSlotDspParams,
   computeReverbIrParams,
   computeStereoPeakRmsAndCorrelation,
   computeWaveformPeakRms,
   encodeStereoWavBuffer,
   evaluateGateEnvelope,
+  extractMasterProQFilterSpecs,
   faderPctToLinearGain,
   findNearest15BandIndex,
   isMusicDuckTargetChannel,
   linearGainToMeterPct,
   makeSaturationCurve,
+  resolveFxSlotCategory,
+  resolveInsertSlotsForTarget,
 } from '../utils/dspMath';
 import { MASTER_DSP_WORKLET_CODE, MASTER_DSP_WORKLET_NAME } from './dspWorkletCode';
 
@@ -80,6 +88,7 @@ export class MixerAudioEngine {
   masterBusGain: GainNode | null = null;
   masterHpf: BiquadFilterNode | null = null;
   masterLpf: BiquadFilterNode | null = null;
+  masterProQFilters: BiquadFilterNode[] = [];
   masterGeqFilters: BiquadFilterNode[] = [];
   masterSubDelay: DelayNode | null = null;
   masterExciterShelf: BiquadFilterNode | null = null;
@@ -111,6 +120,16 @@ export class MixerAudioEngine {
   iem1Analyser: AnalyserNode | null = null;
   mtx1Analyser: AnalyserNode | null = null;
 
+  fxSlotInputGains: Record<1 | 2 | 3 | 4, GainNode | null> = { 1: null, 2: null, 3: null, 4: null };
+  private fxRouteSignature = '';
+  private fxEngineAssignments: Record<1 | 2 | 3 | 4, 'REVERB_A' | 'REVERB_B' | 'DELAY' | 'MOD' | 'BYPASS'> = {
+    1: 'REVERB_A',
+    2: 'REVERB_B',
+    3: 'DELAY',
+    4: 'MOD',
+  };
+  currentBpm = 124;
+
   fxReverbConvolver: ConvolverNode | null = null;
   fxReverbPreDelay: DelayNode | null = null;
   fxReverbLpf: BiquadFilterNode | null = null;
@@ -120,15 +139,27 @@ export class MixerAudioEngine {
   fxDelayRNode: DelayNode | null = null;
   fxDelayFeedback: GainNode | null = null;
   fxDelayRFeedback: GainNode | null = null;
+  fxDelayCrossLtoR: GainNode | null = null;
+  fxDelayCrossRtoL: GainNode | null = null;
   fxEchoPreDelay: DelayNode | null = null;
   fxEchoHpf: BiquadFilterNode | null = null;
   fxEchoLpf: BiquadFilterNode | null = null;
   fxEchoWetGain: GainNode | null = null;
   fxEchoDirectGain: GainNode | null = null;
   fxEchoMerger: ChannelMergerNode | null = null;
+  fxModInput: GainNode | null = null;
+  fxModHpf: BiquadFilterNode | null = null;
   fxChorusDelay: DelayNode | null = null;
+  fxModDelayR: DelayNode | null = null;
   fxChorusLfo: OscillatorNode | null = null;
   fxChorusDepth: GainNode | null = null;
+  fxModLfoInvertGain: GainNode | null = null;
+  fxModFeedbackL: GainNode | null = null;
+  fxModFeedbackR: GainNode | null = null;
+  fxModMerger: ChannelMergerNode | null = null;
+  fxModWetGain: GainNode | null = null;
+  fxModDryGain: GainNode | null = null;
+  fxModOutBus: GainNode | null = null;
   fxPlateConvolver: ConvolverNode | null = null;
   fxPlatePreDelay: DelayNode | null = null;
   fxPlateLpf: BiquadFilterNode | null = null;
@@ -213,8 +244,11 @@ export class MixerAudioEngine {
       monoSum: boolean;
       licenseActivated: boolean;
       bpm: number;
+      proQBands?: ProQBand[];
+      roomEqActive?: boolean;
     },
   ): AudioContext {
+    this.currentBpm = ctxParams.bpm || 124;
     if (this.ctx) {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume().catch(() => {});
@@ -251,6 +285,16 @@ export class MixerAudioEngine {
     this.masterLpf = ctx.createBiquadFilter();
     this.masterLpf.type = 'lowpass';
     this.masterLpf.frequency.value = 20000;
+
+    // Master 6-Band Room Pro-Q Biquad Bank
+    this.masterProQFilters = Array.from({ length: 6 }, () => {
+      const bf = ctx.createBiquadFilter();
+      bf.type = 'peaking';
+      bf.frequency.value = 1000;
+      bf.Q.value = 1.0;
+      bf.gain.value = 0;
+      return bf;
+    });
 
     // True 31-Band 1/3-octave ISO Graphic EQ filters (20Hz..20kHz)
     this.masterGeqFilters = GEQ_31_FREQS.map((f) => {
@@ -324,6 +368,10 @@ export class MixerAudioEngine {
     this.masterBusGain.connect(this.masterHpf);
     this.masterHpf.connect(this.masterLpf);
     let mTail: AudioNode = this.masterLpf;
+    this.masterProQFilters.forEach((pqf) => {
+      mTail.connect(pqf);
+      mTail = pqf;
+    });
     this.masterGeqFilters.forEach((gf) => {
       mTail.connect(gf);
       mTail = gf;
@@ -385,6 +433,15 @@ export class MixerAudioEngine {
         });
     }
 
+    this.fxSlotInputGains = {
+      1: ctx.createGain(),
+      2: ctx.createGain(),
+      3: ctx.createGain(),
+      4: ctx.createGain(),
+    };
+    this.fxRouteSignature = '';
+
+    // Engine A: Main Reverb (Vintage / Hall / Room)
     this.fxReverbPreDelay = ctx.createDelay(0.2);
     this.fxReverbPreDelay.delayTime.value = 0.025;
     this.fxReverbConvolver = ctx.createConvolver();
@@ -399,6 +456,7 @@ export class MixerAudioEngine {
     this.fxReverbConvolver.connect(this.fxReverbLpf);
     this.fxReverbLpf.connect(this.fxReverbWetGain);
 
+    // Engine C: True Stereo Delay + Cross-Feedback
     this.fxEchoPreDelay = ctx.createDelay(0.25);
     this.fxEchoPreDelay.delayTime.value = 0.01;
     this.fxEchoHpf = ctx.createBiquadFilter();
@@ -416,10 +474,14 @@ export class MixerAudioEngine {
     this.fxDelayFeedback.gain.value = 0.55;
     this.fxDelayRFeedback = ctx.createGain();
     this.fxDelayRFeedback.gain.value = 0.55;
+    this.fxDelayCrossLtoR = ctx.createGain();
+    this.fxDelayCrossLtoR.gain.value = 0.14;
+    this.fxDelayCrossRtoL = ctx.createGain();
+    this.fxDelayCrossRtoL.gain.value = 0.14;
     this.fxEchoWetGain = ctx.createGain();
     this.fxEchoWetGain.gain.value = 1.0;
     this.fxEchoDirectGain = ctx.createGain();
-    this.fxEchoDirectGain.gain.value = 1.0;
+    this.fxEchoDirectGain.gain.value = 0.8;
     this.fxEchoMerger = ctx.createChannelMerger(2);
 
     this.fxEchoPreDelay.connect(this.fxEchoHpf);
@@ -430,21 +492,65 @@ export class MixerAudioEngine {
     this.fxDelayFeedback.connect(this.fxDelayNode);
     this.fxDelayRNode.connect(this.fxDelayRFeedback);
     this.fxDelayRFeedback.connect(this.fxDelayRNode);
+    // Stereo Cross-Feedback L <-> R
+    this.fxDelayNode.connect(this.fxDelayCrossLtoR);
+    this.fxDelayCrossLtoR.connect(this.fxDelayRNode);
+    this.fxDelayRNode.connect(this.fxDelayCrossRtoL);
+    this.fxDelayCrossRtoL.connect(this.fxDelayNode);
     this.fxDelayNode.connect(this.fxEchoMerger, 0, 0);
     this.fxDelayRNode.connect(this.fxEchoMerger, 0, 1);
     this.fxEchoMerger.connect(this.fxEchoWetGain);
+    this.fxEchoPreDelay.connect(this.fxEchoDirectGain);
 
+    // Engine D: True Stereo Modulation (Chorus / Flanger / Phaser / Dual Pitch)
+    this.fxModInput = ctx.createGain();
+    this.fxModInput.gain.value = 1.0;
+    this.fxModHpf = ctx.createBiquadFilter();
+    this.fxModHpf.type = 'highpass';
+    this.fxModHpf.frequency.value = 95;
     this.fxChorusDelay = ctx.createDelay(0.08);
-    this.fxChorusDelay.delayTime.value = 0.018;
+    this.fxChorusDelay.delayTime.value = 0.014;
+    this.fxModDelayR = ctx.createDelay(0.08);
+    this.fxModDelayR.delayTime.value = 0.014;
     this.fxChorusLfo = ctx.createOscillator();
     this.fxChorusLfo.type = 'sine';
     this.fxChorusLfo.frequency.value = 0.85;
     this.fxChorusDepth = ctx.createGain();
     this.fxChorusDepth.gain.value = 0.0035;
+    this.fxModLfoInvertGain = ctx.createGain();
+    this.fxModLfoInvertGain.gain.value = -0.5;
+    this.fxModFeedbackL = ctx.createGain();
+    this.fxModFeedbackL.gain.value = 0;
+    this.fxModFeedbackR = ctx.createGain();
+    this.fxModFeedbackR.gain.value = 0;
+    this.fxModMerger = ctx.createChannelMerger(2);
+    this.fxModWetGain = ctx.createGain();
+    this.fxModWetGain.gain.value = 0.72;
+    this.fxModDryGain = ctx.createGain();
+    this.fxModDryGain.gain.value = 0.5;
+    this.fxModOutBus = ctx.createGain();
+    this.fxModOutBus.gain.value = 1.0;
+
+    this.fxModInput.connect(this.fxModHpf);
+    this.fxModHpf.connect(this.fxChorusDelay);
+    this.fxModHpf.connect(this.fxModDelayR);
     this.fxChorusLfo.connect(this.fxChorusDepth);
     this.fxChorusDepth.connect(this.fxChorusDelay.delayTime);
+    this.fxChorusDepth.connect(this.fxModLfoInvertGain);
+    this.fxModLfoInvertGain.connect(this.fxModDelayR.delayTime);
+    this.fxChorusDelay.connect(this.fxModFeedbackL);
+    this.fxModFeedbackL.connect(this.fxChorusDelay);
+    this.fxModDelayR.connect(this.fxModFeedbackR);
+    this.fxModFeedbackR.connect(this.fxModDelayR);
+    this.fxChorusDelay.connect(this.fxModMerger, 0, 0);
+    this.fxModDelayR.connect(this.fxModMerger, 0, 1);
+    this.fxModMerger.connect(this.fxModWetGain);
+    this.fxModWetGain.connect(this.fxModOutBus);
+    this.fxModInput.connect(this.fxModDryGain);
+    this.fxModDryGain.connect(this.fxModOutBus);
     this.fxChorusLfo.start();
 
+    // Engine B: Secondary Reverb (Hall / Plate / Room)
     this.fxPlatePreDelay = ctx.createDelay(0.2);
     this.fxPlatePreDelay.delayTime.value = 0.014;
     this.fxPlateConvolver = ctx.createConvolver();
@@ -573,13 +679,13 @@ export class MixerAudioEngine {
 
         if (ch.kind === 'input') {
           faderGain.connect(fx1SendGain);
-          fx1SendGain.connect(this.fxReverbPreDelay!);
+          fx1SendGain.connect(this.fxSlotInputGains[1]!);
           faderGain.connect(fx2SendGain);
-          fx2SendGain.connect(this.fxEchoPreDelay!);
+          fx2SendGain.connect(this.fxSlotInputGains[2]!);
           faderGain.connect(fx3SendGain);
-          fx3SendGain.connect(this.fxChorusDelay!);
+          fx3SendGain.connect(this.fxSlotInputGains[3]!);
           faderGain.connect(fx4SendGain);
-          fx4SendGain.connect(this.fxPlatePreDelay!);
+          fx4SendGain.connect(this.fxSlotInputGains[4]!);
 
           // Pre-fader processed tap for stage Monitor & IEM buses
           trimGain.connect(mon1SendGain);
@@ -631,21 +737,102 @@ export class MixerAudioEngine {
         });
       });
 
-    const c1 = this.chains.get(FX1_CH_ID);
-    const c2 = this.chains.get(FX2_CH_ID);
-    const c3 = this.chains.get(FX3_CH_ID);
-    const c4 = this.chains.get(FX4_CH_ID);
-    if (c1) this.fxReverbWetGain.connect(c1.inputGain);
-    if (c2) {
-      this.fxEchoWetGain.connect(c2.inputGain);
-      this.fxEchoPreDelay.connect(this.fxEchoDirectGain);
-      this.fxEchoDirectGain.connect(c2.inputGain);
-    }
-    if (c3) this.fxChorusDelay.connect(c3.inputGain);
-    if (c4) this.fxPlateWetGain.connect(c4.inputGain);
-
+    this.syncDynamicFxRouting(ctxParams.fxRack);
     this.updateAllChannels(channels, ctxParams);
     return ctx;
+  }
+
+  private syncDynamicFxRouting(fxRack: FxRackState) {
+    if (!this.ctx) return;
+    const desired: Record<1 | 2 | 3 | 4, 'REVERB_A' | 'REVERB_B' | 'DELAY' | 'MOD' | 'BYPASS'> = {
+      1: 'BYPASS',
+      2: 'BYPASS',
+      3: 'BYPASS',
+      4: 'BYPASS',
+    };
+    const used = new Set<string>();
+    const slotsToBind: (1 | 2 | 3 | 4)[] = [1, 2, 3, 4];
+
+    for (const sid of slotsToBind) {
+      const cat = resolveFxSlotCategory(X32_PLUGIN_CATALOG, fxRack.slots[sid]?.engine || '');
+      if (cat === 'REVERB') {
+        if (!used.has('REVERB_A')) {
+          desired[sid] = 'REVERB_A';
+          used.add('REVERB_A');
+        } else if (!used.has('REVERB_B')) {
+          desired[sid] = 'REVERB_B';
+          used.add('REVERB_B');
+        }
+      } else if (cat === 'DELAY') {
+        if (!used.has('DELAY')) {
+          desired[sid] = 'DELAY';
+          used.add('DELAY');
+        }
+      } else if (cat === 'MODULATION') {
+        if (!used.has('MOD')) {
+          desired[sid] = 'MOD';
+          used.add('MOD');
+        }
+      }
+    }
+
+    const sig = slotsToBind.map((sid) => `${sid}:${desired[sid]}`).join('|');
+    if (this.fxRouteSignature === sig) return;
+    this.fxRouteSignature = sig;
+    this.fxEngineAssignments = desired;
+
+    // Safely disconnect FX slot input bridges and engine return buses before rewiring
+    for (const sid of slotsToBind) {
+      try {
+        this.fxSlotInputGains[sid]?.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    const engineOuts: (AudioNode | null)[] = [
+      this.fxReverbWetGain,
+      this.fxPlateWetGain,
+      this.fxEchoWetGain,
+      this.fxEchoDirectGain,
+      this.fxModOutBus,
+    ];
+    for (const outNode of engineOuts) {
+      try {
+        outNode?.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+
+    const retMap: Record<1 | 2 | 3 | 4, ChannelDspChain | undefined> = {
+      1: this.chains.get(FX1_CH_ID),
+      2: this.chains.get(FX2_CH_ID),
+      3: this.chains.get(FX3_CH_ID),
+      4: this.chains.get(FX4_CH_ID),
+    };
+
+    for (const sid of slotsToBind) {
+      const inBus = this.fxSlotInputGains[sid];
+      const retChain = retMap[sid];
+      if (!inBus || !retChain) continue;
+      const eng = desired[sid];
+      if (eng === 'REVERB_A' && this.fxReverbPreDelay && this.fxReverbWetGain) {
+        inBus.connect(this.fxReverbPreDelay);
+        this.fxReverbWetGain.connect(retChain.inputGain);
+      } else if (eng === 'REVERB_B' && this.fxPlatePreDelay && this.fxPlateWetGain) {
+        inBus.connect(this.fxPlatePreDelay);
+        this.fxPlateWetGain.connect(retChain.inputGain);
+      } else if (eng === 'DELAY' && this.fxEchoPreDelay && this.fxEchoWetGain && this.fxEchoDirectGain) {
+        inBus.connect(this.fxEchoPreDelay);
+        this.fxEchoWetGain.connect(retChain.inputGain);
+        this.fxEchoDirectGain.connect(retChain.inputGain);
+      } else if (eng === 'MOD' && this.fxModInput && this.fxModOutBus) {
+        inBus.connect(this.fxModInput);
+        this.fxModOutBus.connect(retChain.inputGain);
+      } else {
+        inBus.connect(retChain.inputGain);
+      }
+    }
   }
 
   createImpulseResponse(seconds = 2.2, decay = 2.5): AudioBuffer | null {
@@ -742,9 +929,103 @@ export class MixerAudioEngine {
       }
     });
 
+    // Resolve any FX5-FX8 (or FX1-FX4) INSERT_CH slots targeting this specific channel
+    const chInserts =
+      opts.licenseActivated && ch.kind === 'input'
+        ? resolveInsertSlotsForTarget(opts.fxRack, ch.id, X32_PLUGIN_CATALOG)
+        : [];
+
+    let insDeEssCut = 0;
+    let insDeEssFreq = 6500;
+    let insDeEssQ = (hd.cleanQ || 0.68) * 3.2;
+    let insLoDb = 0;
+    let insLoHz = 85;
+    let insMidDb = 0;
+    let insMidHz = 700;
+    let insHiDb = 0;
+    let insHiHz = 6500;
+    let insCompActive = false;
+    let insCompThr = ch.compThr;
+    let insCompRatio = 4.0;
+    let insCompAtkSec = (hd.compAtk || 13) / 1000;
+    let insCompRelSec = (hd.compRel || 150) / 1000;
+    let insOutGainDb = 0;
+
+    for (const { slot, pluginDef } of chInserts) {
+      const p = slot.pluginParams || {};
+      const eng = pluginDef.name.toLowerCase();
+      if (eng.includes('deesser')) {
+        const cutA = p.cutA ?? 6.5;
+        const cutB = p.cutB ?? 4.5;
+        if (cutB > cutA) {
+          insDeEssFreq = p.freqB ?? 8600;
+          insDeEssCut += cutB * 0.75;
+        } else {
+          insDeEssFreq = p.freqA ?? 5800;
+          insDeEssCut += cutA * 0.75;
+        }
+        insDeEssQ = Math.max(0.5, Math.min(4.0, p.qFactor ?? 2.2));
+      } else if (eng.includes('ultimo comp')) {
+        insCompActive = true;
+        const inPush = ((p.input ?? 14) - 14) * 0.55;
+        insCompThr = Math.max(-34, Math.min(-2, -16 - inPush));
+        insCompRatio = slot.ratio === 'ALL' ? 16 : Number.parseFloat(slot.ratio) || 4.5;
+        insCompAtkSec = Math.max(0.0005, 0.012 - ((p.attack ?? 4.5) / 7) * 0.01);
+        insCompRelSec = Math.max(0.03, 0.32 - ((p.release ?? 5) / 7) * 0.25);
+        insOutGainDb += p.output ?? 0;
+      } else if (eng.includes('fair comp')) {
+        insCompActive = true;
+        insCompThr = Math.max(-30, Math.min(0, p.threshold ?? -14));
+        insCompRatio = 2.0 + ((p.bias ?? 62) / 100) * 4.5;
+        insOutGainDb += p.outGain ?? 1.5;
+      } else if (eng.includes('leisure comp')) {
+        insCompActive = true;
+        insCompThr = Math.max(-30, Math.min(0, -((p.peakRed ?? 54) / 100) * 26));
+        insCompRatio = (p.limitMode ?? 35) > 65 ? 8.0 : 3.2;
+        insCompAtkSec = 0.01;
+        insCompRelSec = 0.22;
+        insOutGainDb += p.outGain ?? 2.0;
+      } else if (eng.includes('combinator')) {
+        insCompActive = true;
+        insCompThr = Math.max(-30, Math.min(0, p.threshold ?? -12));
+        insCompRatio = Math.max(1.2, Math.min(12, p.ratio ?? 3.2));
+        insOutGainDb += p.gain ?? 2.0;
+      } else if (eng.includes('exciter')) {
+        insHiHz = Math.max(1500, Math.min(12000, p.hiTune ?? 4800));
+        insHiDb += ((p.harmonics ?? 56) / 100) * ((p.zeroFill ?? 48) / 100) * 4.5;
+        insLoHz = Math.max(45, Math.min(180, p.bassTune ?? 85));
+        insLoDb += ((p.bigBottom ?? 52) / 100) * 3.8;
+      } else if (eng.includes('sub octaver')) {
+        insLoHz = Math.max(45, Math.min(160, p.xover ?? 95));
+        insLoDb += (((p.sub1 ?? 58) * 0.65 + (p.sub2 ?? 32) * 0.45) / 100) * 5.0;
+      } else if (eng.includes('xtec eq5')) {
+        insLoHz = Math.max(200, Math.min(1000, p.loPeakHz ?? 300));
+        insLoDb += (p.loPeakGain ?? 3.5) * 0.4;
+        insMidHz = Math.max(200, Math.min(7000, p.midDipHz ?? 700));
+        insMidDb -= (p.midDipAtt ?? 3.0) * 0.5;
+        insHiHz = Math.max(1500, Math.min(8000, p.hiPeakHz ?? 3000));
+        insHiDb += (p.hiPeakGain ?? 4.5) * 0.45;
+      } else if (eng.includes('dual xtec eq1')) {
+        insLoHz = 60;
+        insLoDb += (p.loBoost ?? 4.5) * 0.45;
+        insMidHz = 115;
+        insMidDb -= (p.loAtt ?? 3.0) * 0.4;
+        insHiHz = 10000;
+        insHiDb += ((p.hiBoost ?? 5.0) - (p.hiAtt ?? 1.5)) * 0.45;
+        insOutGainDb += p.gain ?? 0;
+      } else if (eng.includes('trueq')) {
+        insLoDb += (p.tiltLow ?? 0) * 0.45;
+        insMidDb += (p.lowMid ?? 0) * 0.45;
+        insHiDb += ((p.presence ?? 0) + (p.air ?? 0)) * 0.35;
+        insOutGainDb += p.outTrim ?? 0;
+      }
+    }
+
     const cleanOn = opts.licenseActivated && hd.stages?.cleaner;
-    d.deEsser.Q.setTargetAtTime(Math.max(0.4, Math.min(4.0, (hd.cleanQ || 0.68) * 3.2)), now, 0.02);
-    d.deEsser.gain.setTargetAtTime(cleanOn ? -Math.min(12, (hd.deEss || 0) * 1.7) : 0, now, 0.02);
+    const totalDeEssCut = (cleanOn ? Math.min(12, (hd.deEss || 0) * 1.7) : 0) + insDeEssCut;
+    d.deEsser.frequency.setTargetAtTime(insDeEssCut > 0 ? insDeEssFreq : 6500, now, 0.02);
+    d.deEsser.Q.setTargetAtTime(Math.max(0.4, Math.min(4.0, insDeEssQ)), now, 0.02);
+    d.deEsser.gain.setTargetAtTime(totalDeEssCut > 0 ? -Math.min(16, totalDeEssCut) : 0, now, 0.02);
 
     const xSide = ch.id === 5 ? opts.xtec.B : opts.xtec.A;
     const xtecMixGain = opts.xtec.transformer ? 1.5 : 1.15;
@@ -752,11 +1033,18 @@ export class MixerAudioEngine {
       const loHz = LO_FREQS[Math.round(xSide.loFreqIdx)] || 30;
       const hiHz = HI_FREQS[Math.round(xSide.hiFreqIdx)] || 8000;
       d.xtecLowBoost.frequency.setTargetAtTime(loHz, now, 0.015);
-      d.xtecLowBoost.gain.setTargetAtTime((xSide.loBoost + (xSide.gain || 0) * 0.25) * xtecMixGain, now, 0.015);
+      d.xtecLowBoost.gain.setTargetAtTime((xSide.loBoost + (xSide.gain || 0) * 0.25) * xtecMixGain + insLoDb, now, 0.015);
       d.xtecLowAtt.frequency.setTargetAtTime(loHz * 1.85, now, 0.015);
-      d.xtecLowAtt.gain.setTargetAtTime(-xSide.loAtt * 1.25, now, 0.015);
+      d.xtecLowAtt.gain.setTargetAtTime(-xSide.loAtt * 1.25 + insMidDb, now, 0.015);
       d.xtecHigh.frequency.setTargetAtTime(hiHz, now, 0.015);
-      d.xtecHigh.gain.setTargetAtTime((xSide.hiBoost - xSide.hiAtt) * 1.4, now, 0.015);
+      d.xtecHigh.gain.setTargetAtTime((xSide.hiBoost - xSide.hiAtt) * 1.4 + insHiDb, now, 0.015);
+    } else if (Math.abs(insLoDb) > 0.05 || Math.abs(insMidDb) > 0.05 || Math.abs(insHiDb) > 0.05) {
+      d.xtecLowBoost.frequency.setTargetAtTime(insLoHz, now, 0.015);
+      d.xtecLowBoost.gain.setTargetAtTime(Math.max(-9, Math.min(9, insLoDb)), now, 0.015);
+      d.xtecLowAtt.frequency.setTargetAtTime(insMidHz, now, 0.015);
+      d.xtecLowAtt.gain.setTargetAtTime(Math.max(-9, Math.min(9, insMidDb)), now, 0.015);
+      d.xtecHigh.frequency.setTargetAtTime(insHiHz, now, 0.015);
+      d.xtecHigh.gain.setTargetAtTime(Math.max(-9, Math.min(9, insHiDb)), now, 0.015);
     } else {
       d.xtecLowBoost.gain.setTargetAtTime(0, now, 0.015);
       d.xtecLowAtt.gain.setTargetAtTime(0, now, 0.015);
@@ -771,7 +1059,7 @@ export class MixerAudioEngine {
       d.shaper.curve = makeSaturationCurve(hd.satDrive || 0, hd.satMix || 60, hd.clipThr || 0, satOn, clipOn) as Float32Array<ArrayBuffer>;
     }
 
-    const compActive = ch.compOn && opts.licenseActivated && (!hd.stages || hd.stages.comp !== false);
+    const compActive = (ch.compOn && opts.licenseActivated && (!hd.stages || hd.stages.comp !== false)) || insCompActive;
     const modelRatioMap: Record<string, number> = {
       'Diode Bridge': 4.0,
       'VCA Punch': 6.0,
@@ -784,21 +1072,29 @@ export class MixerAudioEngine {
       'Opto 2A': 24,
       'FET 76': 8,
     };
-    let targetRatio = compActive ? modelRatioMap[hd.compModel] || 4.5 : 1;
+    let targetRatio = compActive ? (insCompActive ? insCompRatio : modelRatioMap[hd.compModel] || 4.5) : 1;
     if (compActive && hd.limiter) targetRatio = Math.max(targetRatio, 16);
     if (compActive && ch.id === FX1_CH_ID && opts.fxRack.slots[1]) {
       const r = opts.fxRack.slots[1].ratio;
       targetRatio = r === 'ALL' ? 18 : parseFloat(r) || targetRatio;
     }
-    d.comp.threshold.setTargetAtTime(compActive ? ch.compThr : 0, now, 0.015);
+    const finalCompThr = insCompActive
+      ? Math.min(ch.compOn ? ch.compThr : 0, insCompThr)
+      : compActive
+        ? ch.compThr
+        : 0;
+    d.comp.threshold.setTargetAtTime(finalCompThr, now, 0.015);
     d.comp.ratio.setTargetAtTime(targetRatio, now, 0.02);
     d.comp.knee.setTargetAtTime(modelKneeMap[hd.compModel] || 12, now, 0.02);
-    d.comp.attack.setTargetAtTime(Math.max(0.001, (hd.compAtk || 13) / 1000), now, 0.02);
-    d.comp.release.setTargetAtTime(Math.max(0.02, (hd.compRel || 150) / 1000), now, 0.02);
+    d.comp.attack.setTargetAtTime(Math.max(0.0005, insCompActive ? insCompAtkSec : (hd.compAtk || 13) / 1000), now, 0.02);
+    d.comp.release.setTargetAtTime(Math.max(0.02, insCompActive ? insCompRelSec : (hd.compRel || 150) / 1000), now, 0.02);
 
     const trBoostDb = hd.stages?.transients && opts.licenseActivated ? ((hd.trIntensity || 0) / 100) * 1.6 * amtScale : 0;
     const compOutDb = compActive ? (hd.compOut || 0) * ((hd.compMix ?? 100) / 100) * 0.25 : 0;
-    const outTrimLin = Math.pow(10, ((hd.masterOut || 0) + (hd.trOutDb || 0) * 0.25 + trBoostDb + compOutDb) / 20);
+    const outTrimLin = Math.pow(
+      10,
+      ((hd.masterOut || 0) + (hd.trOutDb || 0) * 0.25 + trBoostDb + compOutDb + Math.max(-12, Math.min(12, insOutGainDb * 0.5))) / 20,
+    );
     d.trimGain.gain.setTargetAtTime(outTrimLin, now, 0.02);
 
     const widthScale = hd.monoizer ? 0 : (hd.masterWidth ?? 100) / 100;
@@ -860,6 +1156,20 @@ export class MixerAudioEngine {
     }
   }
 
+  updateMasterRoomEq(proQBands: ProQBand[], roomEqActive: boolean, licenseActivated = true) {
+    if (!this.ctx || this.masterProQFilters.length === 0) return;
+    const now = this.ctx.currentTime;
+    const specs = extractMasterProQFilterSpecs(proQBands, roomEqActive && licenseActivated);
+    this.masterProQFilters.forEach((bf, idx) => {
+      const spec = specs[idx];
+      if (!spec) return;
+      if (bf.type !== spec.type) bf.type = spec.type;
+      bf.frequency.setTargetAtTime(spec.frequency, now, 0.02);
+      bf.Q.setTargetAtTime(spec.Q, now, 0.02);
+      bf.gain.setTargetAtTime(spec.gain, now, 0.02);
+    });
+  }
+
   updateMasterGeq(geq: GeqState, licenseActivated = true) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
@@ -888,6 +1198,8 @@ export class MixerAudioEngine {
     global: GlobalParams,
     talkback: boolean,
     licenseActivated = true,
+    proQBands?: ProQBand[],
+    roomEqActive?: boolean,
   ) {
     if (!this.ctx || !this.masterBusGain) return;
     const m = channels.find((c) => c.isMaster);
@@ -917,6 +1229,9 @@ export class MixerAudioEngine {
       this.mtx1BusGain.gain.setTargetAtTime(mtxGain, now, 0.015);
     }
     this.updateMasterGeq(geq, licenseActivated);
+    if (proQBands) {
+      this.updateMasterRoomEq(proQBands, Boolean(roomEqActive), licenseActivated);
+    }
   }
 
   updateAllChannels(
@@ -929,6 +1244,8 @@ export class MixerAudioEngine {
       talkback: boolean;
       monoSum: boolean;
       licenseActivated: boolean;
+      proQBands?: ProQBand[];
+      roomEqActive?: boolean;
     },
     delta?: {
       prevChannels?: MixerChannel[];
@@ -980,7 +1297,15 @@ export class MixerAudioEngine {
       });
     }
     if (!delta?.skipMaster) {
-      this.updateMaster(channels, ctxParams.geq, ctxParams.global, ctxParams.talkback, ctxParams.licenseActivated);
+      this.updateMaster(
+        channels,
+        ctxParams.geq,
+        ctxParams.global,
+        ctxParams.talkback,
+        ctxParams.licenseActivated,
+        ctxParams.proQBands,
+        ctxParams.roomEqActive,
+      );
     }
     if (!delta?.skipWorklet) {
       this.updateMasterWorklet(channels, ctxParams.monoSum, ctxParams.licenseActivated, ctxParams.fxRack);
@@ -1008,13 +1333,13 @@ export class MixerAudioEngine {
       if (p) p.setTargetAtTime(val, now, 0.02);
     };
 
-    // Apply X32 Edison EX1 stereo spread if active on FX1-FX8
+    // Apply X32 Edison EX1 stereo spread if active on Master / Bus / Parallel
     let edisonMult = 1.0;
     if (licenseActivated && fxRack) {
-      for (const id of [1, 2, 3, 4, 5, 6, 7, 8] as const) {
-        const sl = fxRack.slots[id];
-        if (sl?.power && sl.engine.toLowerCase().includes('edison') && sl.pluginParams) {
-          edisonMult = Math.max(0.2, Math.min(1.8, (sl.pluginParams.spread ?? 100) / 100));
+      const masterIns = resolveInsertSlotsForTarget(fxRack, MASTER_CH_ID, X32_PLUGIN_CATALOG);
+      for (const { slot } of masterIns) {
+        if (slot.engine.toLowerCase().includes('edison') && slot.pluginParams) {
+          edisonMult = Math.max(0.2, Math.min(1.8, (slot.pluginParams.spread ?? 100) / 100));
           break;
         }
       }
@@ -1038,56 +1363,24 @@ export class MixerAudioEngine {
 
   applyFxRackParams(fxRack: FxRackState, licenseActivated = true) {
     if (!this.ctx) return;
+    this.syncDynamicFxRouting(fxRack);
     const now = this.ctx.currentTime;
-    const activeEchoSlot =
-      (fxRack.activeSlot !== 'XTEC' && fxRack.slots[fxRack.activeSlot]?.echo
-        ? fxRack.slots[fxRack.activeSlot]
-        : null) ||
-      fxRack.slots[3] ||
-      fxRack.slots[2];
-    const echo = activeEchoSlot?.echo;
-    if (activeEchoSlot && this.fxDelayNode && this.fxDelayFeedback) {
-      if (echo) {
-        const delaySec = Math.max(0.005, Math.min(1.8, echo.delayMs / 1000));
-        const pingPongRatio = echo.mode === 'PING_PONG' ? 0.5 : 1;
-        const rDelaySec = Math.max(
-          0.005,
-          Math.min(
-            1.9,
-            delaySec * pingPongRatio * (1 + echo.rChDelayOffsetPct / 100) +
-              (echo.rChPreDelayPct / 100) * 0.04,
-          ),
-        );
-        const fb = licenseActivated && activeEchoSlot.power ? Math.min(0.88, Math.max(0, echo.repeatPct / 100)) : 0;
-        const tapeLpfHz =
-          echo.mode === 'MOD_TAPE' ? Math.min(echo.lpfHz, 8500) : Math.max(1500, Math.min(20000, echo.lpfHz));
-        this.fxDelayNode.delayTime.setTargetAtTime(delaySec, now, 0.03);
-        this.fxDelayRNode?.delayTime.setTargetAtTime(rDelaySec, now, 0.03);
-        this.fxDelayFeedback.gain.setTargetAtTime(fb, now, 0.03);
-        this.fxDelayRFeedback?.gain.setTargetAtTime(
-          echo.mode === 'PING_PONG' ? Math.min(0.88, fb * 0.92) : fb,
-          now,
-          0.03,
-        );
-        this.fxEchoPreDelay?.delayTime.setTargetAtTime(Math.max(0, Math.min(0.2, echo.preDelayMs / 1000)), now, 0.02);
-        this.fxEchoHpf?.frequency.setTargetAtTime(Math.max(20, Math.min(800, echo.hpfHz)), now, 0.02);
-        this.fxEchoLpf?.frequency.setTargetAtTime(tapeLpfHz, now, 0.02);
-        this.fxEchoWetGain?.gain.setTargetAtTime(licenseActivated && activeEchoSlot.power ? echo.levelPct / 100 : 0, now, 0.02);
-        this.fxEchoDirectGain?.gain.setTargetAtTime(echo.directPct / 100, now, 0.02);
-      } else {
-        const delaySec = Math.max(0.06, Math.min(1.4, 0.12 + (activeEchoSlot.p1 / 100) * 0.75));
-        this.fxDelayNode.delayTime.setTargetAtTime(delaySec, now, 0.03);
-        const fb = licenseActivated && activeEchoSlot.power ? Math.min(0.75, 0.12 + (activeEchoSlot.p2 / 100) * 0.55) : 0;
-        this.fxDelayFeedback.gain.setTargetAtTime(fb, now, 0.03);
+
+    const findSlotForEngine = (eng: 'REVERB_A' | 'REVERB_B' | 'DELAY' | 'MOD') => {
+      for (const sid of [1, 2, 3, 4] as const) {
+        if (this.fxEngineAssignments[sid] === eng) return fxRack.slots[sid];
       }
-    }
-    const s1 = fxRack.slots[1];
-    if (s1 && this.fxReverbConvolver) {
-      const p = s1.pluginParams;
+      return null;
+    };
+
+    // 1. Engine A (Main Reverb)
+    const revASlot = findSlotForEngine('REVERB_A');
+    if (revASlot && this.fxReverbConvolver) {
+      const p = revASlot.pluginParams;
       const rev = computeReverbIrParams(
-        p?.decay !== undefined ? Math.min(100, Math.max(0, (p.decay / 6) * 100)) : s1.p1,
-        p?.hiCut !== undefined ? Math.min(100, Math.max(0, ((p.hiCut - 1500) / 16500) * 100)) : s1.p3,
-        s1.engine.toLowerCase().includes('plate'),
+        p?.decay !== undefined ? Math.min(100, Math.max(0, (p.decay / 6) * 100)) : revASlot.p1,
+        p?.hiCut !== undefined ? Math.min(100, Math.max(0, ((p.hiCut - 1500) / 16500) * 100)) : revASlot.p3,
+        revASlot.engine.toLowerCase().includes('plate'),
       );
       const revKey = `${rev.seconds.toFixed(1)}_${rev.decayExp.toFixed(1)}`;
       if (this.fxReverbIrKey !== revKey) {
@@ -1099,47 +1392,80 @@ export class MixerAudioEngine {
       const lpfHz = p?.hiCut !== undefined ? Math.max(1500, Math.min(20000, p.hiCut)) : rev.lpfHz;
       this.fxReverbPreDelay?.delayTime.setTargetAtTime(preSec, now, 0.02);
       this.fxReverbLpf?.frequency.setTargetAtTime(lpfHz, now, 0.03);
-      this.fxReverbWetGain?.gain.setTargetAtTime(licenseActivated && s1.power ? 0.55 + (s1.p2 / 100) * 0.7 : 0, now, 0.02);
+      this.fxReverbWetGain?.gain.setTargetAtTime(licenseActivated && revASlot.power ? 0.55 + (revASlot.p2 / 100) * 0.7 : 0, now, 0.02);
     }
 
-    const s4 = fxRack.slots[4];
-    if (s4 && this.fxChorusLfo && this.fxChorusDepth) {
-      const p4 = s4.pluginParams;
-      const modBase = echo?.mode === 'MOD_TAPE' ? 0.7 + (echo.modDepthPct / 100) * 1.4 : 1;
-      const modMult = (s4.echo ? 0.5 + (s4.echo.modDepthPct / 100) * 1.5 : 1) * modBase;
-      const rate = p4?.speed !== undefined ? Math.max(0.08, Math.min(5.0, p4.speed)) : 0.25 + (s4.p1 / 100) * 3.2;
-      const depthVal = p4?.depth !== undefined ? p4.depth : s4.p2;
-      const depth = licenseActivated && s4.power ? (0.001 + (depthVal / 100) * 0.008) * modMult : 0;
-      this.fxChorusLfo.frequency.setTargetAtTime(rate, now, 0.03);
-      this.fxChorusDepth.gain.setTargetAtTime(depth, now, 0.03);
-
-      if (this.fxPlateConvolver) {
-        const plate = computeReverbIrParams(s4.p1, s4.p3, true);
-        const plateKey = `${plate.seconds.toFixed(1)}_${plate.decayExp.toFixed(1)}`;
-        if (this.fxPlateIrKey !== plateKey) {
-          this.fxPlateIrKey = plateKey;
-          const nextIr = this.createImpulseResponse(plate.seconds, plate.decayExp);
-          if (nextIr) this.fxPlateConvolver.buffer = nextIr;
-        }
-        this.fxPlatePreDelay?.delayTime.setTargetAtTime(plate.preDelaySec, now, 0.02);
-        this.fxPlateLpf?.frequency.setTargetAtTime(plate.lpfHz, now, 0.03);
-        this.fxPlateWetGain?.gain.setTargetAtTime(licenseActivated && s4.power ? 0.5 + (s4.p2 / 100) * 0.7 : 0, now, 0.02);
+    // 2. Engine B (Secondary Reverb — Hall / Plate / Room)
+    const revBSlot = findSlotForEngine('REVERB_B');
+    if (revBSlot && this.fxPlateConvolver) {
+      const pB = revBSlot.pluginParams;
+      const plate = computeReverbIrParams(
+        pB?.decay !== undefined ? Math.min(100, Math.max(0, (pB.decay / 6) * 100)) : revBSlot.p1,
+        pB?.hiCut !== undefined ? Math.min(100, Math.max(0, ((pB.hiCut - 1500) / 16500) * 100)) : revBSlot.p3,
+        revBSlot.engine.toLowerCase().includes('plate'),
+      );
+      const plateKey = `${plate.seconds.toFixed(1)}_${plate.decayExp.toFixed(1)}`;
+      if (this.fxPlateIrKey !== plateKey) {
+        this.fxPlateIrKey = plateKey;
+        const nextIr = this.createImpulseResponse(plate.seconds, plate.decayExp);
+        if (nextIr) this.fxPlateConvolver.buffer = nextIr;
       }
+      const preSec = pB?.preDelay !== undefined ? Math.max(0, Math.min(0.18, pB.preDelay / 1000)) : plate.preDelaySec;
+      const lpfHz = pB?.hiCut !== undefined ? Math.max(1500, Math.min(20000, pB.hiCut)) : plate.lpfHz;
+      this.fxPlatePreDelay?.delayTime.setTargetAtTime(preSec, now, 0.02);
+      this.fxPlateLpf?.frequency.setTargetAtTime(lpfHz, now, 0.03);
+      this.fxPlateWetGain?.gain.setTargetAtTime(licenseActivated && revBSlot.power ? 0.5 + (revBSlot.p2 / 100) * 0.7 : 0, now, 0.02);
     }
 
-    // Apply X32 Compact FX5-FX8 Insert Enhancers / Exciter / Sub Octaver / EQ5 / TruEQ to Master Insert Chain
+    // 3. Engine C (True Stereo Delay + Cross-Feedback)
+    const delaySlot = findSlotForEngine('DELAY') || fxRack.slots[3];
+    if (delaySlot && this.fxDelayNode && this.fxDelayFeedback) {
+      const dly = computeDelaySlotDspParams(delaySlot, this.currentBpm);
+      const enabled = licenseActivated && delaySlot.power;
+      this.fxDelayNode.delayTime.setTargetAtTime(dly.delayLSec, now, 0.03);
+      this.fxDelayRNode?.delayTime.setTargetAtTime(dly.delayRSec, now, 0.03);
+      this.fxDelayFeedback.gain.setTargetAtTime(enabled ? dly.feedbackL : 0, now, 0.03);
+      this.fxDelayRFeedback?.gain.setTargetAtTime(enabled ? dly.feedbackR : 0, now, 0.03);
+      this.fxDelayCrossLtoR?.gain.setTargetAtTime(enabled ? dly.crossFeedback : 0, now, 0.03);
+      this.fxDelayCrossRtoL?.gain.setTargetAtTime(enabled ? dly.crossFeedback : 0, now, 0.03);
+      this.fxEchoPreDelay?.delayTime.setTargetAtTime(dly.preDelaySec, now, 0.02);
+      this.fxEchoHpf?.frequency.setTargetAtTime(dly.hpfHz, now, 0.02);
+      this.fxEchoLpf?.frequency.setTargetAtTime(dly.lpfHz, now, 0.02);
+      this.fxEchoWetGain?.gain.setTargetAtTime(enabled ? dly.wetGain : 0, now, 0.02);
+      this.fxEchoDirectGain?.gain.setTargetAtTime(enabled ? dly.directGain : 0, now, 0.02);
+    }
+
+    // 4. Engine D (True Stereo Modulation Engine — Chorus / Flanger / Phaser / Dual Pitch)
+    const modSlot = findSlotForEngine('MOD') || fxRack.slots[4];
+    if (modSlot && this.fxChorusLfo && this.fxChorusDepth) {
+      const mod = computeModulationSlotDspParams(modSlot);
+      const enabled = licenseActivated && modSlot.power;
+      this.fxChorusLfo.frequency.setTargetAtTime(mod.rateHz, now, 0.03);
+      this.fxChorusDelay?.delayTime.setTargetAtTime(mod.baseDelaySec, now, 0.03);
+      this.fxModDelayR?.delayTime.setTargetAtTime(mod.baseDelaySec, now, 0.03);
+      this.fxChorusDepth.gain.setTargetAtTime(enabled ? mod.depthSec : 0, now, 0.03);
+      this.fxModLfoInvertGain?.gain.setTargetAtTime(mod.lfoInvertGain, now, 0.03);
+      this.fxModFeedbackL?.gain.setTargetAtTime(enabled ? mod.feedbackGain : 0, now, 0.03);
+      this.fxModFeedbackR?.gain.setTargetAtTime(enabled ? mod.feedbackGain : 0, now, 0.03);
+      this.fxModHpf?.frequency.setTargetAtTime(mod.loCutHz, now, 0.03);
+      this.fxModWetGain?.gain.setTargetAtTime(enabled ? mod.wetGain : 0, now, 0.02);
+      this.fxModDryGain?.gain.setTargetAtTime(enabled ? mod.dryGain : 0, now, 0.02);
+    }
+
+    // 5. Apply FX5-FX8 Inserts targeted at MAIN L/R (63), BUS_GROUP, or PARALLEL (channel inserts run in updateChannel)
     let hiShelfDb = 0;
     let hiShelfHz = 5200;
     let subShelfDb = 0;
     let subShelfHz = 85;
     let midPeakDb = 0;
     let midPeakHz = 700;
+    let masterCompThr = -6;
+    let masterCompRatio = 3.0;
 
     if (licenseActivated) {
-      ([5, 6, 7, 8, 1, 2, 3, 4] as const).forEach((id) => {
-        const sl = fxRack.slots[id];
-        if (!sl?.power || !sl.pluginParams) return;
-        const p = sl.pluginParams;
+      const masterInserts = resolveInsertSlotsForTarget(fxRack, MASTER_CH_ID, X32_PLUGIN_CATALOG);
+      for (const { slot: sl } of masterInserts) {
+        const p = sl.pluginParams || {};
         const eng = sl.engine.toLowerCase();
         if (eng.includes('exciter')) {
           hiShelfHz = Math.max(1500, Math.min(12000, p.hiTune ?? 4800));
@@ -1155,43 +1481,41 @@ export class MixerAudioEngine {
           hiShelfHz = Math.max(1500, Math.min(8000, p.hiPeakHz ?? 3000));
           hiShelfDb += (p.hiPeakGain ?? 4) * 0.45;
           subShelfDb += (p.loPeakGain ?? 3) * 0.35;
+        } else if (eng.includes('dual xtec eq1')) {
+          subShelfHz = 60;
+          subShelfDb += (p.loBoost ?? 4.5) * 0.42;
+          midPeakHz = 120;
+          midPeakDb -= (p.loAtt ?? 3.0) * 0.38;
+          hiShelfHz = 10000;
+          hiShelfDb += ((p.hiBoost ?? 5.0) - (p.hiAtt ?? 1.5)) * 0.45;
         } else if (eng.includes('trueq')) {
           subShelfDb += (p.tiltLow ?? 0) * 0.5;
           midPeakDb += (p.lowMid ?? 0) * 0.5;
           hiShelfDb += ((p.air ?? 0) + (p.presence ?? 0)) * 0.35;
         } else if (eng.includes('deesser')) {
-          midPeakHz = Math.max(2500, Math.min(12000, p.freqHi ?? 6800));
-          midPeakDb -= ((p.gainHi ?? 40) / 100) * 5.2;
-        } else if (eng.includes('combinator') && this.masterCompressor) {
-          this.masterCompressor.threshold.setTargetAtTime(
-            Math.max(-30, Math.min(0, p.threshold ?? -12)),
-            now,
-            0.02,
-          );
-          this.masterCompressor.ratio.setTargetAtTime(
-            Math.max(1.2, Math.min(12, p.ratio ?? 3.2)),
-            now,
-            0.02,
-          );
-        } else if (eng.includes('fair comp') && this.masterCompressor) {
-          const thr = Math.max(-28, Math.min(0, p.threshold ?? -10));
-          const biasRatio = 2.0 + ((p.bias ?? 50) / 100) * 4.5;
-          this.masterCompressor.threshold.setTargetAtTime(thr, now, 0.02);
-          this.masterCompressor.ratio.setTargetAtTime(biasRatio, now, 0.02);
-        } else if (eng.includes('ultimo comp') && this.masterCompressor) {
-          const inPush = ((p.input ?? 24) - 24) * 0.45;
-          const thr = Math.max(-32, Math.min(-2, -14 - inPush));
-          const ratioNum = sl.ratio === 'ALL' ? 16 : Number.parseFloat(sl.ratio) || 4;
-          this.masterCompressor.threshold.setTargetAtTime(thr, now, 0.02);
-          this.masterCompressor.ratio.setTargetAtTime(ratioNum, now, 0.02);
-        } else if (eng.includes('leisure comp') && this.masterCompressor) {
-          const thr = Math.max(-28, Math.min(0, -((p.peakRed ?? 42) / 100) * 26));
-          this.masterCompressor.threshold.setTargetAtTime(thr, now, 0.025);
-          this.masterCompressor.ratio.setTargetAtTime(p.limitSw ? 8 : 3.2, now, 0.025);
+          const cutA = p.cutA ?? 6.5;
+          const cutB = p.cutB ?? 4.5;
+          midPeakHz = Math.max(2500, Math.min(14000, cutB > cutA ? p.freqB ?? 8600 : p.freqA ?? 5800));
+          midPeakDb -= Math.max(cutA, cutB) * 0.55;
+        } else if (eng.includes('combinator')) {
+          masterCompThr = Math.max(-30, Math.min(0, p.threshold ?? -12));
+          masterCompRatio = Math.max(1.2, Math.min(12, p.ratio ?? 3.2));
+        } else if (eng.includes('fair comp')) {
+          masterCompThr = Math.max(-28, Math.min(0, p.threshold ?? -10));
+          masterCompRatio = 2.0 + ((p.bias ?? 50) / 100) * 4.5;
+        } else if (eng.includes('ultimo comp')) {
+          const inPush = ((p.input ?? 14) - 14) * 0.45;
+          masterCompThr = Math.max(-32, Math.min(-2, -14 - inPush));
+          masterCompRatio = sl.ratio === 'ALL' ? 16 : Number.parseFloat(sl.ratio) || 4;
+        } else if (eng.includes('leisure comp')) {
+          masterCompThr = Math.max(-28, Math.min(0, -((p.peakRed ?? 42) / 100) * 26));
+          masterCompRatio = (p.limitMode ?? 35) > 65 ? 8 : 3.2;
         }
-      });
+      }
     }
 
+    this.masterCompressor?.threshold.setTargetAtTime(masterCompThr, now, 0.02);
+    this.masterCompressor?.ratio.setTargetAtTime(masterCompRatio, now, 0.02);
     this.masterSubOctShelf?.frequency.setTargetAtTime(subShelfHz, now, 0.025);
     this.masterSubOctShelf?.gain.setTargetAtTime(Math.max(-8, Math.min(9, subShelfDb)), now, 0.025);
     this.masterMidSculpt?.frequency.setTargetAtTime(midPeakHz, now, 0.025);
@@ -1252,6 +1576,8 @@ export class MixerAudioEngine {
     }
     this.ctx = null;
     this.chains.clear();
+    this.masterProQFilters = [];
+    this.fxRouteSignature = '';
     this.masterWorklet = null;
     this.masterWorkletActive = false;
     this.masterLimiterGrDb = 0;
@@ -1765,6 +2091,8 @@ export class MixerAudioEngine {
       const c2 = this.chains.get(2);
       const c3 = this.chains.get(3);
       const c5 = this.chains.get(5);
+      const c6 = this.chains.get(6);
+      const c7 = this.chains.get(7);
       const c8 = this.chains.get(8);
       if (step % 4 === 0 && c1) this.synthKick(t, c1.inputGain);
       if (step % 8 === 4 && c2) this.synthSnare(t, c2.inputGain);
@@ -1772,6 +2100,14 @@ export class MixerAudioEngine {
       if ([0, 2, 3, 6, 8, 10, 14].includes(step % 16) && c5) {
         const notes = [55, 55, 65.41, 73.42, 55, 82.41, 65.41];
         this.synthBass(t, notes[step % notes.length], c5.inputGain);
+      }
+      if ([2, 6, 10, 14].includes(step % 16) && c6) {
+        const chordRoots = [220, 261.63, 293.66, 329.63];
+        this.synthGuitar(t, chordRoots[Math.floor(step / 4) % chordRoots.length], c6.inputGain);
+      }
+      if (step % 8 === 0 && c7) {
+        const padRoots = [220, 196, 174.61, 164.81];
+        this.synthKeys(t, padRoots[Math.floor(step / 8) % padRoots.length], c7.inputGain);
       }
       if (step % 4 === 0 && c8) {
         const leadNotes = [220, 261.63, 329.63, 392.0];
@@ -1858,6 +2194,43 @@ export class MixerAudioEngine {
     g.connect(dest);
     osc.start(t);
     osc.stop(t + 0.23);
+  }
+
+  private synthGuitar(t: number, freq: number, dest: AudioNode) {
+    if (!this.ctx) return;
+    const osc = this.ctx.createOscillator();
+    const bp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq * 1.5, t);
+    bp.type = 'bandpass';
+    bp.frequency.value = 1450;
+    bp.Q.value = 1.1;
+    g.gain.setValueAtTime(0.22, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(dest);
+    osc.start(t);
+    osc.stop(t + 0.15);
+  }
+
+  private synthKeys(t: number, rootFreq: number, dest: AudioNode) {
+    if (!this.ctx) return;
+    [1, 1.25].forEach((ratio) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(rootFreq * ratio, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.11, t + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.62);
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.64);
+    });
   }
 
   private synthLead(t: number, freq: number, dest: AudioNode) {
@@ -2066,6 +2439,7 @@ export class MixerAudioEngine {
   }
 
   updateDelayTime(bpm: number, mult = 0.75) {
+    this.currentBpm = bpm || 124;
     if (this.fxDelayNode && this.ctx) {
       const delaySec = Math.max(0.04, Math.min(1.0, (60 / bpm) * mult));
       this.fxDelayNode.delayTime.setTargetAtTime(delaySec, this.ctx.currentTime, 0.02);

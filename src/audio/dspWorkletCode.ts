@@ -23,6 +23,10 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
     this.slowEnv = 0;
     this.limGain = 1;
     this.minLimGain = 1;
+    this.dcInPrevL = 0;
+    this.dcInPrevR = 0;
+    this.dcOutPrevL = 0;
+    this.dcOutPrevR = 0;
     this.telemetrySamples = 0;
     this.lastSentGrDb = 0;
   }
@@ -90,11 +94,23 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
         }
       }
 
-      // True-Peak Soft-Knee Lookahead Limiter
+      // 1st-Order DC Blocker (keeps subwoofer excursion clean after asymmetric/tape clipping)
+      const dcL = l - this.dcInPrevL + 0.9992 * this.dcOutPrevL;
+      this.dcInPrevL = l;
+      this.dcOutPrevL = dcL;
+      l = dcL;
+
+      const dcR = r - this.dcInPrevR + 0.9992 * this.dcOutPrevR;
+      this.dcInPrevR = r;
+      this.dcOutPrevR = dcR;
+      r = dcR;
+
+      // True-Peak Soft-Knee Lookahead Limiter with program-dependent release
       if (limiterOn) {
         const peak = Math.max(Math.abs(l), Math.abs(r));
         const targetGain = peak > ceilingLin ? ceilingLin / (peak + 1e-9) : 1.0;
-        const coef = targetGain < this.limGain ? 0.35 : 0.0025;
+        const releaseCoef = this.limGain < 0.8 ? 0.0014 : 0.0032;
+        const coef = targetGain < this.limGain ? 0.35 : releaseCoef;
         this.limGain += (targetGain - this.limGain) * coef;
         if (this.limGain < this.minLimGain) this.minLimGain = this.limGain;
         l *= this.limGain;

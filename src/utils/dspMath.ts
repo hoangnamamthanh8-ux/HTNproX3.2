@@ -8,8 +8,10 @@ import {
   EqBandParam,
   EqModel,
   FbeNotch,
+  FxRackState,
   FxRouteMode,
   FxSlotId,
+  FxSlotState,
   MixerChannel,
   MultiInputRoute,
   MultiOutputRoute,
@@ -19,6 +21,7 @@ import {
   ScribbleColor,
   StripIconKey,
   VocalStage,
+  X32PluginCategory,
   X32PluginDef,
 } from '../types/mixer';
 
@@ -1876,11 +1879,307 @@ server.on('upgrade', (req, socket) => {
   socket.on('error', () => clients.delete(socket));
 });
 
-server.listen(WS_PORT, '0.0.0.0', () => {
-  console.log('[OSC Bridge] WebSocket server ws://localhost:' + WS_PORT);
-});
-`;
+  server.listen(WS_PORT, '0.0.0.0', () => {
+    console.log('[OSC Bridge] WebSocket server ws://localhost:' + WS_PORT);
+  });
+  `;
 }
+
+export function resolveFxSlotCategory(
+  catalog: X32PluginDef[],
+  engineName: string,
+): X32PluginCategory {
+  const matched = catalog.find(
+    (p) => p.name.toLowerCase() === String(engineName || '').trim().toLowerCase(),
+  );
+  if (matched) return matched.category;
+
+  const lower = String(engineName || '').toLowerCase();
+  if (lower.includes('delay') || lower.includes('echo') || lower.includes('tap')) {
+    return 'DELAY';
+  }
+  if (
+    lower.includes('chorus') ||
+    lower.includes('flanger') ||
+    lower.includes('phaser') ||
+    lower.includes('pitch') ||
+    lower.includes('mod')
+  ) {
+    return 'MODULATION';
+  }
+  if (
+    lower.includes('comp') ||
+    lower.includes('combinator') ||
+    lower.includes('deesser') ||
+    lower.includes('limiter')
+  ) {
+    return 'DYNAMICS';
+  }
+  if (
+    lower.includes('exciter') ||
+    lower.includes('octaver') ||
+    lower.includes('edison') ||
+    lower.includes('xtec') ||
+    lower.includes('trueq')
+  ) {
+    return 'EQ_ENHANCER';
+  }
+  return 'REVERB';
+}
+
+export interface ComputedDelayDspParams {
+  delayLSec: number;
+  delayRSec: number;
+  preDelaySec: number;
+  feedbackL: number;
+  feedbackR: number;
+  crossFeedback: number;
+  hpfHz: number;
+  lpfHz: number;
+  wetGain: number;
+  directGain: number;
+}
+
+export function computeDelaySlotDspParams(
+  slot: FxSlotState,
+  bpm = 120,
+): ComputedDelayDspParams {
+  const p = slot.pluginParams || {};
+  const echo = slot.echo;
+  const active = Boolean(slot.power);
+
+  let baseMs = 240;
+  if (echo?.bpmSync) {
+    baseMs = computeDelayMsFromBpm(bpm, echo.bpmDivision);
+  } else if (typeof p.timeL === 'number') {
+    baseMs = p.timeL;
+  } else if (typeof p.baseMs === 'number') {
+    baseMs = p.baseMs;
+  } else if (typeof p.delayMs === 'number') {
+    baseMs = p.delayMs;
+  } else if (echo) {
+    baseMs = echo.delayMs;
+  } else {
+    baseMs = 120 + (slot.p1 / 100) * 650;
+  }
+  baseMs = Math.max(10, Math.min(1800, baseMs));
+
+  let rMult = 1.05;
+  if (echo?.mode === 'PING_PONG') {
+    rMult = 0.5;
+  } else if (typeof p.ratioR === 'number') {
+    rMult = Math.max(0.25, Math.min(1.6, p.ratioR / 100));
+  } else if (typeof p.swing === 'number') {
+    rMult = 0.72 + (Math.max(0, Math.min(100, p.swing)) / 100) * 0.56;
+  } else if (typeof p.spread === 'number') {
+    rMult = 0.8 + (Math.max(0, Math.min(100, p.spread)) / 100) * 0.45;
+  } else if (echo) {
+    rMult = 1 + echo.rChDelayOffsetPct / 100;
+  }
+
+  const rPreOffsetSec = echo ? (echo.rChPreDelayPct / 100) * 0.04 : 0;
+  const delayLSec = Math.max(0.005, Math.min(1.8, baseMs / 1000));
+  const delayRSec = Math.max(0.005, Math.min(1.9, delayLSec * rMult + rPreOffsetSec));
+
+  const fbPct =
+    typeof p.feedback === 'number'
+      ? p.feedback
+      : echo
+        ? echo.repeatPct
+        : 20 + (slot.p2 / 100) * 55;
+  const fb = active ? Math.max(0, Math.min(0.88, fbPct / 100)) : 0;
+
+  const crossRaw =
+    typeof p.crossFb === 'number'
+      ? p.crossFb / 100
+      : echo?.mode === 'PING_PONG'
+        ? 0.68
+        : 0.18;
+  const crossFeedback = active ? Math.max(0, Math.min(0.82, crossRaw * fb)) : 0;
+
+  const preDelayMs = typeof p.preDelay === 'number' ? p.preDelay : echo?.preDelayMs ?? 12;
+  const preDelaySec = Math.max(0, Math.min(0.2, preDelayMs / 1000));
+  const hpfHz = Math.max(20, Math.min(800, typeof p.loCut === 'number' ? p.loCut : echo?.hpfHz ?? 85));
+  const rawLpf = typeof p.hiCut === 'number' ? p.hiCut : echo?.lpfHz ?? 11500;
+  const lpfHz =
+    echo?.mode === 'MOD_TAPE' || typeof p.warmth === 'number'
+      ? Math.max(1500, Math.min(rawLpf, 9500 - ((p.warmth ?? 45) / 100) * 2800))
+      : Math.max(1500, Math.min(20000, rawLpf));
+
+  const wetPct = typeof p.mix === 'number' ? p.mix : echo ? echo.levelPct : 50 + (slot.p2 / 100) * 45;
+  const wetGain = active ? Math.max(0, Math.min(1.25, wetPct / 100)) : 0;
+  const directGain = echo ? Math.max(0, Math.min(1.25, echo.directPct / 100)) : 0.75;
+
+  return {
+    delayLSec,
+    delayRSec,
+    preDelaySec,
+    feedbackL: fb,
+    feedbackR: echo?.mode === 'PING_PONG' ? Math.min(0.88, fb * 0.92) : fb,
+    crossFeedback,
+    hpfHz,
+    lpfHz,
+    wetGain,
+    directGain,
+  };
+}
+
+export interface ComputedModulationDspParams {
+  rateHz: number;
+  baseDelaySec: number;
+  depthSec: number;
+  lfoInvertGain: number;
+  feedbackGain: number;
+  loCutHz: number;
+  wetGain: number;
+  dryGain: number;
+}
+
+export function computeModulationSlotDspParams(slot: FxSlotState): ComputedModulationDspParams {
+  const p = slot.pluginParams || {};
+  const eng = slot.engine.toLowerCase();
+  const active = Boolean(slot.power);
+
+  const isFlanger = eng.includes('flanger');
+  const isPhaser = eng.includes('phaser');
+  const isPitch = eng.includes('pitch');
+
+  const rateHz = Math.max(
+    0.05,
+    Math.min(
+      5.5,
+      typeof p.speed === 'number'
+        ? p.speed
+        : isPitch
+          ? 0.35
+          : 0.25 + (slot.p1 / 100) * 2.8,
+    ),
+  );
+
+  const baseMs = isFlanger
+    ? typeof p.manual === 'number'
+      ? p.manual
+      : 4.5
+    : isPhaser
+      ? 2.8
+      : isPitch
+        ? typeof p.delayA === 'number'
+          ? Math.max(4, p.delayA)
+          : 12
+        : typeof p.preDelay === 'number'
+          ? p.preDelay
+          : 14;
+  const baseDelaySec = Math.max(0.001, Math.min(0.045, baseMs / 1000));
+
+  const depthPct =
+    typeof p.depth === 'number'
+      ? p.depth
+      : isPitch
+        ? Math.min(100, Math.abs(p.pitchA ?? 9) * 2.2)
+        : slot.p2;
+  const maxSwingSec = isFlanger ? 0.0032 : isPhaser ? 0.0022 : isPitch ? 0.0018 : 0.0065;
+  const depthSec = active
+    ? Math.min(baseDelaySec * 0.85, (0.08 + (Math.max(0, Math.min(100, depthPct)) / 100) * 0.92) * maxSwingSec)
+    : 0;
+
+  const phaseDeg = typeof p.phase === 'number' ? p.phase : 110;
+  // Map 0..180 degrees to +1 .. -1 stereo L/R LFO polarity
+  const lfoInvertGain = Math.cos((Math.max(0, Math.min(180, phaseDeg)) * Math.PI) / 180);
+
+  let fbPct = 0;
+  if (isFlanger && typeof p.feedback === 'number') fbPct = p.feedback;
+  else if (isPhaser && typeof p.resonance === 'number') fbPct = p.resonance;
+  const feedbackGain = active ? Math.max(-0.78, Math.min(0.78, fbPct / 100)) : 0;
+
+  const loCutHz = Math.max(20, Math.min(600, typeof p.loCut === 'number' ? p.loCut : 90));
+  const mixPct = typeof p.mix === 'number' ? p.mix : 50 + (slot.p2 / 100) * 40;
+  const mixNorm = Math.max(0, Math.min(1, mixPct / 100));
+
+  return {
+    rateHz,
+    baseDelaySec,
+    depthSec,
+    lfoInvertGain,
+    feedbackGain,
+    loCutHz,
+    wetGain: active ? mixNorm : 0,
+    dryGain: active ? Math.max(0.2, 1 - mixNorm * 0.65) : 0,
+  };
+}
+
+export function resolveInsertSlotsForTarget(
+  fxRack: FxRackState,
+  targetChId: number,
+  catalog: X32PluginDef[],
+): { slot: FxSlotState; pluginDef: X32PluginDef }[] {
+  const results: { slot: FxSlotState; pluginDef: X32PluginDef }[] = [];
+  for (const id of [5, 6, 7, 8, 1, 2, 3, 4] as FxSlotId[]) {
+    const slot = fxRack.slots[id];
+    if (!slot || !slot.power) continue;
+    if (slot.routeMode === 'SEND_RETURN') continue;
+
+    const assignedTarget = slot.insertTargetChId;
+    const isMasterQuery = targetChId === 63;
+    const matches = isMasterQuery
+      ? slot.routeMode === 'BUS_GROUP' ||
+        slot.routeMode === 'PARALLEL' ||
+        assignedTarget === undefined ||
+        assignedTarget === 63
+      : slot.routeMode === 'INSERT_CH' && assignedTarget === targetChId;
+
+    if (matches) {
+      results.push({
+        slot,
+        pluginDef: resolveX32PluginDef(catalog, slot.engine),
+      });
+    }
+  }
+  return results;
+}
+
+export interface MasterProQFilterSpec {
+  type: BiquadFilterType;
+  frequency: number;
+  gain: number;
+  Q: number;
+}
+
+export function extractMasterProQFilterSpecs(
+  proQBands: ProQBand[],
+  active: boolean,
+): MasterProQFilterSpec[] {
+  return Array.from({ length: 6 }, (_, idx) => {
+    const b = proQBands[idx];
+    if (!b || !active) {
+      return {
+        type: 'peaking' as BiquadFilterType,
+        frequency: b ? Math.max(20, Math.min(20000, b.freq)) : 1000,
+        gain: 0,
+        Q: 1.0,
+      };
+    }
+    const freq = Math.max(20, Math.min(20000, b.freq));
+    const q = Math.max(0.35, Math.min(12, b.q || 1.2));
+    if (b.type === 'hpf') {
+      return { type: 'highpass' as BiquadFilterType, frequency: freq, gain: 0, Q: Math.max(0.5, Math.min(2.0, q)) };
+    }
+    if (b.type === 'shelf') {
+      return {
+        type: 'highshelf' as BiquadFilterType,
+        frequency: freq,
+        gain: Math.max(-15, Math.min(15, b.gain)),
+        Q: 0.707,
+      };
+    }
+    return {
+      type: 'peaking' as BiquadFilterType,
+      frequency: freq,
+      gain: Math.max(-15, Math.min(15, b.gain)),
+      Q: q,
+    };
+  });
+}
+
 
 
 

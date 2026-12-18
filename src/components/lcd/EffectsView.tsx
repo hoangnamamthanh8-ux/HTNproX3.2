@@ -175,6 +175,8 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   const meterRefs = useRef<
     Record<number, { inEl: HTMLDivElement | null; outEl: HTMLDivElement | null }>
   >({});
+  const fxRackRef = useRef(fxRack);
+  fxRackRef.current = fxRack;
 
   const targetOptions = channels.filter((c) => c.kind === 'input' && c.id <= 16);
   const vocalTarget = targetOptions.some((c) => c.id === selectedChId) ? selectedChId : 8;
@@ -184,12 +186,22 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
     const lastIn = [0, 0, 0, 0, 0, 0, 0, 0];
     const lastOut = [0, 0, 0, 0, 0, 0, 0, 0];
     registerTick((info) => {
+      const rack = fxRackRef.current;
       for (let i = 0; i < 8; i++) {
-        const slotIdx = i + 1;
-        // FX1-FX4 map to channels 33-36; FX5-FX8 track master / insert target energy
-        const mappedChId = slotIdx <= 4 ? 32 + slotIdx : MASTER_CH_ID;
-        const baseLvl = info.chLevels.get(mappedChId) ?? 12;
-        const lvl = slotIdx <= 4 ? baseLvl : Math.max(8, Math.round(baseLvl * (0.82 + i * 0.03)));
+        const slotIdx = (i + 1) as FxSlotId;
+        const slotObj = rack.slots[slotIdx];
+        const mappedChId =
+          slotIdx <= 4
+            ? 32 + slotIdx
+            : slotObj?.routeMode === 'INSERT_CH' && slotObj.insertTargetChId
+              ? slotObj.insertTargetChId
+              : MASTER_CH_ID;
+        const baseLvl = info.chLevels.get(mappedChId) ?? info.masterLevelPct ?? 12;
+        const lvl = !slotObj?.power
+          ? 6
+          : slotIdx <= 4
+            ? baseLvl
+            : Math.max(8, Math.round(baseLvl * (0.85 + (i - 4) * 0.03)));
         const inPct = Math.max(6, Math.round(lvl * 0.9));
         const outPct = Math.max(6, Math.round(lvl));
         const m = meterRefs.current[slotIdx];

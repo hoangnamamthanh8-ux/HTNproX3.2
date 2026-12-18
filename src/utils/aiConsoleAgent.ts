@@ -2,6 +2,8 @@ import { GEQ_31_FREQS, HI_FREQS, LO_FREQS, MASTER_CH_ID, X32_PLUGIN_CATALOG } fr
 import {
   AiConsoleAction,
   AiConsoleSnapshot,
+  AiNetworkPermissions,
+  AiNetworkTelemetry,
   ChannelStripPresetId,
   EqBandKey,
   FxRackState,
@@ -31,6 +33,8 @@ export interface BuildSnapshotInput {
   mainPeakLDb?: number;
   mainPeakRDb?: number;
   phaseCorrelation?: number;
+  networkStatus?: AiNetworkTelemetry;
+  permissions?: AiNetworkPermissions;
 }
 
 export function buildConsoleSnapshot(input: BuildSnapshotInput): AiConsoleSnapshot {
@@ -50,6 +54,8 @@ export function buildConsoleSnapshot(input: BuildSnapshotInput): AiConsoleSnapsh
     mainPeakLDb = -18,
     mainPeakRDb = -18,
     phaseCorrelation = 0.96,
+    networkStatus,
+    permissions,
   } = input;
 
   const master = channels.find((c) => c.id === MASTER_CH_ID || c.isMaster) || channels[channels.length - 1];
@@ -158,7 +164,33 @@ export function buildConsoleSnapshot(input: BuildSnapshotInput): AiConsoleSnapsh
     },
     fxSlots,
     muteGroups,
+    ...(networkStatus ? { networkStatus } : {}),
+    ...(permissions ? { permissions } : {}),
   };
+}
+
+export function buildOscSyncPacketsForChannels(
+  channels: MixerChannel[],
+  targetIds?: number[],
+): { address: string; value: number }[] {
+  const packets: { address: string; value: number }[] = [];
+  const filterSet = targetIds && targetIds.length > 0 ? new Set(targetIds) : null;
+  for (const ch of channels) {
+    if (filterSet && !filterSet.has(ch.id)) continue;
+    if (ch.isMaster || ch.id === MASTER_CH_ID) {
+      packets.push({ address: '/main/st/mix/fader', value: Math.max(0, Math.min(1, ch.fader / 100)) });
+      packets.push({ address: '/main/st/mix/on', value: ch.mute ? 0 : 1 });
+    } else if (ch.id >= 1 && ch.id <= 32) {
+      const prefix = `/ch/${String(ch.id).padStart(2, '0')}`;
+      packets.push({ address: `${prefix}/mix/fader`, value: Math.max(0, Math.min(1, ch.fader / 100)) });
+      packets.push({ address: `${prefix}/mix/on`, value: ch.mute ? 0 : 1 });
+      packets.push({
+        address: `${prefix}/mix/pan`,
+        value: Math.max(0, Math.min(1, ch.pan / 200 + 0.5)),
+      });
+    }
+  }
+  return packets;
 }
 
 export function findNearestGeqBandIndex(freqHz: number): number {
@@ -425,7 +457,7 @@ export function createMacroActionList(profile: string): AiConsoleAction[] {
   switch (profile) {
     case 'karaoke_bolero':
       return [
-        mk('APPLY_CHANNEL_PRESET', 'CH01-02 Vocal Bolero (11 Stage + HPF 90Hz)', 'CH01', { chId: 1, stripPreset: 'vocal_male', vocalStyle: 'bolero' }, 1),
+        mk('APPLY_CHANNEL_PRESET', 'CH08 LEAD Vocal Bolero (11 Stage + HPF 90Hz)', 'CH08', { chId: 8, stripPreset: 'vocal_male', vocalStyle: 'bolero' }, 1),
         mk('CONFIGURE_FX_SLOT', 'FX1 · X32 Vintage Reverb (2.8s Lush Vocal)', 'FX1', { slotId: 1, pluginName: 'X32 Vintage Reverb', powerOn: true, mixPct: 72, decaySec: 2.8, preDelayMs: 28 }, 2),
         mk('CONFIGURE_FX_SLOT', 'FX3 · X32 Rhythm Delay (260ms Swing Bolero)', 'FX3', { slotId: 3, pluginName: 'X32 Rhythm Delay', powerOn: true, mixPct: 58, params: { delayMs: 260, swing: 58, feedback: 60 } }, 3),
         mk('CONFIGURE_MASTER_GEQ', 'GEQ · Bolero Warmth + Sub Phase Align', 'MAIN', { active: true, preset: 'bolero', subAlignAuto: true }, 4),
@@ -433,35 +465,36 @@ export function createMacroActionList(profile: string): AiConsoleAction[] {
       ];
     case 'karaoke_remix':
       return [
-        mk('APPLY_CHANNEL_PRESET', 'CH01-02 Vocal Pop Sáng nổi khối', 'CH01', { chId: 1, stripPreset: 'vocal_female', vocalStyle: 'pop' }, 1),
+        mk('APPLY_CHANNEL_PRESET', 'CH08 LEAD Vocal Pop Sáng nổi khối', 'CH08', { chId: 8, stripPreset: 'vocal_female', vocalStyle: 'pop' }, 1),
         mk('CONFIGURE_FX_SLOT', 'FX2 · X32 Plate Reverb (1.7s Bright Pop)', 'FX2', { slotId: 2, pluginName: 'X32 Plate Reverb', powerOn: true, mixPct: 68, decaySec: 1.7, preDelayMs: 18 }, 2),
         mk('CONFIGURE_FX_SLOT', 'FX3 · X32 3-Tap Delay (235ms Stereo)', 'FX3', { slotId: 3, pluginName: 'X32 3-Tap Delay', powerOn: true, mixPct: 60, params: { baseMs: 235, feedback: 56 } }, 3),
-        mk('CONFIGURE_FX_SLOT', 'FX7 · X32 Sub Octaver + Exciter Punch', 'FX7', { slotId: 7, pluginName: 'X32 Stereo Exciter', powerOn: true, routeMode: 'INSERT_CH', insertTargetChId: 63, params: { tuneHz: 5500, harmonics: 64, timbre: 62 } }, 4),
+        mk('CONFIGURE_FX_SLOT', 'FX7 · X32 Stereo Exciter & Big Bottom Punch', 'FX7', { slotId: 7, pluginName: 'X32 Stereo Exciter', powerOn: true, routeMode: 'INSERT_CH', insertTargetChId: 63, params: { hiTune: 5500, harmonics: 64, zeroFill: 58, bigBottom: 56 } }, 4),
         mk('CONFIGURE_MASTER_GEQ', 'GEQ · EDM / Remix Sub Punch', 'MAIN', { active: true, preset: 'edm', subAlignAuto: true }, 5),
       ];
     case 'mc_conference':
       return [
-        mk('APPLY_CHANNEL_PRESET', 'CH01 MC Talk (HPF 110Hz + Clear 2.6kHz)', 'CH01', { chId: 1, stripPreset: 'mc_speech', vocalStyle: 'live' }, 1),
-        mk('SET_CHANNEL_MIX', 'Giảm FX Send về 6% cho MC nói rõ nét', 'CH01', { chId: 1, fxSend: 6 }, 2),
+        mk('APPLY_CHANNEL_PRESET', 'CH13 MC Talk (HPF 110Hz + Clear 2.6kHz)', 'CH13', { chId: 13, stripPreset: 'mc_speech', vocalStyle: 'live' }, 1),
+        mk('SET_CHANNEL_MIX', 'Giảm FX Send về 6% cho MC nói rõ nét', 'CH13', { chId: 13, fxSend: 6 }, 2),
         mk('CONFIGURE_FBE_DUCK', 'Bật Auto FBE + MC Auto Ducking giảm nhạc nền', 'SYSTEM', { autoFbeOn: true, autoDuckingOn: true, scanVocalFbe: true }, 3),
         mk('CONFIGURE_MASTER_GEQ', 'GEQ · Anti-Feedback Room Control', 'MAIN', { active: true, preset: 'antifb' }, 4),
       ];
     case 'safe_anti_howling':
       return [
-        mk('SET_CHANNEL_DYNAMICS', 'CH01 · HPF 115Hz + Gate -48dB', 'CH01', { chId: 1, hpfOn: true, hpfFreq: 115, gateOn: true, gateThrDb: -48, compOn: true, compThrDb: -16 }, 1),
-        mk('CONFIGURE_FBE_DUCK', 'Bật Auto FBE & Quét điểm hú dải 2k-6kHz', 'SYSTEM', { autoFbeOn: true, scanVocalFbe: true }, 2),
-        mk('CONFIGURE_MASTER_GEQ', 'GEQ · Cắt phòng chống hú 800Hz/2kHz/4kHz', 'MAIN', { active: true, preset: 'antifb' }, 3),
+        mk('SET_CHANNEL_DYNAMICS', 'CH08 LEAD · HPF 115Hz + Gate -48dB', 'CH08', { chId: 8, hpfOn: true, hpfFreq: 115, gateOn: true, gateThrDb: -48, compOn: true, compThrDb: -16 }, 1),
+        mk('SET_CHANNEL_DYNAMICS', 'CH13 MC · HPF 120Hz + Gate -46dB', 'CH13', { chId: 13, hpfOn: true, hpfFreq: 120, gateOn: true, gateThrDb: -46, compOn: true, compThrDb: -16 }, 2),
+        mk('CONFIGURE_FBE_DUCK', 'Bật Auto FBE & Quét điểm hú Vocal/MC', 'SYSTEM', { autoFbeOn: true, scanVocalFbe: true }, 3),
+        mk('CONFIGURE_MASTER_GEQ', 'GEQ · Cắt phòng chống hú 800Hz/2kHz/4kHz', 'MAIN', { active: true, preset: 'antifb' }, 4),
       ];
     case 'master_warm_wide':
       return [
-        mk('CONFIGURE_FX_SLOT', 'FX5 · Fair Comp Bus Glue on MAIN L/R', 'FX5', { slotId: 5, pluginName: 'X32 Fair Comp', powerOn: true, routeMode: 'INSERT_CH', insertTargetChId: 63, params: { threshold: -12, bias: 58, dcMakeup: 1.5 } }, 1),
-        mk('CONFIGURE_FX_SLOT', 'FX7 · Stereo Exciter Harmonic Air', 'FX7', { slotId: 7, pluginName: 'X32 Stereo Exciter', powerOn: true, routeMode: 'INSERT_CH', insertTargetChId: 63, params: { harmonics: 56, timbre: 60 } }, 2),
-        mk('CONFIGURE_FX_SLOT', 'FX8 · Edison EX1 Stereo Field (135%)', 'FX8', { slotId: 8, pluginName: 'X32 Edison EX1', powerOn: true, routeMode: 'INSERT_CH', insertTargetChId: 63, params: { stSpread: 68, lmSpread: 58 } }, 3),
+        mk('CONFIGURE_FX_SLOT', 'FX5 · Fair Comp Bus Glue on MAIN L/R', 'FX5', { slotId: 5, pluginName: 'X32 Fair Comp', powerOn: true, routeMode: 'INSERT_CH', insertTargetChId: 63, params: { threshold: -12, bias: 58, outGain: 1.5 } }, 1),
+        mk('CONFIGURE_FX_SLOT', 'FX7 · Stereo Exciter Harmonic Air', 'FX7', { slotId: 7, pluginName: 'X32 Stereo Exciter', powerOn: true, routeMode: 'INSERT_CH', insertTargetChId: 63, params: { harmonics: 56, zeroFill: 52, bigBottom: 50 } }, 2),
+        mk('CONFIGURE_FX_SLOT', 'FX8 · Edison EX1 Stereo Field (135%)', 'FX8', { slotId: 8, pluginName: 'X32 Edison EX1', powerOn: true, routeMode: 'INSERT_CH', insertTargetChId: 63, params: { spread: 135, lmfSpread: 65 } }, 3),
         mk('CONFIGURE_XTEC', 'Dual Xtec EQ1 · Mastering Pultec Curve', 'MASTER', { bypass: false, loFreq: 60, loBoost: 4.0, loAtten: 1.5, hiFreq: 12000, hiBoost: 4.5 }, 4),
       ];
     default:
       return [
-        mk('APPLY_CHANNEL_PRESET', 'CH01 Live Stage Vocal Balanced', 'CH01', { chId: 1, stripPreset: 'vocal_male', vocalStyle: 'live' }, 1),
+        mk('APPLY_CHANNEL_PRESET', 'CH08 LEAD Live Stage Vocal Balanced', 'CH08', { chId: 8, stripPreset: 'vocal_male', vocalStyle: 'live' }, 1),
         mk('CONFIGURE_FX_SLOT', 'FX1 · X32 Hall Reverb (2.2s Concert)', 'FX1', { slotId: 1, pluginName: 'X32 Hall Reverb', powerOn: true, mixPct: 62, decaySec: 2.2 }, 2),
         mk('CONFIGURE_MASTER_GEQ', 'GEQ · Vocal Clarity + Sub Align', 'MAIN', { active: true, preset: 'vocal', subAlignAuto: true }, 3),
       ];

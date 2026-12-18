@@ -4,6 +4,7 @@ import { EqBandKey, MixerChannel, ProQBand } from '../../types/mixer';
 import {
   computeLogRtaSpectrum,
   evalCombinedChannelEqDb,
+  evalProQBandDb,
   findNearest15BandIndex,
   formatHzCompact,
 } from '../../utils/dspMath';
@@ -40,6 +41,8 @@ interface MetersHomeViewProps {
   onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
   geqBands: number[];
   geqActive: boolean;
+  roomEqActive?: boolean;
+  onToggleRoomEq?: () => void;
   onSelectGeqBand: (idx: number) => void;
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
@@ -72,6 +75,8 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   onUpdateChannel,
   geqBands,
   geqActive,
+  roomEqActive = false,
+  onToggleRoomEq,
   onSelectGeqBand,
   registerTick,
 }) => {
@@ -116,6 +121,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const idleSettledRef = useRef(false);
 
   const dragProQRef = useRef(false);
+  const dragProQBandIdxRef = useRef<number | null>(null);
   const dragPanel2IdxRef = useRef<number | null>(null);
   const drag15IdxRef = useRef<number | null>(null);
   const dragGeqRef = useRef(false);
@@ -135,6 +141,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     selectedChannel,
     geqBands,
     geqActive,
+    roomEqActive,
     topRightMode,
     rtaSource,
     rtaStyle,
@@ -153,6 +160,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     selectedChannel,
     geqBands,
     geqActive,
+    roomEqActive,
     topRightMode,
     rtaSource,
     rtaStyle,
@@ -471,6 +479,9 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       selectedChannel: selCh,
       geqBands: gBands,
       geqActive: gActive,
+      proQBands: pqBands,
+      selectedProQIdx: pqSelIdx,
+      roomEqActive: rEqActive,
       showProblems: showPeakDetect,
       showBandsOverlay: showEqCurve,
       rtaHoldOn: holdOn,
@@ -669,6 +680,48 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
         ctx.lineWidth = 1.6;
         ctx.setLineDash([4, 2]);
         ctx.stroke();
+        ctx.restore();
+      }
+
+      // 3b) Interactive Master Room EQ (6-band Pro-Q overlay & draggable nodes when ROOM EQ is active)
+      if (rEqActive && pqBands.length > 0) {
+        const zeroY = padT + plotH * 0.45;
+        const eqScale = (plotH * 0.36) / 15;
+        ctx.save();
+        ctx.beginPath();
+        for (let px = 0; px <= plotW; px += 4) {
+          const f = 20 * Math.pow(24000 / 20, px / plotW);
+          let sumDb = 0;
+          for (let bi = 0; bi < pqBands.length; bi++) {
+            sumDb += evalProQBandDb(pqBands[bi], f);
+          }
+          const y = zeroY - Math.max(-18, Math.min(18, sumDb)) * eqScale;
+          if (px === 0) ctx.moveTo(padL + px, y);
+          else ctx.lineTo(padL + px, y);
+        }
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+
+        pqBands.forEach((b, idx) => {
+          const bx = xFromFreq(b.freq);
+          const dbDraw = b.type === 'hpf' ? 0 : Math.max(-15, Math.min(15, b.gain));
+          const by = zeroY - dbDraw * eqScale;
+          const isSel = idx === pqSelIdx;
+          if (isSel) {
+            ctx.beginPath();
+            ctx.arc(bx, by, 7.5, 0, Math.PI * 2);
+            ctx.fillStyle = b.fill || 'rgba(245, 158, 11, 0.28)';
+            ctx.fill();
+          }
+          ctx.beginPath();
+          ctx.arc(bx, by, isSel ? 4.4 : 3.4, 0, Math.PI * 2);
+          ctx.fillStyle = b.color || '#f59e0b';
+          ctx.fill();
+          ctx.strokeStyle = isSel ? '#ffffff' : '#0f172a';
+          ctx.lineWidth = isSel ? 1.4 : 1;
+          ctx.stroke();
+        });
         ctx.restore();
       }
     }
@@ -1157,6 +1210,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     selectedChannel,
     geqBands,
     geqActive,
+    roomEqActive,
     topRightMode,
     rtaSource,
     rtaStyle,
@@ -1275,21 +1329,26 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     const padT = 13;
     const padB = 13;
     const plotW = Math.max(20, rect.width - padL - padR);
+    const plotH = Math.max(20, rect.height - padT - padB);
     const px = Math.max(0, Math.min(plotW, e.clientX - rect.left - padL));
+    const py = Math.max(0, Math.min(plotH, e.clientY - rect.top - padT));
     const freq = Math.max(20, Math.min(20000, 20 * Math.pow(24000 / 20, px / plotW)));
+    let targetBandIdx = dragProQBandIdxRef.current ?? selectedProQIdx;
     if (isDown) {
       dragProQRef.current = true;
       e.currentTarget.setPointerCapture(e.pointerId);
       let closestIdx = selectedProQIdx;
       let bestDist = 1e9;
       proQBands.forEach((b, idx) => {
-        const bx = ((Math.log10(b.freq) - Math.log10(20)) / 3) * plotW;
+        const bx = ((Math.log10(b.freq) - Math.log10(20)) / Math.log10(24000 / 20)) * plotW;
         const d = Math.abs(bx - px);
         if (d < bestDist) {
           bestDist = d;
           closestIdx = idx;
         }
       });
+      targetBandIdx = closestIdx;
+      dragProQBandIdxRef.current = closestIdx;
       onSelectProQBand(closestIdx);
     }
     if (isDown || dragProQRef.current) {
@@ -1301,6 +1360,17 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
         Math.min(30, Math.round(((Math.log10(Math.max(20, Math.min(20000, freq))) - Math.log10(20)) / 3) * 30)),
       );
       onSelectGeqBand(geqIdx);
+      if (roomEqActive && proQBands[targetBandIdx]) {
+        const band = proQBands[targetBandIdx];
+        const zeroY = plotH * 0.45;
+        const eqScale = (plotH * 0.36) / 15;
+        const gainRaw = (zeroY - py) / eqScale;
+        const gain = Math.max(-15, Math.min(15, Math.round(gainRaw * 2) / 2));
+        onUpdateProQBand(targetBandIdx, {
+          freq: Math.round(freq),
+          ...(band.type !== 'hpf' ? { gain } : {}),
+        });
+      }
     }
   };
 
@@ -1441,6 +1511,19 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
               >
                 EQ CURVE
               </button>
+              {onToggleRoomEq && (
+                <button
+                  type="button"
+                  onClick={onToggleRoomEq}
+                  aria-pressed={roomEqActive}
+                  title="Bật/Tắt bộ lọc Room EQ 6-Band trên Master Main L/R (kéo node trực tiếp trên RTA)"
+                  className={`px-1.5 py-0.5 rounded border text-[6.5px] font-bold whitespace-nowrap ${
+                    roomEqActive ? 'bg-[#2a1f0d] border-amber-400/80 text-amber-300' : 'bg-[#0b1018] border-slate-800 text-slate-400'
+                  }`}
+                >
+                  ROOM EQ
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setRtaSource((s) => (s === 'post' ? 'pre' : s === 'pre' ? 'ch' : 'post'))}
@@ -1534,6 +1617,11 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
               onPointerMove={(e) => handleProQPointer(e, false)}
               onPointerUp={() => {
                 dragProQRef.current = false;
+                dragProQBandIdxRef.current = null;
+              }}
+              onPointerCancel={() => {
+                dragProQRef.current = false;
+                dragProQBandIdxRef.current = null;
               }}
               onWheel={(e) => {
                 if (topRightMode !== 'room_rta') return;

@@ -32,7 +32,7 @@ export const FX3_CH_ID = 35;
 export const FX4_CH_ID = 36;
 
 export const SOF_LABELS = [
-  'FX1:VINT',
+  'FX1:V.REV',
   'FX2:HALL',
   'FX3:DLY',
   'FX4:CHR',
@@ -124,9 +124,6 @@ export const CHANNEL_INPUT_SOURCES = [
   'USB IN',
   'USB 1-2',
   'USB 3-4',
-  'LPB L',
-  'LPB R',
-  'ASIO IN',
   'LINE IN',
   'FILE',
 ] as const;
@@ -824,11 +821,11 @@ export function createDefaultChannelHeater(group: string, id: number): HeaterSta
   return {
     mode: 'natural',
     stages: {
-      sat: false,
+      sat: true,
       tone: true,
       eq: true,
-      cleaner: false,
-      transients: false,
+      cleaner: true,
+      transients: true,
       comp: true,
       clipper: false,
     },
@@ -843,22 +840,22 @@ export function createDefaultChannelHeater(group: string, id: number): HeaterSta
     compAtk: isVoc ? 10 : 13,
     compRel: 151,
     compMix: 100,
-    compOut: 2.5,
+    compOut: 2.0,
     scFltr: false,
     limiter: false,
     satPreamp: 'PRE 04',
-    satDrive: isVoc ? 3.5 : 4.0,
-    satMix: 45,
+    satDrive: isVoc ? 8.0 : 9.6,
+    satMix: 60,
     satCircuit: 'Console Brit - LOBE',
     masterWidth: 100,
     masterChan: 'LR',
-    masterOut: 0,
-    trIntensity: 35,
+    masterOut: -1.5,
+    trIntensity: 75,
     trMode: 'Sharp',
     trAtk: 18,
-    trSustain: 80,
+    trSustain: 258,
     gateHold: 50,
-    deEss: isVoc ? 1.0 : 0.8,
+    deEss: isVoc ? 2.1 : 1.68,
     cleanQ: 0.68,
     cleanMode: 'General',
     adaptive: true,
@@ -899,10 +896,10 @@ export function createInitialChannels(): MixerChannel[] {
   }
 
   [
-    { id: 33, kind: 'fx' as const, code: 'FX1', name: 'VINT REV', group: 'fx', color: 'purple' as const, fader: 80, gain: 0, hpfFreq: 140, fxSend: 0 },
-    { id: 34, kind: 'fx' as const, code: 'FX2', name: 'HALL REV', group: 'fx', color: 'purple' as const, fader: 76, gain: 0, hpfFreq: 160, fxSend: 0 },
-    { id: 35, kind: 'fx' as const, code: 'FX3', name: 'STEREO DLY', group: 'fx', color: 'purple' as const, fader: 76, gain: 0, hpfFreq: 180, fxSend: 0 },
-    { id: 36, kind: 'fx' as const, code: 'FX4', name: 'CHORUS', group: 'fx', color: 'purple' as const, fader: 74, gain: 0, hpfFreq: 120, fxSend: 0 },
+    { id: 33, kind: 'fx' as const, code: 'FX1', name: 'VINT REV', group: 'fx', color: 'purple' as const, fader: 82, gain: 0, hpfFreq: 120, fxSend: 0 },
+    { id: 34, kind: 'fx' as const, code: 'FX2', name: 'HALL REV', group: 'fx', color: 'purple' as const, fader: 80, gain: 0, hpfFreq: 120, fxSend: 0 },
+    { id: 35, kind: 'fx' as const, code: 'FX3', name: 'ECHO DLY', group: 'fx', color: 'purple' as const, fader: 78, gain: 0, hpfFreq: 160, fxSend: 0 },
+    { id: 36, kind: 'fx' as const, code: 'FX4', name: 'CHORUS', group: 'fx', color: 'purple' as const, fader: 76, gain: 0, hpfFreq: 110, fxSend: 0 },
   ].forEach((c) => raw.push(c));
 
   for (let i = 1; i <= 8; i++) {
@@ -1002,7 +999,7 @@ export function createInitialChannels(): MixerChannel[] {
       lpfFreq: 16500,
       gateOn: kind === 'input',
       gateThr: -55,
-      compOn: kind !== 'fx',
+      compOn: kind === 'input',
       compThr: -18,
       eqOn: true,
       eqModel: 'WING',
@@ -1019,12 +1016,24 @@ export function createInitialChannels(): MixerChannel[] {
       phantom48v: id <= 16,
       phase: false,
       pan: id === 11 ? -100 : id === 12 ? 100 : 0,
-      xtecInsert: false,
+      xtecInsert: id === 1 || id === 5 || id === 8,
       fxSend,
-      sends: [fxSend, Math.round(fxSend * 0.7), Math.round(fxSend * 0.55), Math.round(fxSend * 0.35), 45, 45, 50, 50],
+      sends:
+        kind === 'input'
+          ? [fxSend, Math.round(fxSend * 0.7), Math.round(fxSend * 0.55), Math.round(fxSend * 0.35), 45, 45, 50, 50]
+          : [0, 0, 0, 0, 0, 0, 0, 0],
       inputSource: item.inputSource || (id <= 10 ? 'MIC' : 'USB IN'),
-      grpIdx: group === 'drums' ? 0 : group === 'music' ? 1 : group === 'vocals' ? 2 : 3,
-      dcaIdx: item.dcaIdx ?? 3,
+      grpIdx:
+        kind === 'input'
+          ? group === 'drums'
+            ? 0
+            : group === 'music'
+              ? 1
+              : group === 'vocals'
+                ? 2
+                : 3
+          : -1,
+      dcaIdx: kind === 'input' ? (item.dcaIdx ?? 3) : -1,
       fbeNotches: [],
       heater: createDefaultChannelHeater(group, id),
       isMaster: item.isMaster,
@@ -1107,12 +1116,11 @@ export function createInitialFxRackState(): FxRackState {
         route: 'Send/Return FX1',
         procMode: 'STEREO',
         routeMode: 'SEND_RETURN',
-        sendTap: 'POST',
         presetModeId: 4,
         ratio: '4:1',
-        p1: 72,
-        p2: 74,
-        p3: 68,
+        p1: 68,
+        p2: 56,
+        p3: 64,
         pluginParams: mkParams('x32_vintage_reverb'),
         echo: parseAutoFxEchoParams(AUTO_FX_9_MODES[3]),
         title: 'X32 VINTAGE REVERB • EMT 250 CLASSIC',
@@ -1124,12 +1132,11 @@ export function createInitialFxRackState(): FxRackState {
         route: 'Send/Return FX2',
         procMode: 'STEREO',
         routeMode: 'SEND_RETURN',
-        sendTap: 'POST',
         presetModeId: 5,
         ratio: '4:1',
-        p1: 78,
-        p2: 70,
-        p3: 70,
+        p1: 72,
+        p2: 54,
+        p3: 66,
         pluginParams: mkParams('x32_hall_reverb'),
         echo: parseAutoFxEchoParams(AUTO_FX_9_MODES[4]),
         title: 'X32 HALL REVERB • CONCERT VOCAL HALL',
@@ -1141,12 +1148,11 @@ export function createInitialFxRackState(): FxRackState {
         route: 'Send/Return FX3',
         procMode: 'INDEPENDENT',
         routeMode: 'SEND_RETURN',
-        sendTap: 'POST',
         presetModeId: 1,
         ratio: '8:1',
-        p1: 60,
-        p2: 76,
-        p3: 55,
+        p1: 58,
+        p2: 60,
+        p3: 48,
         pluginParams: mkParams('x32_stereo_delay'),
         echo: parseAutoFxEchoParams(AUTO_FX_9_MODES[0]),
         title: 'X32 STEREO DELAY • DUAL TAP ECHO',
@@ -1158,7 +1164,6 @@ export function createInitialFxRackState(): FxRackState {
         route: 'Send/Return FX4',
         procMode: 'STEREO',
         routeMode: 'SEND_RETURN',
-        sendTap: 'POST',
         presetModeId: 9,
         ratio: '4:1',
         p1: 64,

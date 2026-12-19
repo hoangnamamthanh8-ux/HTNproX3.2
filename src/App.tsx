@@ -94,6 +94,7 @@ import {
   computeSubAlignCorrelation,
   decodeOscMessage,
   encodeOscMessage,
+  extractUsbVidPid,
   INOUT_PATCH_EVENT,
   INOUT_PATCH_STORAGE_KEY,
   findNextEmptySceneSlot,
@@ -103,6 +104,7 @@ import {
   getLinkPartner,
   getMuteGroupChannelIds,
   hydrateMatrixMr32State,
+  isConnectedHardwareSoundcard,
   normalizeSceneName,
   parseInOutPatchState,
   parseOscParamUpdate,
@@ -193,27 +195,16 @@ function hydrateChannelList(
   return current.map((c) => {
     const s = savedList.find((x) => x.id === c.id);
     if (!s) return c;
-    const rawFxSend = Number.isFinite(Number(s.fxSend)) ? Math.max(0, Math.min(100, Number(s.fxSend))) : c.fxSend;
-    const nextSends =
-      Array.isArray(s.sends) && s.sends.length >= 4
-        ? Array.from({ length: 8 }, (_, idx) => {
-            const v = Number(s.sends![idx]);
-            if (Number.isFinite(v)) return Math.max(0, Math.min(100, Math.round(v)));
-            return idx === 0 ? Math.round(rawFxSend) : (c.sends[idx] ?? 0);
-          })
-        : [...c.sends];
-    if (c.kind === 'input' && !(Array.isArray(s.sends) && Number.isFinite(Number(s.sends[0])))) {
-      nextSends[0] = Math.round(rawFxSend);
-    }
-    const nextFxSend = c.kind === 'input' ? nextSends[0] : rawFxSend;
     return {
       ...c,
       ...s,
-      fxSend: nextFxSend,
-      sends: nextSends,
       eqBands: s.eqBands ? { ...c.eqBands, ...s.eqBands } : c.eqBands,
       eq15Gains:
         Array.isArray(s.eq15Gains) && s.eq15Gains.length === 15 ? s.eq15Gains : c.eq15Gains,
+      sends:
+        Array.isArray(s.sends) && s.sends.length >= 8
+          ? s.sends.slice(0, 8).map((v, idx) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : c.sends[idx] ?? 0))
+          : c.sends,
       heater: s.heater
         ? { ...c.heater, ...s.heater, stages: { ...c.heater.stages, ...(s.heater.stages || {}) } }
         : c.heater,
@@ -225,16 +216,10 @@ function hydrateFxRackState(saved?: Partial<FxRackState>): FxRackState {
   const def = createInitialFxRackState();
   if (!saved) return def;
   const legacySavedSlots = saved.slots as Partial<Record<FxSlotId, Partial<FxSlotState>>> | undefined;
-  const rawActive = saved.activeSlot;
-  const normalizedActiveSlot: FxSlotId =
-    typeof rawActive === 'number' && rawActive >= 1 && rawActive <= 4 ? (rawActive as FxSlotId) : 1;
+  const wasLegacyXtec = (saved.activeSlot as number | string) === 5 && !legacySavedSlots?.[5];
   const hydrateSlot = (id: FxSlotId): FxSlotState => ({
     ...def.slots[id],
     ...(legacySavedSlots?.[id] || {}),
-    sendTap:
-      legacySavedSlots?.[id]?.sendTap === 'PRE' || legacySavedSlots?.[id]?.sendTap === 'POST'
-        ? legacySavedSlots[id].sendTap
-        : def.slots[id].sendTap || 'POST',
     echo: legacySavedSlots?.[id]?.echo || def.slots[id].echo,
     pluginParams: {
       ...(def.slots[id].pluginParams || {}),
@@ -244,7 +229,7 @@ function hydrateFxRackState(saved?: Partial<FxRackState>): FxRackState {
   return {
     ...def,
     ...saved,
-    activeSlot: normalizedActiveSlot,
+    activeSlot: wasLegacyXtec ? 'XTEC' : (saved.activeSlot ?? def.activeSlot),
     slots: {
       1: hydrateSlot(1),
       2: hydrateSlot(2),
@@ -803,14 +788,10 @@ export default function App() {
         let gr = 0;
         const chain = running ? audioEngine.chains.get(ch.id) : undefined;
         if (running && chain && !ch.mute) {
-          if (ch.kind === 'fx') {
-            lvl = audioEngine.getChainMeterPct(ch.id);
-          } else {
-            chain.analyser.getByteFrequencyData(chain.fftData);
-            let sum = 0;
-            for (let i = 0; i < 32; i++) sum += chain.fftData[i];
-            lvl = Math.min(100, Math.max(6, (sum / 32 / 255) * 145));
-          }
+          chain.analyser.getByteFrequencyData(chain.fftData);
+          let sum = 0;
+          for (let i = 0; i < 32; i++) sum += chain.fftData[i];
+          lvl = Math.min(100, Math.max(6, (sum / 32 / 255) * 145));
           if (ch.compOn) {
             const red = Math.abs(chain.comp.reduction || 0);
             gr = Math.min(100, (red / 14) * 100);
@@ -1477,6 +1458,7 @@ export default function App() {
       const clamped = Math.max(0, Math.min(100, pct));
       armedMidiTargetRef.current = { chId, target: 'fader' };
       if (sendsOnFaderIdx !== null) {
+        ensureAudio();
         updateChannelWithLink(chId, (c) => {
           if (c.kind !== 'input') return { fader: clamped };
           return syncChannelFxSendPatch(c, clamped, sendsOnFaderIdx);
@@ -1507,7 +1489,7 @@ export default function App() {
         sendOscParam(oscAddr, clamped / 100);
       }
     },
-    [sendsOnFaderIdx, updateChannelWithLink, sendOscParam],
+    [sendsOnFaderIdx, ensureAudio, updateChannelWithLink, sendOscParam],
   );
 
   const handleToggleMute = useCallback(
@@ -1868,71 +1850,112 @@ export default function App() {
     setAudioTelemetry(audioEngine.getAudioTelemetry());
   }, [winAudioProfile]);
 
-  // Audio Device Scanning (Inputs + Outputs) & Multi-Device Live Routing
+  // Audio Device Scanning (Inputs + Outputs) — ONLY currently connected real hardware soundcards
   const scanAudioDevices = useCallback(async (opts?: { silent?: boolean }) => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
     const isMac = /mac/i.test(navigator.platform || navigator.userAgent || '');
     const isWin = /win/i.test(navigator.platform || navigator.userAgent || '');
     try {
       const devs = await navigator.mediaDevices.enumerateDevices();
+      const seenIn = new Set<string>();
       const inputs: ScannedAudioDevice[] = devs
-        .filter((d) => d.kind === 'audioinput')
-        .map((d, idx) => {
+        .filter((d) => d.kind === 'audioinput' && isConnectedHardwareSoundcard(d))
+        .filter((d) => {
+          if (!d.deviceId || seenIn.has(d.deviceId)) return false;
+          seenIn.add(d.deviceId);
+          return true;
+        })
+        .map((d) => {
           const s = scoreAudioInputDevice(d, { isMac, isWin });
-          const fallbackLabel = d.label || `Audio Input ${idx + 1}`;
           return {
-            deviceId: d.deviceId || `in-${idx}`,
+            deviceId: d.deviceId,
             groupId: d.groupId,
-            label: fallbackLabel,
+            label: d.label,
             ...s,
-            shortLabel: d.label ? s.shortLabel : fallbackLabel,
           };
         })
         .sort((a, b) => b.score - a.score);
 
+      const seenOut = new Set<string>();
       const outputs: ScannedOutputDevice[] = devs
-        .filter((d) => d.kind === 'audiooutput')
-        .map((d, idx) => {
-          const rawLabel = d.label || (d.deviceId === 'default' ? 'System Default Output' : `Audio Output ${idx + 1}`);
+        .filter((d) => d.kind === 'audiooutput' && isConnectedHardwareSoundcard(d))
+        .filter((d) => {
+          if (!d.deviceId || seenOut.has(d.deviceId)) return false;
+          seenOut.add(d.deviceId);
+          return true;
+        })
+        .map((d) => {
+          const rawLabel = d.label;
+          const usbVidPid = extractUsbVidPid(rawLabel);
           const shortLabel = rawLabel.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*/gi, '').trim() || rawLabel;
           return {
-            deviceId: d.deviceId || `out-${idx}`,
+            deviceId: d.deviceId,
             groupId: d.groupId,
             label: rawLabel,
             shortLabel,
-            isDefault: d.deviceId === 'default' || idx === 0,
+            usbVidPid,
+            isDefault: false,
           };
         });
 
-      const usbHardware = inputs
-        .filter((d) => d.isUsbOrInterface || d.isWinAsio)
-        .map((d) => {
-          const [vidHex = '0000', pidHex = '0000'] = (d.usbVidPid || '').split(':');
-          return {
-            name: d.shortLabel,
-            vendorId: parseInt(vidHex, 16) || 0,
-            productId: parseInt(pidHex, 16) || 0,
-          };
+      const usbHardware = inputs.map((d) => {
+        const [vidHex = '0000', pidHex = '0000'] = (d.usbVidPid || '').split(':');
+        return {
+          name: d.shortLabel,
+          vendorId: parseInt(vidHex, 16) || 0,
+          productId: parseInt(pidHex, 16) || 0,
+        };
+      });
+
+      const connectedInIds = new Set(inputs.map((d) => d.deviceId));
+      const connectedOutIds = new Set(outputs.map((d) => d.deviceId));
+
+      // Prune disconnected input/output routes so Setup/IO only shows live connected cards
+      setMultiInputRoutes((prev) => {
+        const removed = prev.filter((r) => !connectedInIds.has(r.deviceId));
+        removed.forEach((r) => {
+          if (r.enabled) audioEngine.stopInputDeviceByDeviceId(r.deviceId);
         });
+        const kept = prev.filter((r) => connectedInIds.has(r.deviceId));
+        return kept.length === prev.length ? prev : kept;
+      });
+      setMultiOutputRoutes((prev) => {
+        const removed = prev.filter((r) => !connectedOutIds.has(r.deviceId));
+        removed.forEach((r) => {
+          if (r.enabled) audioEngine.stopOutputSink(r.deviceId);
+        });
+        const kept = prev.filter((r) => connectedOutIds.has(r.deviceId));
+        return kept.length === prev.length ? prev : kept;
+      });
 
       setAudioDevices(inputs);
       setOutputDevices(outputs);
       setHwState((prev) => ({
         ...prev,
-        usbConnected: usbHardware.length > 0 || prev.usbConnected,
+        usbConnected: inputs.length > 0 || outputs.length > 0,
         usbDevices: usbHardware,
       }));
-      if (!selectedAudioDeviceId && inputs[0]?.deviceId) {
-        setSelectedAudioDeviceId(inputs[0].deviceId);
+      setSelectedAudioDeviceId((prev) =>
+        prev && connectedInIds.has(prev) ? prev : inputs[0]?.deviceId || '',
+      );
+      setUsbAudioActive(audioEngine.micStreams.size > 0);
+      if (inputs.length === 0) {
+        setUsbActiveLabel('');
       }
       setAudioTelemetry(audioEngine.getAudioTelemetry());
       pushPacketLog(
         'RX',
         'AUDIO-IO',
-        `Quét thấy ${inputs.length} Input (${usbHardware.length} USB/ASIO) • ${outputs.length} Output`,
+        inputs.length > 0 || outputs.length > 0
+          ? `Soundcard đang cắm: ${inputs.length} IN • ${outputs.length} OUT`
+          : 'Chưa phát hiện Soundcard nào đang cắm',
       );
       if (!opts?.silent) {
-        showToast(`Đã quét ${inputs.length} Input (${usbHardware.length} USB) & ${outputs.length} Output`);
+        showToast(
+          inputs.length > 0 || outputs.length > 0
+            ? `Phát hiện Soundcard: ${inputs.length} Input & ${outputs.length} Output`
+            : 'Chưa có Soundcard nào đang cắm (đã bỏ qua Loopback, BlackHole, ASIO ảo)',
+        );
       }
       return inputs;
     } catch {
@@ -1941,7 +1964,7 @@ export default function App() {
       }
       return [];
     }
-  }, [pushPacketLog, selectedAudioDeviceId, showToast]);
+  }, [pushPacketLog, showToast]);
 
   const unlockAndScanDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -1981,12 +2004,13 @@ export default function App() {
       try {
         const ctx = ensureAudio();
         const idealCh = effectiveSplit === 'MULTI_CH' ? 8 : effectiveSplit === 'STEREO_SPLIT' ? 2 : 1;
-        const idealSr = ctx.sampleRate || (winAudioProfile === 'WASAPI_44K' ? 44100 : 48000);
+        const idealSr = winAudioProfile === 'WASAPI_44K' ? 44100 : 48000;
         const idealLatency = winAudioProfile === 'LOW_LATENCY' ? 0.005 : 0.01;
         const rawConstraints: MediaTrackConstraints & Record<string, unknown> = {
           deviceId: deviceId ? { exact: deviceId } : undefined,
           channelCount: { ideal: idealCh },
           sampleRate: { ideal: idealSr },
+          sampleSize: { ideal: 24 },
           latency: { ideal: idealLatency },
           echoCancellation: false,
           noiseSuppression: false,
@@ -2003,7 +2027,6 @@ export default function App() {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: {
               deviceId: deviceId ? { exact: deviceId } : undefined,
-              channelCount: { ideal: idealCh },
               echoCancellation: false,
               noiseSuppression: false,
               autoGainControl: false,
@@ -2046,40 +2069,12 @@ export default function App() {
             splitMode: effectiveSplit,
           }),
         );
-        const isStereoOrMulti = routed.routedChannels.length >= 2;
         setChannels((prev) =>
-          prev.map((c) => {
-            const routeIdx = routed.routedChannels.indexOf(c.id);
-            if (routeIdx === -1) return c;
-            const isUsb = labelHint?.toLowerCase().includes('usb') || routed.channelCount >= 2;
-            if (isStereoOrMulti) {
-              // Keep stereo soundcard pairs panned hard L/R and bypass gate/heavy comp/HPF so sound never chokes or cancels
-              return {
-                ...c,
-                inputSource: isUsb ? 'USB' : 'MIC',
-                pan: routeIdx % 2 === 0 ? -100 : 100,
-                linked: true,
-                gateOn: false,
-                compOn: false,
-                hpfOn: false,
-                hpfFreq: 25,
-                gain: Math.min(c.gain, 10),
-                heater: {
-                  ...c.heater,
-                  stages: { ...c.heater.stages, sat: false, cleaner: false },
-                },
-              };
-            }
-            return {
-              ...c,
-              inputSource: isUsb ? 'USB' : 'MIC',
-              gateOn: isUsb ? false : c.gateOn,
-              heater: {
-                ...c.heater,
-                stages: { ...c.heater.stages, cleaner: false },
-              },
-            };
-          }),
+          prev.map((c) =>
+            routed.routedChannels.includes(c.id)
+              ? { ...c, inputSource: labelHint?.toLowerCase().includes('usb') || routed.channelCount >= 2 ? 'USB' : 'MIC' }
+              : c,
+          ),
         );
         const chSpanLabel =
           routed.routedChannels.length > 1
@@ -2117,13 +2112,13 @@ export default function App() {
       timer = setTimeout(() => {
         void scanAudioDevices({ silent: true }).then((inputs) => {
           if (!inputs) return;
-          const usbList = inputs.filter((d) => d.isUsbOrInterface || d.isWinAsio);
+          const usbList = inputs;
           const sig = usbList.map((d) => `${d.deviceId}:${d.shortLabel}`).join('|');
           if (sig !== prevUsbSignatureRef.current) {
             prevUsbSignatureRef.current = sig;
             if (usbList.length > 0) {
-              pushPacketLog('RX', 'HOTPLUG', `USB Soundcard phát hiện: ${usbList[0].shortLabel}`);
-              showToast(`🔌 Phát hiện USB Soundcard: ${usbList[0].shortLabel}`);
+              pushPacketLog('RX', 'HOTPLUG', `Soundcard phát hiện: ${usbList[0].shortLabel}`);
+              showToast(`🔌 Phát hiện Soundcard: ${usbList[0].shortLabel}`);
               if (autoHotplug && usbAudioActive) {
                 const match =
                   usbList.find((d) => d.deviceId === selectedAudioDeviceId) ||
@@ -2135,7 +2130,8 @@ export default function App() {
                 }
               }
             } else {
-              pushPacketLog('RX', 'HOTPLUG', 'USB Soundcard đã được rút ra');
+              pushPacketLog('RX', 'HOTPLUG', 'Soundcard đã được rút ra');
+              showToast('🔌 Soundcard đã ngắt kết nối');
             }
           }
         });
@@ -2257,7 +2253,7 @@ export default function App() {
   const handleAutoConnectSoundcardPair = useCallback(async () => {
     let inputs = audioDevices;
     let outputs = outputDevices;
-    if (inputs.length === 0 && navigator.mediaDevices?.getUserMedia) {
+    if ((inputs.length === 0 || outputs.length === 0) && navigator.mediaDevices?.getUserMedia) {
       try {
         const probe = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
@@ -2271,17 +2267,23 @@ export default function App() {
       if (navigator.mediaDevices?.enumerateDevices) {
         try {
           const all = await navigator.mediaDevices.enumerateDevices();
+          const seenOut = new Set<string>();
           outputs = all
-            .filter((d) => d.kind === 'audiooutput')
-            .map((d, idx) => {
-              const rawLabel =
-                d.label || (d.deviceId === 'default' ? 'System Default Output' : `Audio Output ${idx + 1}`);
+            .filter((d) => d.kind === 'audiooutput' && isConnectedHardwareSoundcard(d))
+            .filter((d) => {
+              if (!d.deviceId || seenOut.has(d.deviceId)) return false;
+              seenOut.add(d.deviceId);
+              return true;
+            })
+            .map((d) => {
+              const rawLabel = d.label;
               return {
-                deviceId: d.deviceId || `out-${idx}`,
+                deviceId: d.deviceId,
                 groupId: d.groupId,
                 label: rawLabel,
                 shortLabel: rawLabel.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*/gi, '').trim() || rawLabel,
-                isDefault: d.deviceId === 'default' || idx === 0,
+                usbVidPid: extractUsbVidPid(rawLabel),
+                isDefault: false,
               };
             });
         } catch {
@@ -2290,22 +2292,21 @@ export default function App() {
       }
     }
 
-    const bestIn =
-      inputs.find((d) => d.isUsbOrInterface || d.isWinAsio) ||
-      inputs.find((d) => d.isMacLoopback) ||
-      inputs[0];
+    const bestIn = inputs[0];
     const targetCh = selectedChId <= 32 ? selectedChId : 1;
+
+    if (!bestIn && outputs.length === 0) {
+      showToast('Chưa phát hiện Soundcard đang cắm — hãy cắm Soundcard và cấp quyền Audio');
+      return;
+    }
 
     if (bestIn) {
       setSelectedAudioDeviceId(bestIn.deviceId);
       await handleToggleMultiInput(bestIn.deviceId, bestIn.shortLabel, targetCh, true);
-    } else {
-      await routeDeviceStreamToChannel(undefined, 'USB Soundcard', targetCh);
     }
 
     const bestOut =
       (bestIn?.groupId && outputs.find((o) => o.groupId && o.groupId === bestIn.groupId)) ||
-      outputs.find((o) => !o.isDefault && /usb|asio|scarlett|behringer|focusrite|yamaha|audio/i.test(o.label)) ||
       outputs[0];
 
     if (bestOut) {
@@ -2316,9 +2317,9 @@ export default function App() {
     outputDevices,
     scanAudioDevices,
     selectedChId,
+    showToast,
     handleToggleMultiInput,
     handleToggleMultiOutput,
-    routeDeviceStreamToChannel,
   ]);
 
   const handleDisconnectAllSoundcards = useCallback(() => {
@@ -3037,11 +3038,12 @@ export default function App() {
           gateGrRef={gateGrRef}
           dynGrRef={dynGrRef}
           onUpdateGlobalParam={(k, v) => setGlobalParams((p) => ({ ...p, [k]: v }))}
-          onUpdateChannelField={(k, v) =>
+          onUpdateChannelField={(k, v) => {
+            if (k === 'fxSend') ensureAudio();
             updateChannelWithLink(selectedChId, (c) =>
               k === 'fxSend' ? syncChannelFxSendPatch(c, Number(v), 0) : { [k]: v },
-            )
-          }
+            );
+          }}
           onToggleChannelFlag={(flag) =>
             updateChannelWithLink(selectedChId, (c) => ({ [flag]: !c[flag] }))
           }
@@ -3363,7 +3365,11 @@ export default function App() {
           onSetChannelInputSource={(chId, src) => {
             updateChannelWithLink(chId, () => ({ inputSource: src }));
             if (src === 'MIC') {
-              void routeDeviceStreamToChannel(selectedAudioDeviceId || undefined, 'LIVE MIC', chId);
+              if (!selectedAudioDeviceId) {
+                showToast('Chưa có Soundcard Input đang cắm để mở MIC');
+              } else {
+                void routeDeviceStreamToChannel(selectedAudioDeviceId, usbActiveLabel || 'Soundcard', chId);
+              }
             }
             const target = channels.find((c) => c.id === chId);
             showToast(`Input ${target?.code || `CH${chId}`}: ${src}`);
@@ -3474,381 +3480,6 @@ export default function App() {
             ensureAudio();
             updateChannelWithLink(fxChId, () => ({ fader: Math.max(0, Math.min(100, pct)) }));
           }}
-          onTestFxPing={(slotId) => {
-            ensureAudio();
-            void audioEngine.playFxTestPing(slotId);
-            showToast(`Đang phát tiếng mẫu thử vang FX${slotId}...`);
-          }}
-          onApplyKaraokeVangPreset={() => {
-            ensureAudio();
-            recordUndoSnapshot();
-            setFxRackState((p) => ({
-              ...p,
-              slots: {
-                ...p.slots,
-                1: {
-                  ...p.slots[1],
-                  power: true,
-                  engine: 'X32 Vintage Reverb',
-                  p1: 78,
-                  p2: 80,
-                  p3: 72,
-                  sendTap: 'POST',
-                  pluginParams: {
-                    ...(p.slots[1].pluginParams || {}),
-                    decay: 2.8,
-                    preDelay: 28,
-                    loCut: 110,
-                    hiCut: 10500,
-                    earlyLate: 62,
-                    modDepth: 45,
-                  },
-                },
-                2: {
-                  ...p.slots[2],
-                  power: true,
-                  engine: 'X32 Hall Reverb',
-                  p1: 82,
-                  p2: 74,
-                  p3: 74,
-                  sendTap: 'POST',
-                  pluginParams: {
-                    ...(p.slots[2].pluginParams || {}),
-                    decay: 3.4,
-                    preDelay: 35,
-                    loCut: 100,
-                    hiCut: 11500,
-                    size: 78,
-                    diffusion: 88,
-                  },
-                },
-                3: {
-                  ...p.slots[3],
-                  power: true,
-                  engine: 'X32 Stereo Delay',
-                  p1: 62,
-                  p2: 78,
-                  p3: 60,
-                  sendTap: 'POST',
-                  echo: {
-                    ...(p.slots[3].echo || {
-                      levelPct: 88,
-                      directPct: 35,
-                      delayMs: 235,
-                      repeatPct: 58,
-                      preDelayMs: 18,
-                      rChDelayOffsetPct: 0,
-                      rChPreDelayPct: 10,
-                      hpfHz: 95,
-                      lpfHz: 9800,
-                      modDepthPct: 28,
-                      mode: 'PING_PONG' as const,
-                      bpmSync: false,
-                      bpmDivision: '1/8d' as const,
-                    }),
-                    delayMs: 235,
-                    repeatPct: 58,
-                    levelPct: 88,
-                    mode: 'PING_PONG',
-                    hpfHz: 95,
-                    lpfHz: 9800,
-                    bpmSync: false,
-                  },
-                  pluginParams: {
-                    ...(p.slots[3].pluginParams || {}),
-                    timeL: 235,
-                    feedback: 58,
-                    crossFb: 42,
-                    loCut: 95,
-                    hiCut: 9800,
-                  },
-                },
-              },
-            }));
-            setChannels((prev) =>
-              prev.map((c) => {
-                if (c.kind === 'fx') {
-                  return {
-                    ...c,
-                    fader: c.id <= 35 ? 84 : c.fader,
-                    mute: c.id <= 35 ? false : c.mute,
-                    compOn: false,
-                  };
-                }
-                if (c.kind === 'input' && [8, 9, 10, 13].includes(c.id)) {
-                  const p1 = syncChannelFxSendPatch(c, 58, 0);
-                  const c1 = { ...c, ...p1 };
-                  const p2 = syncChannelFxSendPatch(c1, 45, 1);
-                  const c2 = { ...c1, ...p2 };
-                  const p3 = syncChannelFxSendPatch(c2, 48, 2);
-                  return { ...c2, ...p3 };
-                }
-                return c;
-              }),
-            );
-            void audioEngine.playFxTestPing(1);
-            showToast('Đã bật preset Vang Karaoke (Vintage + Hall + Ping-Pong Delay)');
-          }}
-          onApplyBoleroPreset={() => {
-            ensureAudio();
-            recordUndoSnapshot();
-            setFxRackState((p) => ({
-              ...p,
-              slots: {
-                ...p.slots,
-                1: {
-                  ...p.slots[1],
-                  power: true,
-                  presetModeId: 5,
-                  engine: 'X32 Vintage Reverb',
-                  p1: 80,
-                  p2: 84,
-                  p3: 64,
-                  sendTap: 'POST',
-                  pluginParams: {
-                    ...(p.slots[1].pluginParams || {}),
-                    decay: 3.1,
-                    preDelay: 26,
-                    loCut: 90,
-                    hiCut: 9800,
-                    earlyLate: 68,
-                    diffusion: 90,
-                    modDepth: 48,
-                  },
-                },
-                2: {
-                  ...p.slots[2],
-                  power: true,
-                  presetModeId: 5,
-                  engine: 'X32 Hall Reverb',
-                  p1: 86,
-                  p2: 78,
-                  p3: 62,
-                  sendTap: 'POST',
-                  pluginParams: {
-                    ...(p.slots[2].pluginParams || {}),
-                    decay: 3.8,
-                    preDelay: 34,
-                    loCut: 85,
-                    hiCut: 10200,
-                    size: 82,
-                    earlyLate: 72,
-                    diffusion: 92,
-                    modDepth: 52,
-                  },
-                },
-                3: {
-                  ...p.slots[3],
-                  power: true,
-                  presetModeId: 5,
-                  engine: 'X32 Stereo Delay',
-                  p1: 66,
-                  p2: 82,
-                  p3: 54,
-                  sendTap: 'POST',
-                  echo: {
-                    ...(p.slots[3].echo || {
-                      levelPct: 84,
-                      directPct: 35,
-                      delayMs: 265,
-                      repeatPct: 64,
-                      preDelayMs: 16,
-                      rChDelayOffsetPct: 12,
-                      rChPreDelayPct: 20,
-                      hpfHz: 85,
-                      lpfHz: 8800,
-                      modDepthPct: 36,
-                      mode: 'MOD_TAPE' as const,
-                      bpmSync: false,
-                      bpmDivision: '1/8d' as const,
-                    }),
-                    delayMs: 265,
-                    repeatPct: 64,
-                    levelPct: 84,
-                    mode: 'MOD_TAPE',
-                    hpfHz: 85,
-                    lpfHz: 8800,
-                    modDepthPct: 36,
-                    bpmSync: false,
-                  },
-                  pluginParams: {
-                    ...(p.slots[3].pluginParams || {}),
-                    timeL: 265,
-                    feedback: 64,
-                    crossFb: 34,
-                    loCut: 85,
-                    hiCut: 8800,
-                    mix: 84,
-                  },
-                },
-                4: {
-                  ...p.slots[4],
-                  power: true,
-                  presetModeId: 9,
-                  engine: 'X32 Stereo Chorus',
-                  p1: 28,
-                  p2: 52,
-                  sendTap: 'POST',
-                  pluginParams: {
-                    ...(p.slots[4].pluginParams || {}),
-                    speed: 0.55,
-                    depth: 56,
-                    preDelay: 18,
-                    phase: 130,
-                    loCut: 100,
-                    mix: 52,
-                  },
-                },
-              },
-            }));
-            setChannels((prev) =>
-              prev.map((c) => {
-                if (c.kind === 'fx') {
-                  return {
-                    ...c,
-                    fader: c.id <= 36 ? 86 : c.fader,
-                    mute: c.id <= 36 ? false : c.mute,
-                    compOn: false,
-                  };
-                }
-                if (c.kind === 'input' && [8, 9, 10, 13].includes(c.id)) {
-                  const p1 = syncChannelFxSendPatch(c, 64, 0);
-                  const c1 = { ...c, ...p1 };
-                  const p2 = syncChannelFxSendPatch(c1, 56, 1);
-                  const c2 = { ...c1, ...p2 };
-                  const p3 = syncChannelFxSendPatch(c2, 54, 2);
-                  const c3 = { ...c2, ...p3 };
-                  const p4 = syncChannelFxSendPatch(c3, 30, 3);
-                  return { ...c3, ...p4 };
-                }
-                return c;
-              }),
-            );
-            void audioEngine.playFxTestPing(2);
-            showToast('Đã bật preset Bolero Sâu (Vang dài ấm + Tape Echo mềm)');
-          }}
-          onApplyLivePreset={() => {
-            ensureAudio();
-            recordUndoSnapshot();
-            setFxRackState((p) => ({
-              ...p,
-              slots: {
-                ...p.slots,
-                1: {
-                  ...p.slots[1],
-                  power: true,
-                  presetModeId: 6,
-                  engine: 'X32 Plate Reverb',
-                  p1: 52,
-                  p2: 64,
-                  p3: 68,
-                  sendTap: 'POST',
-                  pluginParams: {
-                    ...(p.slots[1].pluginParams || {}),
-                    decay: 1.7,
-                    preDelay: 20,
-                    loCut: 130,
-                    hiCut: 11200,
-                    earlyLate: 50,
-                    diffusion: 82,
-                    modDepth: 22,
-                  },
-                },
-                2: {
-                  ...p.slots[2],
-                  power: true,
-                  presetModeId: 8,
-                  engine: 'X32 Hall Reverb',
-                  p1: 60,
-                  p2: 56,
-                  p3: 66,
-                  sendTap: 'POST',
-                  pluginParams: {
-                    ...(p.slots[2].pluginParams || {}),
-                    decay: 2.2,
-                    preDelay: 28,
-                    loCut: 140,
-                    hiCut: 10800,
-                    size: 68,
-                    earlyLate: 55,
-                    diffusion: 80,
-                    modDepth: 24,
-                  },
-                },
-                3: {
-                  ...p.slots[3],
-                  power: true,
-                  presetModeId: 6,
-                  engine: 'X32 Stereo Delay',
-                  p1: 42,
-                  p2: 66,
-                  p3: 60,
-                  sendTap: 'POST',
-                  echo: {
-                    ...(p.slots[3].echo || {
-                      levelPct: 68,
-                      directPct: 30,
-                      delayMs: 195,
-                      repeatPct: 40,
-                      preDelayMs: 10,
-                      rChDelayOffsetPct: 8,
-                      rChPreDelayPct: 12,
-                      hpfHz: 130,
-                      lpfHz: 9500,
-                      modDepthPct: 12,
-                      mode: 'STEREO' as const,
-                      bpmSync: false,
-                      bpmDivision: '1/8' as const,
-                    }),
-                    delayMs: 195,
-                    repeatPct: 40,
-                    levelPct: 68,
-                    mode: 'STEREO',
-                    hpfHz: 130,
-                    lpfHz: 9500,
-                    modDepthPct: 12,
-                    bpmSync: false,
-                  },
-                  pluginParams: {
-                    ...(p.slots[3].pluginParams || {}),
-                    timeL: 195,
-                    feedback: 40,
-                    crossFb: 20,
-                    loCut: 130,
-                    hiCut: 9500,
-                    mix: 68,
-                  },
-                },
-                4: {
-                  ...p.slots[4],
-                  power: false,
-                },
-              },
-            }));
-            setChannels((prev) =>
-              prev.map((c) => {
-                if (c.kind === 'fx') {
-                  return {
-                    ...c,
-                    fader: c.id <= 35 ? 78 : c.fader,
-                    mute: c.id <= 35 ? false : c.mute,
-                    compOn: false,
-                  };
-                }
-                if (c.kind === 'input' && [8, 9, 10, 13].includes(c.id)) {
-                  const p1 = syncChannelFxSendPatch(c, 42, 0);
-                  const c1 = { ...c, ...p1 };
-                  const p2 = syncChannelFxSendPatch(c1, 30, 1);
-                  const c2 = { ...c1, ...p2 };
-                  const p3 = syncChannelFxSendPatch(c2, 34, 2);
-                  return { ...c2, ...p3 };
-                }
-                return c;
-              }),
-            );
-            void audioEngine.playFxTestPing(1);
-            showToast('Đã bật preset Live Sạch (Plate gọn + Echo nhẹ rõ lời)');
-          }}
           onSelectVocalPreset={handleSelectVocalPreset}
           onToggleVocalStage={(id) => {
             if (!requireLicense('Effects')) return;
@@ -3920,12 +3551,7 @@ export default function App() {
               void scanAudioDevices();
               return;
             }
-            const pick =
-              kind === 'MAC_LPB'
-                ? audioDevices.find((d) => d.isMacLoopback) || audioDevices[0]
-                : kind === 'WIN_ASIO'
-                  ? audioDevices.find((d) => d.isWinAsio || d.isUsbOrInterface) || audioDevices[0]
-                  : audioDevices.find((d) => d.isUsbOrInterface) || audioDevices[0];
+            const pick = audioDevices[0];
             if (pick) {
               setSelectedAudioDeviceId(pick.deviceId);
               if (kind === 'USB18') setWinSplitMode('MULTI_CH');
@@ -3952,7 +3578,13 @@ export default function App() {
           onTapTempo={handleTapTempo}
           onSetInputSource={(src) => {
             updateChannelWithLink(selectedChId, () => ({ inputSource: src }));
-            if (src === 'MIC') void routeDeviceStreamToChannel(selectedAudioDeviceId || undefined, 'LIVE MIC');
+            if (src === 'MIC') {
+              if (!selectedAudioDeviceId) {
+                showToast('Chưa có Soundcard Input đang cắm để mở MIC');
+              } else {
+                void routeDeviceStreamToChannel(selectedAudioDeviceId, usbActiveLabel || 'Soundcard');
+              }
+            }
           }}
           onUploadAudioFile={(file) => {
             ensureAudio();

@@ -68,7 +68,7 @@ interface MatrixMr32ViewProps {
   onUploadAudioFile: (file: File) => void;
   activeFileName?: string | null;
   onStopAudioFile?: (chId: number) => void;
-  onRoutePreferredKind: (kind: 'MAC_LPB' | 'WIN_ASIO' | 'USB18') => void;
+  onRoutePreferredKind: (kind: 'AUTO' | 'USB18') => void;
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
@@ -1353,17 +1353,10 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => onRoutePreferredKind('MAC_LPB')}
-                className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-bold"
+                onClick={() => onRoutePreferredKind('AUTO')}
+                className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-bold text-emerald-300"
               >
-                Mac LPB
-              </button>
-              <button
-                type="button"
-                onClick={() => onRoutePreferredKind('WIN_ASIO')}
-                className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-bold"
-              >
-                Win ASIO
+                Soundcard
               </button>
               <button
                 type="button"

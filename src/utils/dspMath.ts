@@ -280,9 +280,196 @@ export function extractUsbVidPid(label?: string): string | undefined {
   return m ? m[1].toUpperCase() : undefined;
 }
 
+const VIRTUAL_LOOPBACK_KEYWORDS = [
+  'blackhole',
+  'loopback',
+  'soundflower',
+  'existential',
+  'groundcontrol',
+  'jack',
+  'aggregate',
+  'multi-output',
+  'multi output',
+  'asio4all',
+  'flexasio',
+  'asio link',
+  'voicemeeter',
+  'vb-audio',
+  'vb-cable',
+  'cable output',
+  'cable input',
+  'virtual audio',
+  'virtual cable',
+  'stereo mix',
+  'what u hear',
+  'wave out mix',
+  'dummy',
+  'null sink',
+  'null output',
+  'monitor of',
+  'pipewire',
+  'pulseaudio',
+  'rogue amoeba',
+  'ishowu',
+  'camtwist',
+  'obs virtual',
+  'teams audio',
+  'zoomaudiodevice',
+  'zoom audio device',
+  'krisp',
+  'eqmac',
+  'boom 3d',
+  'boomaudio',
+  'background music',
+  'soundcast',
+];
+
+const HARDWARE_SOUNDCARD_KEYWORDS = [
+  'usb',
+  'scarlett',
+  'focusrite',
+  'behringer',
+  'x-usb',
+  'x32',
+  'x-air',
+  'xr12',
+  'xr16',
+  'xr18',
+  'umc',
+  'flow 8',
+  'yamaha',
+  'ag03',
+  'ag06',
+  'mg10',
+  'mg12',
+  'mg16',
+  'mg20',
+  'tf1',
+  'tf3',
+  'tf5',
+  'dm3',
+  'steinberg',
+  'audient',
+  'evo 4',
+  'evo 8',
+  'evo 16',
+  'motu',
+  'presonus',
+  'roland',
+  'm-audio',
+  'tascam',
+  'mackie',
+  'dl16',
+  'dl32',
+  'midas',
+  'soundcraft',
+  'ui12',
+  'ui16',
+  'ui24',
+  'allen & heath',
+  'qu-',
+  'sq-',
+  'cq-',
+  'solid state logic',
+  'universal audio',
+  'apollo',
+  'volt',
+  'arturia',
+  'minifuse',
+  'native instruments',
+  'komplete',
+  'soundcard',
+  'sound card',
+  'interface',
+  'audio codec',
+  'usb pnp',
+  'c-media',
+  'digital audio interface',
+  'analogue',
+  'analog 1',
+  'spdif',
+  's/pdif',
+  'adat',
+  'creative',
+  'sound blaster',
+  'zoom',
+  'fiio',
+  'topping',
+  'smsl',
+  'mixer',
+  'maono',
+  'fifine',
+  'shure',
+  'rode',
+  'blue yeti',
+  'hyperx',
+  'elgato',
+  'wave xlr',
+  'goxlr',
+  'tc helicon',
+  'korg',
+  'alesis',
+  'samson',
+  'lexicon',
+  'dbx',
+  'avid',
+  'apogee',
+  'antelope',
+  'thunderbolt',
+  'firewire',
+  'pcie',
+];
+
+const HARDWARE_SOUNDCARD_REGEX = /\b(rme|ssl|dac|evo)\b/i;
+
+const BUILT_IN_AUDIO_KEYWORDS = [
+  'built-in',
+  'internal',
+  'macbook',
+  'imac',
+  'mac mini',
+  'mac studio',
+  'realtek',
+  'high definition audio',
+  'microphone array',
+  'speaker array',
+  'conexant',
+  'idt high definition',
+  'display audio',
+  'hdmi',
+];
+
+const BLUETOOTH_AUDIO_KEYWORDS = ['bluetooth', 'hands-free', 'ag audio', 'bthhfenum', 'airpods'];
+
+function matchesHardwareSoundcardLabel(rawLabel: string): boolean {
+  const lbl = rawLabel.toLowerCase();
+  return HARDWARE_SOUNDCARD_KEYWORDS.some((k) => lbl.includes(k)) || HARDWARE_SOUNDCARD_REGEX.test(rawLabel);
+}
+
+export function isVirtualOrLoopbackAudioLabel(label?: string): boolean {
+  const lbl = (label || '').trim().toLowerCase();
+  if (!lbl) return false;
+  return VIRTUAL_LOOPBACK_KEYWORDS.some((k) => lbl.includes(k));
+}
+
+export function isConnectedHardwareSoundcard(dev: { label?: string; deviceId?: string }): boolean {
+  const rawLabel = (dev.label || '').trim();
+  if (!rawLabel) return false;
+  const id = (dev.deviceId || '').trim().toLowerCase();
+  if (id === 'default' || id === 'communications') return false;
+  if (isVirtualOrLoopbackAudioLabel(rawLabel)) return false;
+  const lbl = rawLabel.toLowerCase();
+  if (BUILT_IN_AUDIO_KEYWORDS.some((k) => lbl.includes(k))) return false;
+  if (BLUETOOTH_AUDIO_KEYWORDS.some((k) => lbl.includes(k))) return false;
+  if (/^asio\b/i.test(rawLabel) || /\basio\s*(driver|bridge|router)\b/i.test(rawLabel)) return false;
+  const usbVidPid = extractUsbVidPid(rawLabel);
+  if (usbVidPid) return true;
+  return matchesHardwareSoundcardLabel(rawLabel);
+}
+
 export function scoreAudioInputDevice(
   dev: { label?: string; deviceId?: string },
-  platform: { isMac?: boolean; isWin?: boolean } = {},
+  _platform: { isMac?: boolean; isWin?: boolean } = {},
 ) {
   const lbl = (dev.label || '').toLowerCase();
   const id = (dev.deviceId || '').toLowerCase();
@@ -295,143 +482,39 @@ export function scoreAudioInputDevice(
       isWinAsio: false,
       isBuiltIn: false,
       isBluetooth: false,
+      isVirtual: false,
       usbVidPid,
       driverKind: 'AUDIO' as const,
-      shortLabel: 'Microphone / Audio Input',
+      shortLabel: 'Audio Input',
     };
   }
-  const macLoopKeywords = ['blackhole', 'loopback', 'soundflower', 'existential', 'groundcontrol', 'jack', 'aggregate', 'multi-output'];
-  const winAsioKeywords = [
-    'asio',
-    'asio4all',
-    'flexasio',
-    'voicemeeter',
-    'vb-audio',
-    'vb-cable',
-    'cable output',
-    'virtual audio',
-    'stereo mix',
-    'what u hear',
-    'wasapi',
-    'wdm',
-    'steinberg',
-    'focusrite',
-    'scarlett',
-    'behringer',
-    'x-usb',
-    'umc',
-    'motu',
-    'presonus',
-    'rme',
-    'audient',
-    'evo',
-    'solid state logic',
-    'universal audio',
-    'apollo',
-    'volt',
-    'tascam',
-    'allen & heath',
-    'soundcraft',
-    'midas',
-    'mackie',
-    'arturia',
-    'minifuse',
-    'native instruments',
-    'komplete',
-    'yamaha',
-    'ag03',
-    'ag06',
-  ];
-  const usbKeywords = [
-    'usb',
-    'scarlett',
-    'focusrite',
-    'behringer',
-    'x-usb',
-    'x32',
-    'xr12',
-    'xr18',
-    'umc',
-    'yamaha',
-    'steinberg',
-    'audient',
-    'evo',
-    'motu',
-    'presonus',
-    'roland',
-    'm-audio',
-    'tascam',
-    'mackie',
-    'midas',
-    'soundcraft',
-    'allen & heath',
-    'universal audio',
-    'apollo',
-    'volt',
-    'arturia',
-    'minifuse',
-    'native instruments',
-    'komplete',
-    'soundcard',
-    'sound card',
-    'interface',
-    'audio codec',
-    'usb pnp',
-    'digital audio interface',
-    'analogue',
-    'analog 1',
-    'spdif',
-    's/pdif',
-    'adat',
-    'podcast',
-    'condenser',
-    'shure',
-    'rode',
-    'blue yeti',
-    'hyperx',
-    'fifine',
-    'maono',
-    'creative',
-    'sound blaster',
-    'zoom',
-    'asio',
-    'blackhole',
-    'loopback',
-    'voicemeeter',
-    'vb-cable',
-  ];
-  const builtInKeywords = ['built-in', 'internal', 'macbook', 'imac', 'realtek', 'high definition audio', 'array', 'conexant', 'idt high definition'];
-  const bluetoothKeywords = ['bluetooth', 'hands-free', 'ag audio', 'bthhfenum', 'airpods'];
-  const isBuiltIn = builtInKeywords.some((k) => lbl.includes(k));
-  const isBluetooth = bluetoothKeywords.some((k) => lbl.includes(k));
+  const isBuiltIn = BUILT_IN_AUDIO_KEYWORDS.some((k) => lbl.includes(k));
+  const isBluetooth = BLUETOOTH_AUDIO_KEYWORDS.some((k) => lbl.includes(k));
   const isDefaultAlias = id === 'default' || id === 'communications';
-  const isMacLoopback = macLoopKeywords.some((k) => lbl.includes(k));
-  const isWinAsio = winAsioKeywords.some((k) => lbl.includes(k));
-  const isUsbOrInterface = usbKeywords.some((k) => lbl.includes(k)) || Boolean(usbVidPid);
+  const isVirtual = isVirtualOrLoopbackAudioLabel(lbl);
+  const isUsbOrInterface =
+    !isVirtual &&
+    !isBuiltIn &&
+    !isBluetooth &&
+    (matchesHardwareSoundcardLabel(dev.label || '') || Boolean(usbVidPid));
   let score = 10;
-  if (isUsbOrInterface) score += 50;
-  if (usbVidPid && !isBuiltIn && !isBluetooth) score += 10;
-  if (platform.isMac && isMacLoopback) score += 40;
-  if (platform.isWin && isWinAsio) score += 40;
-  if (!isBuiltIn && !isDefaultAlias && !isBluetooth) score += 15;
+  if (isUsbOrInterface) score += 60;
+  if (usbVidPid && !isBuiltIn && !isBluetooth && !isVirtual) score += 15;
+  if (!isBuiltIn && !isDefaultAlias && !isBluetooth && !isVirtual) score += 15;
+  if (isVirtual) score -= 80;
   if (isBuiltIn) score -= 20;
   if (isBluetooth) score -= 35;
   if (isDefaultAlias) score -= 25;
   const cleanName = (dev.label || '').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*/gi, '').trim();
-  const driverKind = isMacLoopback
-    ? ('MAC_LPB' as const)
-    : isWinAsio
-      ? ('WIN_ASIO' as const)
-      : isUsbOrInterface
-        ? ('USB' as const)
-        : ('MIC' as const);
+  const driverKind = isUsbOrInterface ? ('USB' as const) : ('MIC' as const);
   return {
     score,
     isUsbOrInterface,
-    isMacLoopback,
-    isWinAsio,
+    isMacLoopback: false,
+    isWinAsio: false,
     isBuiltIn,
     isBluetooth,
+    isVirtual,
     usbVidPid,
     driverKind,
     shortLabel: cleanName || dev.label || 'Audio Input',
@@ -2506,6 +2589,40 @@ export function syncChannelFxSendPatch(
     base[slotIdx] = clamped;
   }
   return slotIdx === 0 ? { sends: base, fxSend: clamped } : { sends: base };
+}
+
+/**
+ * Computes linear FX send bus gain for an input channel feeding FX1-FX4.
+ * FX1-FX4 Send/Return stay live without gating on `licenseActivated`, and do NOT
+ * multiply unrelated plugin parameters (e.g. Reverb Pre-Delay or Room Size mapped to `p2`).
+ */
+export function computeChannelFxSendGain(
+  sendPct: number,
+  slot?: Pick<FxSlotState, 'power' | 'procMode' | 'routeMode'>,
+): number {
+  if (!slot || !slot.power) return 0;
+  if (slot.routeMode === 'INSERT_CH') return 0;
+  const clampedPct = Math.max(0, Math.min(100, Number.isFinite(sendPct) ? sendPct : 0));
+  if (clampedPct <= 0) return 0;
+  const modeScale = slot.procMode === 'PARALLEL' ? 1.2 : slot.procMode === 'DUAL_MONO' ? 0.95 : 1.0;
+  return (clampedPct / 100) * 0.95 * modeScale;
+}
+
+/**
+ * Counts how many unmuted input channels have a positive send (> 0%) to the given FX bus index (0..3).
+ */
+export function countActiveFxSendChannels(
+  channels: Pick<MixerChannel, 'kind' | 'mute' | 'fader' | 'fxSend' | 'sends'>[],
+  slotIdx: number,
+): number {
+  let count = 0;
+  for (let i = 0; i < channels.length; i++) {
+    const c = channels[i];
+    if (c.kind !== 'input' || c.mute || c.fader <= 0) continue;
+    const pct = Array.isArray(c.sends) && c.sends.length > slotIdx ? c.sends[slotIdx] : slotIdx === 0 ? c.fxSend : 0;
+    if ((pct ?? 0) > 0) count++;
+  }
+  return count;
 }
 
 /**

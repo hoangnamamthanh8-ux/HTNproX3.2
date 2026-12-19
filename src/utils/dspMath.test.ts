@@ -17,6 +17,8 @@ import {
   getActiveBankLayout,
   getMuteGroupChannelIds,
   scoreAudioInputDevice,
+  isVirtualOrLoopbackAudioLabel,
+  isConnectedHardwareSoundcard,
   shadeHexColor,
   getContrastInkForHex,
   encodeStereoWavBuffer,
@@ -42,6 +44,8 @@ import {
   applyMatrixMr32Preset,
   formatMatrixSourceLabel,
   syncChannelFxSendPatch,
+  computeChannelFxSendGain,
+  countActiveFxSendChannels,
   computeChannelPreampLinearGain,
 } from './dspMath';
 import {
@@ -139,20 +143,51 @@ test('bank layers, stereo link partners, and mute groups resolve properly across
   assert.deepEqual(getMuteGroupChannelIds(3), [33, 34, 35, 36]);
 });
 
-test('scoreAudioInputDevice ranks USB interfaces and OS loopbacks above built-in mics', () => {
+test('soundcard detection accepts only real connected hardware cards and excludes Loopback, BlackHole, ASIO virtual, built-in, Bluetooth, and aliases', () => {
   const builtIn = scoreAudioInputDevice({ label: 'MacBook Pro Microphone', deviceId: 'built1' }, { isMac: true });
   const usb = scoreAudioInputDevice({ label: 'Behringer X-USB 32CH (1397:0508)', deviceId: 'usb1' }, { isMac: true });
-  const lpb = scoreAudioInputDevice({ label: 'BlackHole 2ch', deviceId: 'bh1' }, { isMac: true });
+  const blackhole = scoreAudioInputDevice({ label: 'BlackHole 2ch', deviceId: 'bh1' }, { isMac: true });
   assert.ok(usb.score > builtIn.score);
-  assert.ok(lpb.isMacLoopback && lpb.score > builtIn.score);
+  assert.equal(usb.driverKind, 'USB');
+  assert.equal(blackhole.isVirtual, true);
+  assert.equal(blackhole.isUsbOrInterface, false);
+  assert.ok(blackhole.score < builtIn.score);
 
   const winRealtek = scoreAudioInputDevice({ label: 'Microphone Array (Realtek(R) Audio)', deviceId: 'win-rtk' }, { isWin: true });
   const winBluetooth = scoreAudioInputDevice({ label: 'Headset (Hands-Free AG Audio)', deviceId: 'win-bt' }, { isWin: true });
   const winScarlett = scoreAudioInputDevice({ label: 'Analogue 1 + 2 (Focusrite Scarlett 2i2 USB) (1235:8210)', deviceId: 'win-sc' }, { isWin: true });
   assert.equal(winScarlett.usbVidPid, '1235:8210');
-  assert.equal(winScarlett.driverKind, 'WIN_ASIO');
+  assert.equal(winScarlett.driverKind, 'USB');
   assert.ok(winScarlett.score > winRealtek.score);
   assert.ok(winRealtek.score > winBluetooth.score);
+
+  // Virtual/loopback/ASIO-virtual detection
+  assert.equal(isVirtualOrLoopbackAudioLabel('BlackHole 2ch'), true);
+  assert.equal(isVirtualOrLoopbackAudioLabel('Loopback Audio'), true);
+  assert.equal(isVirtualOrLoopbackAudioLabel('Soundflower (2ch)'), true);
+  assert.equal(isVirtualOrLoopbackAudioLabel('VB-Cable Input (VB-Audio Virtual Cable)'), true);
+  assert.equal(isVirtualOrLoopbackAudioLabel('Voicemeeter Out B1'), true);
+  assert.equal(isVirtualOrLoopbackAudioLabel('ASIO4ALL v2'), true);
+  assert.equal(isVirtualOrLoopbackAudioLabel('FlexASIO'), true);
+  assert.equal(isVirtualOrLoopbackAudioLabel('Stereo Mix (Realtek)'), true);
+  assert.equal(isVirtualOrLoopbackAudioLabel('Aggregate Device'), true);
+  assert.equal(isVirtualOrLoopbackAudioLabel('Focusrite Scarlett 2i2 USB (1235:8210)'), false);
+
+  // Connected real hardware soundcard gate
+  assert.equal(isConnectedHardwareSoundcard({ label: 'Focusrite Scarlett 2i2 USB (1235:8210)', deviceId: 'dev-1' }), true);
+  assert.equal(isConnectedHardwareSoundcard({ label: 'Behringer UMC404HD 192k', deviceId: 'dev-2' }), true);
+  assert.equal(isConnectedHardwareSoundcard({ label: 'YAMAHA AG03MK2', deviceId: 'dev-3' }), true);
+  assert.equal(isConnectedHardwareSoundcard({ label: 'Generic Audio Codec (0d8c:0014)', deviceId: 'dev-4' }), true);
+  assert.equal(isConnectedHardwareSoundcard({ label: 'BlackHole 2ch', deviceId: 'dev-bh' }), false);
+  assert.equal(isConnectedHardwareSoundcard({ label: 'Loopback Audio', deviceId: 'dev-lpb' }), false);
+  assert.equal(isConnectedHardwareSoundcard({ label: 'ASIO4ALL v2', deviceId: 'dev-asio' }), false);
+  assert.equal(isConnectedHardwareSoundcard({ label: 'VB-Audio Virtual Cable', deviceId: 'dev-vb' }), false);
+  assert.equal(isConnectedHardwareSoundcard({ label: 'MacBook Pro Microphone', deviceId: 'dev-mac' }), false);
+  assert.equal(isConnectedHardwareSoundcard({ label: 'Microphone Array (Realtek(R) Audio)', deviceId: 'dev-rtk' }), false);
+  assert.equal(isConnectedHardwareSoundcard({ label: 'AirPods Pro', deviceId: 'dev-bt' }), false);
+  assert.equal(isConnectedHardwareSoundcard({ label: '', deviceId: 'dev-empty' }), false);
+  assert.equal(isConnectedHardwareSoundcard({ label: 'Focusrite Scarlett 2i2 USB (1235:8210)', deviceId: 'default' }), false);
+  assert.equal(isConnectedHardwareSoundcard({ label: 'Focusrite Scarlett 2i2 USB (1235:8210)', deviceId: 'communications' }), false);
 });
 
 test('color contrast and stereo PCM WAV encoding produce valid output', () => {
@@ -183,7 +218,7 @@ import { AUTO_FX_9_MODES, GEQ_31_FREQS } from '../data/consolePresets';
 
 test('multi-device input and output route upserts allow simultaneous independent assignments', () => {
   let inputs = upsertMultiInputRoute([], 'usb-mic-1', { label: 'Scarlett 2i2', chId: 8, enabled: true });
-  inputs = upsertMultiInputRoute(inputs, 'lpb-1', { label: 'BlackHole 2ch', chId: 11, enabled: true });
+  inputs = upsertMultiInputRoute(inputs, 'usb-card-2', { label: 'Behringer UMC404HD', chId: 11, enabled: true });
   inputs = upsertMultiInputRoute(inputs, 'usb-mic-1', { chId: 9 });
   assert.equal(inputs.length, 2);
   assert.equal(inputs[0].chId, 9);
@@ -967,6 +1002,55 @@ test('findNextEmptySceneSlot picks the lowest free slot or null when all 8 are f
   assert.equal(findNextEmptySceneSlot([], 8), 1);
   assert.equal(findNextEmptySceneSlot([1, 2, 4], 8), 3);
   assert.equal(findNextEmptySceneSlot([1, 2, 3, 4, 5, 6, 7, 8], 8), null);
+});
+
+test('computeChannelFxSendGain and countActiveFxSendChannels ensure live FX1-FX4 send routing and clean FX return defaults', () => {
+  const sendGainNormal = computeChannelFxSendGain(50, {
+    power: true,
+    procMode: 'STEREO',
+    routeMode: 'SEND_RETURN',
+  });
+  const sendGainParallel = computeChannelFxSendGain(50, {
+    power: true,
+    procMode: 'PARALLEL',
+    routeMode: 'PARALLEL',
+  });
+  const sendGainOff = computeChannelFxSendGain(50, {
+    power: false,
+    procMode: 'STEREO',
+    routeMode: 'SEND_RETURN',
+  });
+  const sendGainInsert = computeChannelFxSendGain(50, {
+    power: true,
+    procMode: 'STEREO',
+    routeMode: 'INSERT_CH',
+  });
+
+  assert.ok(sendGainNormal > 0.4 && sendGainNormal < 0.55);
+  assert.ok(sendGainParallel > sendGainNormal);
+  assert.equal(sendGainOff, 0);
+  assert.equal(sendGainInsert, 0);
+  assert.equal(computeChannelFxSendGain(0, { power: true, procMode: 'STEREO', routeMode: 'SEND_RETURN' }), 0);
+
+  const channels = createInitialChannels();
+  assert.ok(countActiveFxSendChannels(channels, 0) > 0);
+  assert.ok(countActiveFxSendChannels(channels, 2) > 0);
+
+  const fxReturns = channels.filter((c) => c.kind === 'fx');
+  assert.equal(fxReturns.length, 4);
+  fxReturns.forEach((fx) => {
+    assert.equal(fx.grpIdx, -1);
+    assert.equal(fx.dcaIdx, -1);
+    assert.equal(fx.compOn, false);
+  });
+
+  const mutedOnly = [
+    { kind: 'input' as const, mute: true, fader: 82, fxSend: 50, sends: [50, 0, 0, 0, 0, 0, 0, 0] },
+    { kind: 'input' as const, mute: false, fader: 0, fxSend: 50, sends: [50, 0, 0, 0, 0, 0, 0, 0] },
+    { kind: 'input' as const, mute: false, fader: 80, fxSend: 0, sends: [0, 35, 0, 0, 0, 0, 0, 0] },
+  ];
+  assert.equal(countActiveFxSendChannels(mutedOnly, 0), 0);
+  assert.equal(countActiveFxSendChannels(mutedOnly, 1), 1);
 });
 
 

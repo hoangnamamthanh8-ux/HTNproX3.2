@@ -147,10 +147,6 @@ interface LcdViewportProps {
   onUpdateChannelSend?: (chId: number, slotIdx: number, pct: number) => void;
   onToggleFxReturnMute?: (fxChId: number) => void;
   onChangeFxReturnFader?: (fxChId: number, pct: number) => void;
-  onTestFxPing?: (slotId: 1 | 2 | 3 | 4) => void;
-  onApplyKaraokeVangPreset?: () => void;
-  onApplyBoleroPreset?: () => void;
-  onApplyLivePreset?: () => void;
   onSelectVocalPreset: (preset: 'pop' | 'bolero' | 'live') => void;
   onToggleVocalStage: (id: number) => void;
   onApplyVocalChain: (chId: number) => void;
@@ -177,7 +173,7 @@ interface LcdViewportProps {
   onChangeMultiInputChannel: (deviceId: string, label: string, chId: number) => void;
   onToggleMultiOutput: (deviceId: string, label: string, bus: OutputBusTarget, enabled: boolean) => void;
   onChangeMultiOutputBus: (deviceId: string, label: string, bus: OutputBusTarget) => void;
-  onRoutePreferredKind: (kind: 'MAC_LPB' | 'WIN_ASIO' | 'AUTO' | 'USB18') => void;
+  onRoutePreferredKind: (kind: 'AUTO' | 'USB18') => void;
   onToggleLan: () => void;
   onToggleWifi: () => void;
   onToggleMuteGroup: (idx: number) => void;
@@ -890,6 +886,10 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             selectedChId={selectedChannel.id}
             bpm={props.bpm}
             fxRack={props.fxRack}
+            xtec={props.xtec}
+            licenseActivated={props.licenseActivated}
+            licenseSerial={props.licenseSerial}
+            onOpenLicenseModal={props.onOpenLicenseModal}
             onSelectSlot={props.onSelectFxSlot}
             onToggleSlotPower={props.onToggleFxSlotPower}
             onUpdateSlot={props.onUpdateFxSlot}
@@ -898,10 +898,12 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onUpdateChannelSend={props.onUpdateChannelSend}
             onToggleFxReturnMute={props.onToggleFxReturnMute}
             onChangeFxReturnFader={props.onChangeFxReturnFader}
-            onTestFxPing={props.onTestFxPing}
-            onApplyKaraokeVangPreset={props.onApplyKaraokeVangPreset}
-            onApplyBoleroPreset={props.onApplyBoleroPreset}
-            onApplyLivePreset={props.onApplyLivePreset}
+            onSelectVocalPreset={props.onSelectVocalPreset}
+            onToggleVocalStage={props.onToggleVocalStage}
+            onApplyVocalChain={props.onApplyVocalChain}
+            onSelectTargetCh={props.onSelectChannel}
+            onUpdateXtec={props.onUpdateXtec}
+            onUpdateXtecSide={props.onUpdateXtecSide}
             registerTick={props.registerTick}
           />
         )}

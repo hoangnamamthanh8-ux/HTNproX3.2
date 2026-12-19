@@ -173,7 +173,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                     Thiết bị Audio Đầu vào ({selectedChannel.code}) • {Math.round(audioTelemetry.sampleRate / 1000)}kHz / {audioTelemetry.baseLatencyMs}ms
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    Tìm thấy {audioDevices.length} thiết bị audio / USB Soundcard ({hwState.usbDevices.length} USB/ASIO)
+                    Đang kết nối {audioDevices.length} Soundcard (đã bỏ qua Loopback, BlackHole, ASIO ảo)
                   </div>
                 </div>
                 <button
@@ -181,7 +181,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                   onClick={onScanUsbDevices}
                   className="hw-btn px-3 py-1 rounded text-xs font-extrabold active-green"
                 >
-                  🔍 Quét Thiết bị
+                  🔍 Quét Soundcard
                 </button>
               </div>
               <select
@@ -190,7 +190,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                 onChange={(e) => onSelectAudioDevice(e.target.value)}
                 className="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs font-mono-tech text-sky-300"
               >
-                <option value="">-- Chọn Soundcard / Micro / Loopback --</option>
+                <option value="">-- Chọn Soundcard đang kết nối --</option>
                 {audioDevices.map((d) => (
                   <option key={d.deviceId} value={d.deviceId}>
                     [{d.driverKind}{d.usbVidPid ? ` ${d.usbVidPid}` : ''}] {d.shortLabel}

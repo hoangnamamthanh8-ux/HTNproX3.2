@@ -79,7 +79,7 @@ interface SetupViewProps {
   onChangeMultiInputChannel: (deviceId: string, label: string, chId: number) => void;
   onToggleMultiOutput: (deviceId: string, label: string, bus: OutputBusTarget, enabled: boolean) => void;
   onChangeMultiOutputBus: (deviceId: string, label: string, bus: OutputBusTarget) => void;
-  onRoutePreferredKind: (kind: 'MAC_LPB' | 'WIN_ASIO' | 'AUTO' | 'USB18') => void;
+  onRoutePreferredKind: (kind: 'AUTO' | 'USB18') => void;
   onToggleLan: () => void;
   onToggleWifi: () => void;
   onOpenHwModal: () => void;
@@ -275,18 +275,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
     bankPage === '1-16' ? c.id >= 1 && c.id <= 16 : c.id >= 17 && c.id <= 32,
   );
 
-  const effectiveOutDevices: ScannedOutputDevice[] =
-    outputDevices.length > 0
-      ? outputDevices
-      : [
-          {
-            deviceId: 'default',
-            groupId: 'default',
-            label: 'System Default Audio Output (Master LR)',
-            shortLabel: 'System Default Output',
-            isDefault: true,
-          },
-        ];
+  const effectiveOutDevices: ScannedOutputDevice[] = outputDevices;
 
   const activeInCount = activeInputRoutes.length;
   const activeOutCount = multiOutputRoutes.filter((r) => r.enabled).length;
@@ -351,9 +340,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
             type="button"
             onClick={onAutoConnectSoundcardPair}
             className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold active-green whitespace-nowrap shrink-0"
-            title="Tự động nhận diện & kết nối Soundcard USB/ASIO tốt nhất cho cả Input & Output"
+            title="Tự động nhận diện & kết nối Soundcard USB thật đang cắm cho cả Input & Output"
           >
-            ⚡ Kết nối nhanh USB/ASIO
+            ⚡ Kết nối nhanh Soundcard
           </button>
           <button
             type="button"
@@ -437,7 +426,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                   className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-mono-tech text-sky-200"
                 >
                   {audioDevices.length === 0 ? (
-                    <option value="">-- Nhấn Kết nối nhanh hoặc Quét Audio --</option>
+                    <option value="">-- Chưa có Soundcard IN đang cắm --</option>
                   ) : (
                     audioDevices.map((d) => (
                       <option key={d.deviceId} value={d.deviceId}>
@@ -494,12 +483,11 @@ export const SetupView: React.FC<SetupViewProps> = ({
                   className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-mono-tech text-emerald-200"
                 >
                   {outputDevices.length === 0 ? (
-                    <option value="">-- Nhấn Quét Audio để liệt kê Loa / Soundcard Out --</option>
+                    <option value="">-- Chưa có Soundcard OUT đang cắm --</option>
                   ) : (
                     outputDevices.map((d) => (
                       <option key={d.deviceId} value={d.deviceId}>
-                        {d.isDefault ? '[DEF] ' : '[OUT] '}
-                        {d.shortLabel}
+                        [OUT{d.usbVidPid ? ` ${d.usbVidPid}` : ''}] {d.shortLabel}
                       </option>
                     ))
                   )}
@@ -643,22 +631,22 @@ export const SetupView: React.FC<SetupViewProps> = ({
             <div className="bg-[#080c14] border border-slate-800 rounded p-2 flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-1">
                 <span className="text-[8.5px] font-extrabold text-amber-300 uppercase">
-                  Audio Input ({usbAudioActive ? 'USB LIVE' : `${audioDevices.length} Thiết bị`})
+                  Soundcard Input ({audioDevices.length} đang cắm)
                 </span>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => onRoutePreferredKind('MAC_LPB')}
-                    className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-bold whitespace-nowrap"
+                    onClick={() => onScanUsbDevices()}
+                    className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-bold text-sky-300 whitespace-nowrap"
                   >
-                    Mac LPB
+                    Quét lại
                   </button>
                   <button
                     type="button"
-                    onClick={() => onRoutePreferredKind('WIN_ASIO')}
+                    onClick={() => onRoutePreferredKind('USB18')}
                     className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-bold text-emerald-300 whitespace-nowrap"
                   >
-                    Win USB/ASIO
+                    USB 1-8
                   </button>
                 </div>
               </div>
@@ -666,7 +654,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
               <div className="space-y-1 max-h-[112px] overflow-y-auto pr-0.5">
                 {audioDevices.length === 0 ? (
                   <div className="text-[7.5px] font-mono-tech text-slate-400 bg-slate-950 border border-slate-800 rounded p-2">
-                    Chưa thấy thiết bị Input. Nhấn <strong>⚡ Kết nối nhanh</strong> hoặc <strong>🔍 Quét Audio + MIDI</strong>.
+                    Chưa có Soundcard Input nào đang cắm. Cắm Soundcard USB và nhấn <strong>🔍 Quét Audio + MIDI</strong> hoặc <strong>Cấp quyền Mic</strong>.
                   </div>
                 ) : (
                   audioDevices.map((d, idx) => {
@@ -759,7 +747,12 @@ export const SetupView: React.FC<SetupViewProps> = ({
               </div>
 
               <div className="space-y-1 max-h-[112px] overflow-y-auto pr-0.5">
-                {effectiveOutDevices.map((d, idx) => {
+                {effectiveOutDevices.length === 0 ? (
+                  <div className="text-[7.5px] font-mono-tech text-slate-400 bg-slate-950 border border-slate-800 rounded p-2">
+                    Chưa có Soundcard Output nào đang cắm. Chỉ hiển thị Soundcard thật khi kết nối (đã ẩn Loopback / BlackHole / ASIO ảo).
+                  </div>
+                ) : (
+                  effectiveOutDevices.map((d, idx) => {
                   const route = multiOutputRoutes.find((r) => r.deviceId === d.deviceId);
                   const enabled = Boolean(route?.enabled);
                   const targetBus: OutputBusTarget =
@@ -782,8 +775,13 @@ export const SetupView: React.FC<SetupViewProps> = ({
                           className="accent-sky-400 shrink-0"
                         />
                         <span className="px-1 rounded bg-slate-800 text-[6.5px] font-mono-tech text-emerald-300 shrink-0">
-                          {d.isDefault ? 'DEF' : 'OUT'}
+                          OUT
                         </span>
+                        {d.usbVidPid && (
+                          <span className="px-1 rounded bg-amber-500/15 text-[6px] font-mono-tech text-amber-300 shrink-0">
+                            {d.usbVidPid}
+                          </span>
+                        )}
                         <span className="text-[7.5px] font-bold text-slate-200 truncate" title={route?.error || d.label}>
                           {d.shortLabel}
                         </span>
@@ -827,7 +825,8 @@ export const SetupView: React.FC<SetupViewProps> = ({
                       </button>
                     </div>
                   );
-                })}
+                  })
+                )}
               </div>
             </div>
           </div>
@@ -1046,7 +1045,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
             <div className="flex-1 overflow-y-auto space-y-0.5 font-mono-tech text-[7px]">
               {hwState.packetLogs.length === 0 ? (
                 <div className="text-slate-500">
-                  Nhấn ⚡ Kết nối nhanh USB/ASIO hoặc PING / CONNECT để kiểm tra đường truyền thực tế.
+                  Nhấn ⚡ Kết nối nhanh Soundcard hoặc PING / CONNECT để kiểm tra đường truyền thực tế.
                 </div>
               ) : (
                 hwState.packetLogs.slice(0, 10).map((p) => (

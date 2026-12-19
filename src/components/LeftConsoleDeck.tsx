@@ -543,7 +543,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
 
         <div className="flex flex-col items-center">
           <RotaryKnob
-            label="FX SEND"
+            label="FX1 SEND"
             value={ch.fxSend}
             min={0}
             max={100}
@@ -553,7 +553,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
             onChange={(v) => onUpdateChannelField('fxSend', v)}
           />
           <span className="text-[7px] font-mono-tech font-bold text-purple-300 mt-0.5">
-            FX {Math.round(ch.fxSend)}%
+            FX1 {Math.round(ch.fxSend)}%
           </span>
         </div>
 

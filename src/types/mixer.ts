@@ -312,6 +312,7 @@ export interface FxSlotState {
   route: string;
   procMode: FxProcMode;
   routeMode: FxRouteMode;
+  sendTap?: 'PRE' | 'POST';
   presetModeId?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
   ratio: '4:1' | '8:1' | '12:1' | 'ALL';
   p1: number;

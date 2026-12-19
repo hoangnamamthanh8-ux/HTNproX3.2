@@ -147,6 +147,10 @@ interface LcdViewportProps {
   onUpdateChannelSend?: (chId: number, slotIdx: number, pct: number) => void;
   onToggleFxReturnMute?: (fxChId: number) => void;
   onChangeFxReturnFader?: (fxChId: number, pct: number) => void;
+  onTestFxPing?: (slotId: 1 | 2 | 3 | 4) => void;
+  onApplyKaraokeVangPreset?: () => void;
+  onApplyBoleroPreset?: () => void;
+  onApplyLivePreset?: () => void;
   onSelectVocalPreset: (preset: 'pop' | 'bolero' | 'live') => void;
   onToggleVocalStage: (id: number) => void;
   onApplyVocalChain: (chId: number) => void;
@@ -886,10 +890,6 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             selectedChId={selectedChannel.id}
             bpm={props.bpm}
             fxRack={props.fxRack}
-            xtec={props.xtec}
-            licenseActivated={props.licenseActivated}
-            licenseSerial={props.licenseSerial}
-            onOpenLicenseModal={props.onOpenLicenseModal}
             onSelectSlot={props.onSelectFxSlot}
             onToggleSlotPower={props.onToggleFxSlotPower}
             onUpdateSlot={props.onUpdateFxSlot}
@@ -898,12 +898,10 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onUpdateChannelSend={props.onUpdateChannelSend}
             onToggleFxReturnMute={props.onToggleFxReturnMute}
             onChangeFxReturnFader={props.onChangeFxReturnFader}
-            onSelectVocalPreset={props.onSelectVocalPreset}
-            onToggleVocalStage={props.onToggleVocalStage}
-            onApplyVocalChain={props.onApplyVocalChain}
-            onSelectTargetCh={props.onSelectChannel}
-            onUpdateXtec={props.onUpdateXtec}
-            onUpdateXtecSide={props.onUpdateXtecSide}
+            onTestFxPing={props.onTestFxPing}
+            onApplyKaraokeVangPreset={props.onApplyKaraokeVangPreset}
+            onApplyBoleroPreset={props.onApplyBoleroPreset}
+            onApplyLivePreset={props.onApplyLivePreset}
             registerTick={props.registerTick}
           />
         )}

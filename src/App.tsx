@@ -193,9 +193,24 @@ function hydrateChannelList(
   return current.map((c) => {
     const s = savedList.find((x) => x.id === c.id);
     if (!s) return c;
+    const rawFxSend = Number.isFinite(Number(s.fxSend)) ? Math.max(0, Math.min(100, Number(s.fxSend))) : c.fxSend;
+    const nextSends =
+      Array.isArray(s.sends) && s.sends.length >= 4
+        ? Array.from({ length: 8 }, (_, idx) => {
+            const v = Number(s.sends![idx]);
+            if (Number.isFinite(v)) return Math.max(0, Math.min(100, Math.round(v)));
+            return idx === 0 ? Math.round(rawFxSend) : (c.sends[idx] ?? 0);
+          })
+        : [...c.sends];
+    if (c.kind === 'input' && !(Array.isArray(s.sends) && Number.isFinite(Number(s.sends[0])))) {
+      nextSends[0] = Math.round(rawFxSend);
+    }
+    const nextFxSend = c.kind === 'input' ? nextSends[0] : rawFxSend;
     return {
       ...c,
       ...s,
+      fxSend: nextFxSend,
+      sends: nextSends,
       eqBands: s.eqBands ? { ...c.eqBands, ...s.eqBands } : c.eqBands,
       eq15Gains:
         Array.isArray(s.eq15Gains) && s.eq15Gains.length === 15 ? s.eq15Gains : c.eq15Gains,
@@ -210,10 +225,16 @@ function hydrateFxRackState(saved?: Partial<FxRackState>): FxRackState {
   const def = createInitialFxRackState();
   if (!saved) return def;
   const legacySavedSlots = saved.slots as Partial<Record<FxSlotId, Partial<FxSlotState>>> | undefined;
-  const wasLegacyXtec = (saved.activeSlot as number | string) === 5 && !legacySavedSlots?.[5];
+  const rawActive = saved.activeSlot;
+  const normalizedActiveSlot: FxSlotId =
+    typeof rawActive === 'number' && rawActive >= 1 && rawActive <= 4 ? (rawActive as FxSlotId) : 1;
   const hydrateSlot = (id: FxSlotId): FxSlotState => ({
     ...def.slots[id],
     ...(legacySavedSlots?.[id] || {}),
+    sendTap:
+      legacySavedSlots?.[id]?.sendTap === 'PRE' || legacySavedSlots?.[id]?.sendTap === 'POST'
+        ? legacySavedSlots[id].sendTap
+        : def.slots[id].sendTap || 'POST',
     echo: legacySavedSlots?.[id]?.echo || def.slots[id].echo,
     pluginParams: {
       ...(def.slots[id].pluginParams || {}),
@@ -223,7 +244,7 @@ function hydrateFxRackState(saved?: Partial<FxRackState>): FxRackState {
   return {
     ...def,
     ...saved,
-    activeSlot: wasLegacyXtec ? 'XTEC' : (saved.activeSlot ?? def.activeSlot),
+    activeSlot: normalizedActiveSlot,
     slots: {
       1: hydrateSlot(1),
       2: hydrateSlot(2),
@@ -782,10 +803,14 @@ export default function App() {
         let gr = 0;
         const chain = running ? audioEngine.chains.get(ch.id) : undefined;
         if (running && chain && !ch.mute) {
-          chain.analyser.getByteFrequencyData(chain.fftData);
-          let sum = 0;
-          for (let i = 0; i < 32; i++) sum += chain.fftData[i];
-          lvl = Math.min(100, Math.max(6, (sum / 32 / 255) * 145));
+          if (ch.kind === 'fx') {
+            lvl = audioEngine.getChainMeterPct(ch.id);
+          } else {
+            chain.analyser.getByteFrequencyData(chain.fftData);
+            let sum = 0;
+            for (let i = 0; i < 32; i++) sum += chain.fftData[i];
+            lvl = Math.min(100, Math.max(6, (sum / 32 / 255) * 145));
+          }
           if (ch.compOn) {
             const red = Math.abs(chain.comp.reduction || 0);
             gr = Math.min(100, (red / 14) * 100);
@@ -1956,13 +1981,12 @@ export default function App() {
       try {
         const ctx = ensureAudio();
         const idealCh = effectiveSplit === 'MULTI_CH' ? 8 : effectiveSplit === 'STEREO_SPLIT' ? 2 : 1;
-        const idealSr = winAudioProfile === 'WASAPI_44K' ? 44100 : 48000;
+        const idealSr = ctx.sampleRate || (winAudioProfile === 'WASAPI_44K' ? 44100 : 48000);
         const idealLatency = winAudioProfile === 'LOW_LATENCY' ? 0.005 : 0.01;
         const rawConstraints: MediaTrackConstraints & Record<string, unknown> = {
           deviceId: deviceId ? { exact: deviceId } : undefined,
           channelCount: { ideal: idealCh },
           sampleRate: { ideal: idealSr },
-          sampleSize: { ideal: 24 },
           latency: { ideal: idealLatency },
           echoCancellation: false,
           noiseSuppression: false,
@@ -1979,6 +2003,7 @@ export default function App() {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: {
               deviceId: deviceId ? { exact: deviceId } : undefined,
+              channelCount: { ideal: idealCh },
               echoCancellation: false,
               noiseSuppression: false,
               autoGainControl: false,
@@ -2021,12 +2046,40 @@ export default function App() {
             splitMode: effectiveSplit,
           }),
         );
+        const isStereoOrMulti = routed.routedChannels.length >= 2;
         setChannels((prev) =>
-          prev.map((c) =>
-            routed.routedChannels.includes(c.id)
-              ? { ...c, inputSource: labelHint?.toLowerCase().includes('usb') || routed.channelCount >= 2 ? 'USB' : 'MIC' }
-              : c,
-          ),
+          prev.map((c) => {
+            const routeIdx = routed.routedChannels.indexOf(c.id);
+            if (routeIdx === -1) return c;
+            const isUsb = labelHint?.toLowerCase().includes('usb') || routed.channelCount >= 2;
+            if (isStereoOrMulti) {
+              // Keep stereo soundcard pairs panned hard L/R and bypass gate/heavy comp/HPF so sound never chokes or cancels
+              return {
+                ...c,
+                inputSource: isUsb ? 'USB' : 'MIC',
+                pan: routeIdx % 2 === 0 ? -100 : 100,
+                linked: true,
+                gateOn: false,
+                compOn: false,
+                hpfOn: false,
+                hpfFreq: 25,
+                gain: Math.min(c.gain, 10),
+                heater: {
+                  ...c.heater,
+                  stages: { ...c.heater.stages, sat: false, cleaner: false },
+                },
+              };
+            }
+            return {
+              ...c,
+              inputSource: isUsb ? 'USB' : 'MIC',
+              gateOn: isUsb ? false : c.gateOn,
+              heater: {
+                ...c.heater,
+                stages: { ...c.heater.stages, cleaner: false },
+              },
+            };
+          }),
         );
         const chSpanLabel =
           routed.routedChannels.length > 1
@@ -3382,7 +3435,8 @@ export default function App() {
           }}
           onSelectFxSlot={(slot) => setFxRackState((p) => ({ ...p, activeSlot: slot }))}
           onToggleFxSlotPower={(slot) => {
-            if (!requireLicense('Effects')) return;
+            if (slot >= 5 && !requireLicense('Effects')) return;
+            ensureAudio();
             setFxRackState((p) => ({
               ...p,
               slots: {
@@ -3395,7 +3449,8 @@ export default function App() {
             slot: FxSlotId,
             patch: Partial<FxSlotState> | ((prev: FxSlotState) => Partial<FxSlotState>),
           ) => {
-            if (!requireLicense('Effects')) return;
+            if (slot >= 5 && !requireLicense('Effects')) return;
+            ensureAudio();
             setFxRackState((p) => {
               const cur = p.slots[slot];
               const resolved = typeof patch === 'function' ? patch(cur) : patch;
@@ -3418,6 +3473,381 @@ export default function App() {
           onChangeFxReturnFader={(fxChId, pct) => {
             ensureAudio();
             updateChannelWithLink(fxChId, () => ({ fader: Math.max(0, Math.min(100, pct)) }));
+          }}
+          onTestFxPing={(slotId) => {
+            ensureAudio();
+            void audioEngine.playFxTestPing(slotId);
+            showToast(`Đang phát tiếng mẫu thử vang FX${slotId}...`);
+          }}
+          onApplyKaraokeVangPreset={() => {
+            ensureAudio();
+            recordUndoSnapshot();
+            setFxRackState((p) => ({
+              ...p,
+              slots: {
+                ...p.slots,
+                1: {
+                  ...p.slots[1],
+                  power: true,
+                  engine: 'X32 Vintage Reverb',
+                  p1: 78,
+                  p2: 80,
+                  p3: 72,
+                  sendTap: 'POST',
+                  pluginParams: {
+                    ...(p.slots[1].pluginParams || {}),
+                    decay: 2.8,
+                    preDelay: 28,
+                    loCut: 110,
+                    hiCut: 10500,
+                    earlyLate: 62,
+                    modDepth: 45,
+                  },
+                },
+                2: {
+                  ...p.slots[2],
+                  power: true,
+                  engine: 'X32 Hall Reverb',
+                  p1: 82,
+                  p2: 74,
+                  p3: 74,
+                  sendTap: 'POST',
+                  pluginParams: {
+                    ...(p.slots[2].pluginParams || {}),
+                    decay: 3.4,
+                    preDelay: 35,
+                    loCut: 100,
+                    hiCut: 11500,
+                    size: 78,
+                    diffusion: 88,
+                  },
+                },
+                3: {
+                  ...p.slots[3],
+                  power: true,
+                  engine: 'X32 Stereo Delay',
+                  p1: 62,
+                  p2: 78,
+                  p3: 60,
+                  sendTap: 'POST',
+                  echo: {
+                    ...(p.slots[3].echo || {
+                      levelPct: 88,
+                      directPct: 35,
+                      delayMs: 235,
+                      repeatPct: 58,
+                      preDelayMs: 18,
+                      rChDelayOffsetPct: 0,
+                      rChPreDelayPct: 10,
+                      hpfHz: 95,
+                      lpfHz: 9800,
+                      modDepthPct: 28,
+                      mode: 'PING_PONG' as const,
+                      bpmSync: false,
+                      bpmDivision: '1/8d' as const,
+                    }),
+                    delayMs: 235,
+                    repeatPct: 58,
+                    levelPct: 88,
+                    mode: 'PING_PONG',
+                    hpfHz: 95,
+                    lpfHz: 9800,
+                    bpmSync: false,
+                  },
+                  pluginParams: {
+                    ...(p.slots[3].pluginParams || {}),
+                    timeL: 235,
+                    feedback: 58,
+                    crossFb: 42,
+                    loCut: 95,
+                    hiCut: 9800,
+                  },
+                },
+              },
+            }));
+            setChannels((prev) =>
+              prev.map((c) => {
+                if (c.kind === 'fx') {
+                  return {
+                    ...c,
+                    fader: c.id <= 35 ? 84 : c.fader,
+                    mute: c.id <= 35 ? false : c.mute,
+                    compOn: false,
+                  };
+                }
+                if (c.kind === 'input' && [8, 9, 10, 13].includes(c.id)) {
+                  const p1 = syncChannelFxSendPatch(c, 58, 0);
+                  const c1 = { ...c, ...p1 };
+                  const p2 = syncChannelFxSendPatch(c1, 45, 1);
+                  const c2 = { ...c1, ...p2 };
+                  const p3 = syncChannelFxSendPatch(c2, 48, 2);
+                  return { ...c2, ...p3 };
+                }
+                return c;
+              }),
+            );
+            void audioEngine.playFxTestPing(1);
+            showToast('Đã bật preset Vang Karaoke (Vintage + Hall + Ping-Pong Delay)');
+          }}
+          onApplyBoleroPreset={() => {
+            ensureAudio();
+            recordUndoSnapshot();
+            setFxRackState((p) => ({
+              ...p,
+              slots: {
+                ...p.slots,
+                1: {
+                  ...p.slots[1],
+                  power: true,
+                  presetModeId: 5,
+                  engine: 'X32 Vintage Reverb',
+                  p1: 80,
+                  p2: 84,
+                  p3: 64,
+                  sendTap: 'POST',
+                  pluginParams: {
+                    ...(p.slots[1].pluginParams || {}),
+                    decay: 3.1,
+                    preDelay: 26,
+                    loCut: 90,
+                    hiCut: 9800,
+                    earlyLate: 68,
+                    diffusion: 90,
+                    modDepth: 48,
+                  },
+                },
+                2: {
+                  ...p.slots[2],
+                  power: true,
+                  presetModeId: 5,
+                  engine: 'X32 Hall Reverb',
+                  p1: 86,
+                  p2: 78,
+                  p3: 62,
+                  sendTap: 'POST',
+                  pluginParams: {
+                    ...(p.slots[2].pluginParams || {}),
+                    decay: 3.8,
+                    preDelay: 34,
+                    loCut: 85,
+                    hiCut: 10200,
+                    size: 82,
+                    earlyLate: 72,
+                    diffusion: 92,
+                    modDepth: 52,
+                  },
+                },
+                3: {
+                  ...p.slots[3],
+                  power: true,
+                  presetModeId: 5,
+                  engine: 'X32 Stereo Delay',
+                  p1: 66,
+                  p2: 82,
+                  p3: 54,
+                  sendTap: 'POST',
+                  echo: {
+                    ...(p.slots[3].echo || {
+                      levelPct: 84,
+                      directPct: 35,
+                      delayMs: 265,
+                      repeatPct: 64,
+                      preDelayMs: 16,
+                      rChDelayOffsetPct: 12,
+                      rChPreDelayPct: 20,
+                      hpfHz: 85,
+                      lpfHz: 8800,
+                      modDepthPct: 36,
+                      mode: 'MOD_TAPE' as const,
+                      bpmSync: false,
+                      bpmDivision: '1/8d' as const,
+                    }),
+                    delayMs: 265,
+                    repeatPct: 64,
+                    levelPct: 84,
+                    mode: 'MOD_TAPE',
+                    hpfHz: 85,
+                    lpfHz: 8800,
+                    modDepthPct: 36,
+                    bpmSync: false,
+                  },
+                  pluginParams: {
+                    ...(p.slots[3].pluginParams || {}),
+                    timeL: 265,
+                    feedback: 64,
+                    crossFb: 34,
+                    loCut: 85,
+                    hiCut: 8800,
+                    mix: 84,
+                  },
+                },
+                4: {
+                  ...p.slots[4],
+                  power: true,
+                  presetModeId: 9,
+                  engine: 'X32 Stereo Chorus',
+                  p1: 28,
+                  p2: 52,
+                  sendTap: 'POST',
+                  pluginParams: {
+                    ...(p.slots[4].pluginParams || {}),
+                    speed: 0.55,
+                    depth: 56,
+                    preDelay: 18,
+                    phase: 130,
+                    loCut: 100,
+                    mix: 52,
+                  },
+                },
+              },
+            }));
+            setChannels((prev) =>
+              prev.map((c) => {
+                if (c.kind === 'fx') {
+                  return {
+                    ...c,
+                    fader: c.id <= 36 ? 86 : c.fader,
+                    mute: c.id <= 36 ? false : c.mute,
+                    compOn: false,
+                  };
+                }
+                if (c.kind === 'input' && [8, 9, 10, 13].includes(c.id)) {
+                  const p1 = syncChannelFxSendPatch(c, 64, 0);
+                  const c1 = { ...c, ...p1 };
+                  const p2 = syncChannelFxSendPatch(c1, 56, 1);
+                  const c2 = { ...c1, ...p2 };
+                  const p3 = syncChannelFxSendPatch(c2, 54, 2);
+                  const c3 = { ...c2, ...p3 };
+                  const p4 = syncChannelFxSendPatch(c3, 30, 3);
+                  return { ...c3, ...p4 };
+                }
+                return c;
+              }),
+            );
+            void audioEngine.playFxTestPing(2);
+            showToast('Đã bật preset Bolero Sâu (Vang dài ấm + Tape Echo mềm)');
+          }}
+          onApplyLivePreset={() => {
+            ensureAudio();
+            recordUndoSnapshot();
+            setFxRackState((p) => ({
+              ...p,
+              slots: {
+                ...p.slots,
+                1: {
+                  ...p.slots[1],
+                  power: true,
+                  presetModeId: 6,
+                  engine: 'X32 Plate Reverb',
+                  p1: 52,
+                  p2: 64,
+                  p3: 68,
+                  sendTap: 'POST',
+                  pluginParams: {
+                    ...(p.slots[1].pluginParams || {}),
+                    decay: 1.7,
+                    preDelay: 20,
+                    loCut: 130,
+                    hiCut: 11200,
+                    earlyLate: 50,
+                    diffusion: 82,
+                    modDepth: 22,
+                  },
+                },
+                2: {
+                  ...p.slots[2],
+                  power: true,
+                  presetModeId: 8,
+                  engine: 'X32 Hall Reverb',
+                  p1: 60,
+                  p2: 56,
+                  p3: 66,
+                  sendTap: 'POST',
+                  pluginParams: {
+                    ...(p.slots[2].pluginParams || {}),
+                    decay: 2.2,
+                    preDelay: 28,
+                    loCut: 140,
+                    hiCut: 10800,
+                    size: 68,
+                    earlyLate: 55,
+                    diffusion: 80,
+                    modDepth: 24,
+                  },
+                },
+                3: {
+                  ...p.slots[3],
+                  power: true,
+                  presetModeId: 6,
+                  engine: 'X32 Stereo Delay',
+                  p1: 42,
+                  p2: 66,
+                  p3: 60,
+                  sendTap: 'POST',
+                  echo: {
+                    ...(p.slots[3].echo || {
+                      levelPct: 68,
+                      directPct: 30,
+                      delayMs: 195,
+                      repeatPct: 40,
+                      preDelayMs: 10,
+                      rChDelayOffsetPct: 8,
+                      rChPreDelayPct: 12,
+                      hpfHz: 130,
+                      lpfHz: 9500,
+                      modDepthPct: 12,
+                      mode: 'STEREO' as const,
+                      bpmSync: false,
+                      bpmDivision: '1/8' as const,
+                    }),
+                    delayMs: 195,
+                    repeatPct: 40,
+                    levelPct: 68,
+                    mode: 'STEREO',
+                    hpfHz: 130,
+                    lpfHz: 9500,
+                    modDepthPct: 12,
+                    bpmSync: false,
+                  },
+                  pluginParams: {
+                    ...(p.slots[3].pluginParams || {}),
+                    timeL: 195,
+                    feedback: 40,
+                    crossFb: 20,
+                    loCut: 130,
+                    hiCut: 9500,
+                    mix: 68,
+                  },
+                },
+                4: {
+                  ...p.slots[4],
+                  power: false,
+                },
+              },
+            }));
+            setChannels((prev) =>
+              prev.map((c) => {
+                if (c.kind === 'fx') {
+                  return {
+                    ...c,
+                    fader: c.id <= 35 ? 78 : c.fader,
+                    mute: c.id <= 35 ? false : c.mute,
+                    compOn: false,
+                  };
+                }
+                if (c.kind === 'input' && [8, 9, 10, 13].includes(c.id)) {
+                  const p1 = syncChannelFxSendPatch(c, 42, 0);
+                  const c1 = { ...c, ...p1 };
+                  const p2 = syncChannelFxSendPatch(c1, 30, 1);
+                  const c2 = { ...c1, ...p2 };
+                  const p3 = syncChannelFxSendPatch(c2, 34, 2);
+                  return { ...c2, ...p3 };
+                }
+                return c;
+              }),
+            );
+            void audioEngine.playFxTestPing(1);
+            showToast('Đã bật preset Live Sạch (Plate gọn + Echo nhẹ rõ lời)');
           }}
           onSelectVocalPreset={handleSelectVocalPreset}
           onToggleVocalStage={(id) => {

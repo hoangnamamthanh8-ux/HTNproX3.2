@@ -390,6 +390,136 @@ function buildIcns(chunks) {
   return Buffer.concat([top, ...parts]);
 }
 
+const SOURCE_LOGO_REL = path.join('public', 'assets', 'aistudio', 'htnpro_logo_text_cutout_45f3f0f1.png');
+
+function paethPredictor(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+function decodePngRgba(filePath) {
+  const data = fs.readFileSync(filePath);
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  for (let i = 0; i < 8; i++) {
+    if (data[i] !== sig[i]) throw new Error('Invalid PNG signature');
+  }
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  let interlace = 0;
+  const idatChunks = [];
+  while (offset + 8 <= data.length) {
+    const length = data.readUInt32BE(offset);
+    const type = data.toString('ascii', offset + 4, offset + 8);
+    const chunkData = data.subarray(offset + 8, offset + 8 + length);
+    offset += 12 + length;
+    if (type === 'IHDR') {
+      width = chunkData.readUInt32BE(0);
+      height = chunkData.readUInt32BE(4);
+      bitDepth = chunkData[8];
+      colorType = chunkData[9];
+      interlace = chunkData[12];
+    } else if (type === 'IDAT') {
+      idatChunks.push(chunkData);
+    } else if (type === 'IEND') {
+      break;
+    }
+  }
+  if (bitDepth !== 8 || interlace !== 0 || (colorType !== 6 && colorType !== 2)) {
+    throw new Error(`Unsupported PNG format (bitDepth=${bitDepth}, colorType=${colorType}, interlace=${interlace})`);
+  }
+  const bpp = colorType === 6 ? 4 : 3;
+  const stride = width * bpp;
+  const raw = zlib.inflateSync(Buffer.concat(idatChunks));
+  const decoded = Buffer.allocUnsafe(height * stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const srcRowStart = y * (stride + 1) + 1;
+    const dstRowStart = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const val = raw[srcRowStart + x];
+      const left = x >= bpp ? decoded[dstRowStart + x - bpp] : 0;
+      const up = y > 0 ? decoded[dstRowStart - stride + x] : 0;
+      const upLeft = y > 0 && x >= bpp ? decoded[dstRowStart - stride + x - bpp] : 0;
+      let recon = val;
+      if (filter === 1) recon = (val + left) & 0xff;
+      else if (filter === 2) recon = (val + up) & 0xff;
+      else if (filter === 3) recon = (val + ((left + up) >> 1)) & 0xff;
+      else if (filter === 4) recon = (val + paethPredictor(left, up, upLeft)) & 0xff;
+      decoded[dstRowStart + x] = recon;
+    }
+  }
+  if (colorType === 6) return { width, height, rgba: decoded };
+  const rgba = Buffer.allocUnsafe(width * height * 4);
+  for (let i = 0, j = 0; i < decoded.length; i += 3, j += 4) {
+    rgba[j] = decoded[i];
+    rgba[j + 1] = decoded[i + 1];
+    rgba[j + 2] = decoded[i + 2];
+    rgba[j + 3] = 255;
+  }
+  return { width, height, rgba };
+}
+
+function downsampleRgbaPremul(srcW, srcH, srcRgba, dstW, dstH) {
+  const out = Buffer.allocUnsafe(dstW * dstH * 4);
+  const scaleX = srcW / dstW;
+  const scaleY = srcH / dstH;
+  for (let dy = 0; dy < dstH; dy++) {
+    const sy0 = dy * scaleY;
+    const sy1 = (dy + 1) * scaleY;
+    const iy0 = Math.floor(sy0);
+    const iy1 = Math.min(srcH, Math.ceil(sy1));
+    for (let dx = 0; dx < dstW; dx++) {
+      const sx0 = dx * scaleX;
+      const sx1 = (dx + 1) * scaleX;
+      const ix0 = Math.floor(sx0);
+      const ix1 = Math.min(srcW, Math.ceil(sx1));
+      let rp = 0;
+      let gp = 0;
+      let bp = 0;
+      let aSum = 0;
+      let wSum = 0;
+      for (let sy = iy0; sy < iy1; sy++) {
+        const wy = Math.min(sy + 1, sy1) - Math.max(sy, sy0);
+        const rowOff = sy * srcW * 4;
+        for (let sx = ix0; sx < ix1; sx++) {
+          const wx = Math.min(sx + 1, sx1) - Math.max(sx, sx0);
+          const w = wx * wy;
+          const idx = rowOff + sx * 4;
+          const a = srcRgba[idx + 3] / 255;
+          const wa = w * a;
+          rp += srcRgba[idx] * wa;
+          gp += srcRgba[idx + 1] * wa;
+          bp += srcRgba[idx + 2] * wa;
+          aSum += wa;
+          wSum += w;
+        }
+      }
+      const oidx = (dy * dstW + dx) * 4;
+      const outA = wSum > 0 ? aSum / wSum : 0;
+      if (aSum > 0) {
+        out[oidx] = Math.min(255, Math.round(rp / aSum));
+        out[oidx + 1] = Math.min(255, Math.round(gp / aSum));
+        out[oidx + 2] = Math.min(255, Math.round(bp / aSum));
+        out[oidx + 3] = Math.min(255, Math.round(outA * 255));
+      } else {
+        out[oidx] = 0;
+        out[oidx + 1] = 0;
+        out[oidx + 2] = 0;
+        out[oidx + 3] = 0;
+      }
+    }
+  }
+  return out;
+}
+
 export function ensureBuildAssets(rootDir = process.cwd(), { force = false } = {}) {
   const buildDir = path.join(rootDir, 'build');
   fs.mkdirSync(buildDir, { recursive: true });
@@ -410,27 +540,32 @@ export function ensureBuildAssets(rootDir = process.cwd(), { force = false } = {
     force || !hasNonEmpty(iconPngPath) || !hasNonEmpty(iconIcoPath) || !hasNonEmpty(iconIcnsPath);
 
   if (needIcons) {
-    const baseSize = 512;
-    const master512 = drawMasterIcon(baseSize);
+    const sourceLogoPath = path.join(rootDir, SOURCE_LOGO_REL);
+    let srcW = 512;
+    let srcH = 512;
+    let srcRgba = null;
 
-    const rgba1024 = Buffer.allocUnsafe(1024 * 1024 * 4);
-    for (let y = 0; y < 1024; y++) {
-      const sy = Math.min(baseSize - 1, y >> 1);
-      const srcRow = sy * baseSize * 4;
-      const dstRow = y * 1024 * 4;
-      for (let x = 0; x < 1024; x++) {
-        const sx = Math.min(baseSize - 1, x >> 1);
-        const s = srcRow + sx * 4;
-        const d = dstRow + x * 4;
-        rgba1024[d] = master512[s];
-        rgba1024[d + 1] = master512[s + 1];
-        rgba1024[d + 2] = master512[s + 2];
-        rgba1024[d + 3] = master512[s + 3];
+    if (fs.existsSync(sourceLogoPath)) {
+      try {
+        const decoded = decodePngRgba(sourceLogoPath);
+        srcW = decoded.width;
+        srcH = decoded.height;
+        srcRgba = decoded.rgba;
+        console.log(`[build-assets] Using source logo ${SOURCE_LOGO_REL} (${srcW}x${srcH})`);
+      } catch (err) {
+        console.warn(`[build-assets] Could not decode ${SOURCE_LOGO_REL}, falling back to generated icon:`, err.message);
       }
     }
 
-    const png1024 = encodePng(1024, 1024, rgba1024);
-    const png512 = encodePng(512, 512, master512);
+    if (!srcRgba) {
+      srcRgba = drawMasterIcon(srcW);
+    }
+
+    const resize = (s) =>
+      srcW === s && srcH === s ? srcRgba : downsampleRgbaPremul(srcW, srcH, srcRgba, s, s);
+
+    const png1024 = encodePng(1024, 1024, resize(1024));
+    const png512 = encodePng(512, 512, resize(512));
     if (force || !hasNonEmpty(iconPngPath)) {
       fs.writeFileSync(iconPngPath, png1024);
       console.log(`[build-assets] Generated ${path.relative(rootDir, iconPngPath)} (${png1024.length} bytes)`);
@@ -441,7 +576,7 @@ export function ensureBuildAssets(rootDir = process.cwd(), { force = false } = {
     const pngBySize = { 512: png512, 1024: png1024 };
 
     for (const s of icoSizes) {
-      const rgba = downsampleBox(baseSize, baseSize, master512, s, s);
+      const rgba = resize(s);
       const png = encodePng(s, s, rgba);
       pngBySize[s] = png;
       icoItems.push({ size: s, png, rgba });

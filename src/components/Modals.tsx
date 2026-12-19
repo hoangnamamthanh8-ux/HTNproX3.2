@@ -123,7 +123,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
               <img
                 src={APP_LOGO_URL}
                 alt="HTNpro"
-                className="w-9 h-9 rounded-lg object-cover ring-1 ring-sky-400/60 shadow-[0_0_10px_rgba(56,189,248,0.4)] shrink-0"
+                className="w-10 h-10 object-contain drop-shadow-[0_0_10px_rgba(56,189,248,0.45)] shrink-0"
               />
               <div>
                 <h2 className="text-sm font-extrabold text-amber-300">
@@ -405,7 +405,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
               <img
                 src={APP_LOGO_URL}
                 alt="HTNpro"
-                className="w-7 h-7 rounded-md object-cover ring-1 ring-sky-400/60 shrink-0"
+                className="w-8 h-8 object-contain drop-shadow-[0_0_8px_rgba(56,189,248,0.45)] shrink-0"
               />
               <h2 className="text-sm font-extrabold text-cyan-300">
                 ⊞ Xuất File Cài Đặt Windows (.EXE) • macOS (.DMG) • Offline ZIP
@@ -507,7 +507,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
               <img
                 src={APP_LOGO_URL}
                 alt="HTNpro"
-                className="w-7 h-7 rounded-md object-cover ring-1 ring-sky-400/60 shrink-0"
+                className="w-8 h-8 object-contain drop-shadow-[0_0_8px_rgba(56,189,248,0.45)] shrink-0"
               />
               <h2 className="text-sm font-extrabold text-emerald-300">
                 🔑 Kích Hoạt Key Offline • EQ/RTA, Effects &amp; Auto FBE
@@ -629,7 +629,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
               <img
                 src={APP_LOGO_URL}
                 alt="HTNpro"
-                className="w-8 h-8 rounded-lg object-cover ring-1 ring-sky-400/60 shrink-0"
+                className="w-9 h-9 object-contain drop-shadow-[0_0_8px_rgba(56,189,248,0.45)] shrink-0"
               />
               <div>
                 <h2 className="text-sm font-extrabold text-sky-300">
@@ -682,7 +682,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
           <img
             src={APP_LOGO_URL}
             alt="HTNpro Logo"
-            className="w-28 h-28 rounded-2xl object-cover ring-2 ring-sky-400/70 shadow-[0_0_28px_rgba(56,189,248,0.45)]"
+            className="w-32 h-32 object-contain drop-shadow-[0_0_24px_rgba(56,189,248,0.5)]"
           />
           <div>
             <h2 className="text-lg font-extrabold tracking-wide text-white">

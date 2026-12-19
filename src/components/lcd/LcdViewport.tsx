@@ -403,7 +403,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
               <img
                 src={APP_LOGO_URL}
                 alt="HTNpro Logo"
-                className="w-5 h-5 rounded-md object-cover ring-1 ring-sky-400/70 shadow-[0_0_8px_rgba(56,189,248,0.5)] shrink-0"
+                className="w-5 h-5 object-contain drop-shadow-[0_0_8px_rgba(56,189,248,0.55)] shrink-0"
               />
               <span>HTNproX X32</span>
             </button>
@@ -1016,7 +1016,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
           <img
             src={APP_LOGO_URL}
             alt="HTNpro"
-            className="w-9 h-9 rounded-lg object-cover shadow-[0_0_10px_rgba(56,189,248,0.35)]"
+            className="w-11 h-11 object-contain drop-shadow-[0_0_10px_rgba(56,189,248,0.45)]"
           />
         </button>
         {BEZEL_TABS.map((t) => {

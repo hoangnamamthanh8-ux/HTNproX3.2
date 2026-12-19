@@ -1325,7 +1325,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
               <img
                 src={APP_LOGO_URL}
                 alt="HTNpro"
-                className="w-5 h-5 rounded object-cover ring-1 ring-sky-400/60 shrink-0"
+                className="w-6 h-6 object-contain drop-shadow-[0_0_6px_rgba(56,189,248,0.45)] shrink-0"
               />
               <span>Quản Lý File Show (.JSON) &amp; Khôi Phục Console</span>
             </div>

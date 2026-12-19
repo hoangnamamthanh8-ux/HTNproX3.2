@@ -1,5 +1,5 @@
-import React from 'react';
-import { HEATER_PRESETS_ORDER } from '../../data/consolePresets';
+import React, { useEffect, useRef, useState } from 'react';
+import { HEATER_PRESETS_ORDER, LCD_THEME_PRESETS } from '../../data/consolePresets';
 import {
   BankLayerId,
   ChannelStripPresetId,
@@ -11,7 +11,9 @@ import {
   GeqState,
   HeaterState,
   HwConnectionState,
+  LcdContrastLevel,
   LcdPageId,
+  LcdThemeId,
   MatrixBusId,
   MatrixCrosspoint,
   MatrixMr32PresetId,
@@ -51,6 +53,10 @@ interface LcdViewportProps {
   setupSubTab?: SetupSubTab;
   setupSubTabSignal?: number;
   lcdExpanded: boolean;
+  lcdTheme?: LcdThemeId;
+  lcdContrast?: LcdContrastLevel;
+  onChangeLcdTheme?: (id: LcdThemeId) => void;
+  onChangeLcdContrast?: (level: LcdContrastLevel) => void;
   clockText: string;
   usbAudioActive: boolean;
   isRecordingWav: boolean;
@@ -132,6 +138,11 @@ interface LcdViewportProps {
     slot: FxSlotId,
     patch: Partial<FxSlotState> | ((prev: FxSlotState) => Partial<FxSlotState>),
   ) => void;
+  sendsOnFaderIdx?: number | null;
+  onToggleSof?: (idx: number) => void;
+  onUpdateChannelSend?: (chId: number, slotIdx: number, pct: number) => void;
+  onToggleFxReturnMute?: (fxChId: number) => void;
+  onChangeFxReturnFader?: (fxChId: number, pct: number) => void;
   onSelectVocalPreset: (preset: 'pop' | 'bolero' | 'live') => void;
   onToggleVocalStage: (id: number) => void;
   onApplyVocalChain: (chId: number) => void;
@@ -274,6 +285,10 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
     setupSubTab,
     setupSubTabSignal,
     lcdExpanded,
+    lcdTheme = 'obsidian',
+    lcdContrast = 'normal',
+    onChangeLcdTheme,
+    onChangeLcdContrast,
     clockText,
     usbAudioActive,
     isRecordingWav,
@@ -283,15 +298,46 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
     onToggleLcdExpanded,
   } = props;
 
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const themeMenuRef = useRef<HTMLDivElement | null>(null);
+  const activeThemePreset =
+    LCD_THEME_PRESETS.find((t) => t.id === lcdTheme) || LCD_THEME_PRESETS[0];
+
+  useEffect(() => {
+    if (!themeMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
+        setThemeMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setThemeMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [themeMenuOpen]);
+
+  const contrastOptions: { id: LcdContrastLevel; label: string }[] = [
+    { id: 'normal', label: 'Thường' },
+    { id: 'high', label: 'Rõ hơn' },
+    { id: 'bright', label: 'Rất sáng' },
+  ];
+
   return (
     <div
       id="console-lcd-shell"
+      data-lcd-theme={lcdTheme}
+      data-lcd-contrast={lcdContrast}
       className={`flex-1 min-w-0 min-h-[340px] xl:min-h-0 mixer-module p-1.5 flex gap-1.5 xl:h-full ${lcdExpanded ? 'lcd-expanded' : ''}`}
     >
       {/* Main Black-Glass LCD Screen */}
-      <div className="flex-1 min-w-0 bg-[#05080f] border-2 border-[#1f293d] rounded-md p-1.5 flex flex-col overflow-hidden">
+      <div className="flex-1 min-w-0 lcd-glass-surface border-2 rounded-md p-1.5 flex flex-col overflow-hidden">
         {/* Top Console Status Strip */}
-        <div className="flex items-center justify-between gap-2 bg-[#0b101a] border border-slate-800/80 rounded px-2 py-0.5 mb-1 shrink-0 text-[8px] font-mono-tech">
+        <div className="relative flex items-center justify-between gap-2 lcd-status-strip border rounded px-2 py-0.5 mb-1 shrink-0 text-[8px] font-mono-tech">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="font-extrabold text-amber-400 tracking-wider shrink-0">
               HTNproX X32
@@ -387,6 +433,106 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             >
               {props.licenseActivated ? '🔓 PRO KEY OK' : '🔒 NHẬP KEY OFFLINE'}
             </button>
+            {onChangeLcdTheme && (
+              <div ref={themeMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setThemeMenuOpen((v) => !v)}
+                  aria-expanded={themeMenuOpen}
+                  aria-haspopup="menu"
+                  data-testid="lcd-theme-btn"
+                  title="Chọn màu nền & độ tương phản màn hình chính"
+                  className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold flex items-center gap-1 cursor-pointer ${
+                    themeMenuOpen ? 'active-blue border-sky-400' : 'text-slate-200'
+                  }`}
+                >
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full border shrink-0 ${activeThemePreset.swatchClass}`}
+                  />
+                  <span>MÀU</span>
+                </button>
+                {themeMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Chọn màu màn hình chính"
+                    data-testid="lcd-theme-popover"
+                    className="lcd-theme-popover absolute right-0 top-full mt-1.5 z-50 w-[268px] rounded-md border border-slate-600/90 bg-[#0d1421] p-2 shadow-2xl text-slate-100"
+                  >
+                    <div className="flex items-center justify-between mb-1.5 pb-1 border-b border-slate-700/70">
+                      <span className="text-[9px] font-extrabold tracking-wide uppercase">
+                        Màu Màn Hình Chính
+                      </span>
+                      <span className="text-[8px] font-bold opacity-80">
+                        {activeThemePreset.shortLabel}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 mb-2">
+                      {LCD_THEME_PRESETS.map((preset) => {
+                        const isActive = preset.id === lcdTheme;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={isActive}
+                            data-testid={`lcd-theme-opt-${preset.id}`}
+                            onClick={() => {
+                              onChangeLcdTheme(preset.id);
+                              setThemeMenuOpen(false);
+                            }}
+                            title={preset.desc}
+                            className={`flex items-start gap-1.5 p-1.5 rounded border text-left cursor-pointer transition-colors ${
+                              isActive
+                                ? 'border-sky-400 bg-sky-500/20'
+                                : 'border-slate-700/80 hover:border-slate-500 bg-slate-900/40'
+                            }`}
+                          >
+                            <span
+                              className={`w-4 h-4 rounded-sm border-2 shrink-0 mt-0.5 ${preset.swatchClass}`}
+                            />
+                            <span className="min-w-0 leading-tight">
+                              <span className="block text-[9px] font-extrabold truncate">
+                                {preset.label}
+                              </span>
+                              <span className="block text-[7px] opacity-75 leading-snug mt-0.5">
+                                {preset.isLight ? 'Ngoài trời nắng' : preset.shortLabel}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {onChangeLcdContrast && (
+                      <div className="pt-1.5 border-t border-slate-700/70">
+                        <div className="text-[8px] font-bold opacity-80 mb-1 uppercase">
+                          Độ sáng & Tương phản
+                        </div>
+                        <div className="grid grid-cols-3 gap-1">
+                          {contrastOptions.map((opt) => {
+                            const active = lcdContrast === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                data-testid={`lcd-contrast-opt-${opt.id}`}
+                                onClick={() => onChangeLcdContrast(opt.id)}
+                                className={`py-1 rounded border text-[8px] font-extrabold cursor-pointer ${
+                                  active
+                                    ? 'border-amber-400 bg-amber-500/25 text-amber-300'
+                                    : 'border-slate-700/80 hover:border-slate-500 opacity-85'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             <span className="text-slate-300">{clockText}</span>
             {props.onOpenShortcutsModal && (
               <button
@@ -584,6 +730,11 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onSelectSlot={props.onSelectFxSlot}
             onToggleSlotPower={props.onToggleFxSlotPower}
             onUpdateSlot={props.onUpdateFxSlot}
+            sendsOnFaderIdx={props.sendsOnFaderIdx}
+            onToggleSof={props.onToggleSof}
+            onUpdateChannelSend={props.onUpdateChannelSend}
+            onToggleFxReturnMute={props.onToggleFxReturnMute}
+            onChangeFxReturnFader={props.onChangeFxReturnFader}
             onSelectVocalPreset={props.onSelectVocalPreset}
             onToggleVocalStage={props.onToggleVocalStage}
             onApplyVocalChain={props.onApplyVocalChain}

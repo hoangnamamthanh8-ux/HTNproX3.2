@@ -2486,6 +2486,38 @@ export function formatMatrixSourceLabel(
   return { code: sourceId, name: sourceId };
 }
 
+/**
+ * Keeps legacy `fxSend` and `sends[0..3]` synchronized without clobbering other send buses.
+ */
+export function syncChannelFxSendPatch(
+  ch: Pick<MixerChannel, 'fxSend' | 'sends'>,
+  pct: number,
+  slotIdx: number,
+): Partial<MixerChannel> {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  const base =
+    Array.isArray(ch.sends) && ch.sends.length >= 8
+      ? [...ch.sends]
+      : [ch.fxSend ?? 0, Math.round((ch.fxSend ?? 0) * 0.7), 15, 10, 45, 45, 50, 50];
+  if (slotIdx >= 0 && slotIdx < base.length) {
+    base[slotIdx] = clamped;
+  }
+  return slotIdx === 0 ? { sends: base, fxSend: clamped } : { sends: base };
+}
+
+/**
+ * Computes linear preamp gain: FX returns run at unity (0 dB when gain = 0),
+ * while input channels keep the +10 dB headroom calibration offset.
+ */
+export function computeChannelPreampLinearGain(
+  ch: Pick<MixerChannel, 'kind' | 'gain' | 'phase' | 'heater'>,
+): number {
+  const phaseSign = ch.phase ? -1 : 1;
+  const trimDb = ch.heater?.inputTrimDb ?? 0;
+  const db = ch.kind === 'fx' ? (ch.gain || 0) + trimDb : ch.gain + trimDb - 10;
+  return Math.pow(10, db / 20) * phaseSign;
+}
+
 
 
 

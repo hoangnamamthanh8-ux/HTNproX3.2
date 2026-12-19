@@ -26,6 +26,7 @@ export interface MeterTickPayload {
   chGrs: Map<number, number>;
   mtxLevels?: number[];
   mtxGrs?: number[];
+  fxInLevels?: Record<1 | 2 | 3 | 4, number>;
 }
 
 interface MetersHomeViewProps {

@@ -19,6 +19,7 @@ import {
   createInitialMatrixMr32State,
   createInitialProQBands,
   createInitialXtecState,
+  normalizeLcdThemeId,
 } from './data/consolePresets';
 import {
   BankLayerId,
@@ -32,7 +33,9 @@ import {
   GlobalParams,
   HeaterState,
   HwConnectionState,
+  LcdContrastLevel,
   LcdPageId,
+  LcdThemeId,
   LicenseState,
   MatrixBusId,
   MatrixCrosspoint,
@@ -101,6 +104,7 @@ import {
   normalizeSceneName,
   parseOscParamUpdate,
   scoreAudioInputDevice,
+  syncChannelFxSendPatch,
   toggleChannelFbeNotch,
   upsertMultiInputRoute,
   upsertMultiOutputRoute,
@@ -114,6 +118,8 @@ const ECO_KEY = 'htnprox_eco_cpu_v1';
 const LICENSE_KEY = 'htnprox_offline_license_v1';
 const MIDI_BINDINGS_KEY = 'htnprox_midi_bindings_v1';
 const SCENE_NAMES_KEY = 'htnprox_scene_names_v1';
+const LCD_THEME_KEY = 'htnprox_lcd_theme_v1';
+const LCD_CONTRAST_KEY = 'htnprox_lcd_contrast_v1';
 
 interface ConsoleUndoSnapshot {
   channels: MixerChannel[];
@@ -337,6 +343,22 @@ export default function App() {
       return localStorage.getItem(ECO_KEY) === '1';
     } catch {
       return false;
+    }
+  });
+  const [lcdTheme, setLcdTheme] = useState<LcdThemeId>(() => {
+    try {
+      return normalizeLcdThemeId(localStorage.getItem(LCD_THEME_KEY));
+    } catch {
+      return 'obsidian';
+    }
+  });
+  const [lcdContrast, setLcdContrast] = useState<LcdContrastLevel>(() => {
+    try {
+      const raw = localStorage.getItem(LCD_CONTRAST_KEY);
+      if (raw === 'high' || raw === 'bright') return raw;
+      return 'normal';
+    } catch {
+      return 'normal';
     }
   });
   const [licenseState, setLicenseState] = useState<LicenseState>(() => loadInitialLicense());
@@ -595,6 +617,22 @@ export default function App() {
     }
   }, [ecoCpuMode]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(LCD_THEME_KEY, lcdTheme);
+    } catch {
+      // ignore
+    }
+  }, [lcdTheme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LCD_CONTRAST_KEY, lcdContrast);
+    } catch {
+      // ignore
+    }
+  }, [lcdContrast]);
+
   // Debounced localStorage autosave (1200ms to prevent JSON serialization hitches during active fader drags)
   useEffect(() => {
     const t = setTimeout(() => {
@@ -827,6 +865,7 @@ export default function App() {
       }
 
       const mtxTel = s.activeLcdPage === 'MATRIX' ? audioEngine.getMatrixTelemetry() : undefined;
+      const fxInLevels = s.activeLcdPage === 'EFFECTS' ? audioEngine.getFxInputLevels() : undefined;
 
       lcdTickCbRef.current?.({
         tpDb: `${tpDbNum.toFixed(1)} dBTP`,
@@ -844,6 +883,7 @@ export default function App() {
         chGrs,
         mtxLevels: mtxTel?.levels,
         mtxGrs: mtxTel?.grs,
+        fxInLevels,
       });
     };
 
@@ -1395,12 +1435,7 @@ export default function App() {
       if (sendsOnFaderIdx !== null) {
         updateChannelWithLink(chId, (c) => {
           if (c.kind !== 'input') return { fader: clamped };
-          const nextSends = [...(c.sends || [c.fxSend, 0, 15, 10, 45, 45, 50, 50])];
-          nextSends[sendsOnFaderIdx] = Math.round(clamped);
-          return {
-            sends: nextSends,
-            fxSend: sendsOnFaderIdx === 0 ? Math.round(clamped) : c.fxSend,
-          };
+          return syncChannelFxSendPatch(c, clamped, sendsOnFaderIdx);
         });
       } else {
         updateChannelWithLink(chId, () => ({ fader: clamped }));
@@ -2763,6 +2798,7 @@ export default function App() {
                   ...even,
                   faderPct: odd.faderPct,
                   mute: odd.mute,
+                  polarity: odd.polarity,
                   delayMs: odd.delayMs,
                   hpfOn: odd.hpfOn,
                   hpfFreq: odd.hpfFreq,
@@ -2770,6 +2806,17 @@ export default function App() {
                   lpfOn: odd.lpfOn,
                   lpfFreq: odd.lpfFreq,
                   lpfSlope: odd.lpfSlope,
+                  eqOn: odd.eqOn,
+                  eqBands: {
+                    low: { ...odd.eqBands.low },
+                    mid: { ...odd.eqBands.mid },
+                    high: { ...odd.eqBands.high },
+                  },
+                  limiterOn: odd.limiterOn,
+                  limiterThrDb: odd.limiterThrDb,
+                  crosspoints: Object.fromEntries(
+                    Object.entries(odd.crosspoints).map(([k, v]) => [k, { ...v }]),
+                  ),
                 }
               : even,
           },
@@ -2816,19 +2863,31 @@ export default function App() {
         };
         const patch = updater(curXp);
         const nextXp: MatrixCrosspoint = { ...curXp, ...patch };
-        return {
-          ...prev,
-          buses: {
-            ...prev.buses,
-            [busId]: {
-              ...bus,
-              crosspoints: {
-                ...bus.crosspoints,
-                [sourceId]: nextXp,
-              },
+        const oddId = (busId % 2 === 1 ? busId : busId - 1) as 1 | 3 | 5;
+        const evenId = (oddId + 1) as MatrixBusId;
+        const isLinkedPair = prev.buses[oddId]?.linkedNext;
+        const nextBuses = {
+          ...prev.buses,
+          [busId]: {
+            ...bus,
+            crosspoints: {
+              ...bus.crosspoints,
+              [sourceId]: nextXp,
             },
           },
         };
+        if (isLinkedPair) {
+          const partnerId = busId === oddId ? evenId : oddId;
+          const partnerBus = prev.buses[partnerId];
+          nextBuses[partnerId] = {
+            ...partnerBus,
+            crosspoints: {
+              ...partnerBus.crosspoints,
+              [sourceId]: { ...nextXp },
+            },
+          };
+        }
+        return { ...prev, buses: nextBuses };
       });
     },
     [recordUndoSnapshot],
@@ -2913,7 +2972,11 @@ export default function App() {
           gateGrRef={gateGrRef}
           dynGrRef={dynGrRef}
           onUpdateGlobalParam={(k, v) => setGlobalParams((p) => ({ ...p, [k]: v }))}
-          onUpdateChannelField={(k, v) => updateChannelWithLink(selectedChId, () => ({ [k]: v }))}
+          onUpdateChannelField={(k, v) =>
+            updateChannelWithLink(selectedChId, (c) =>
+              k === 'fxSend' ? syncChannelFxSendPatch(c, Number(v), 0) : { [k]: v },
+            )
+          }
           onToggleChannelFlag={(flag) =>
             updateChannelWithLink(selectedChId, (c) => ({ [flag]: !c[flag] }))
           }
@@ -3017,6 +3080,10 @@ export default function App() {
           hasCopiedChannel={Boolean(copiedChannel)}
           onSelectLcdPage={setActiveLcdPage}
           onToggleLcdExpanded={() => setLcdExpanded((v) => !v)}
+          lcdTheme={lcdTheme}
+          lcdContrast={lcdContrast}
+          onChangeLcdTheme={setLcdTheme}
+          onChangeLcdContrast={setLcdContrast}
           registerTick={registerLcdTick}
           onSelectChannel={setSelectedChId}
           onSelectProQBand={setSelectedProQIdx}
@@ -3274,6 +3341,20 @@ export default function App() {
                 slots: { ...p.slots, [slot]: { ...cur, ...resolved } },
               };
             });
+          }}
+          sendsOnFaderIdx={sendsOnFaderIdx}
+          onToggleSof={handleToggleSof}
+          onUpdateChannelSend={(chId, slotIdx, pct) => {
+            ensureAudio();
+            updateChannelWithLink(chId, (c) => syncChannelFxSendPatch(c, pct, slotIdx));
+          }}
+          onToggleFxReturnMute={(fxChId) => {
+            ensureAudio();
+            handleToggleMute(fxChId);
+          }}
+          onChangeFxReturnFader={(fxChId, pct) => {
+            ensureAudio();
+            updateChannelWithLink(fxChId, () => ({ fader: Math.max(0, Math.min(100, pct)) }));
           }}
           onSelectVocalPreset={handleSelectVocalPreset}
           onToggleVocalStage={(id) => {

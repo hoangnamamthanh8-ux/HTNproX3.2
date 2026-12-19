@@ -8,6 +8,8 @@ import {
   HeaterState,
   InOutEdge,
   InOutNodeDef,
+  LcdThemeId,
+  LcdThemePreset,
   MatrixBusId,
   MatrixCrosspoint,
   MatrixMr32State,
@@ -1509,5 +1511,60 @@ export function createInitialMatrixMr32State(): MatrixMr32State {
       }),
     },
   };
+}
+
+export const LCD_THEME_PRESETS: LcdThemePreset[] = [
+  {
+    id: 'obsidian',
+    label: 'Tối Studio',
+    shortLabel: 'Tối',
+    desc: 'Nền đen sâu chuẩn phòng thu, dịu mắt ban đêm',
+    swatchClass: 'bg-[#080b11] border-[#38bdf8]',
+  },
+  {
+    id: 'navy',
+    label: 'Xanh Dương Dịu',
+    shortLabel: 'Xanh',
+    desc: 'Xanh hải quân dịu, tương phản cao với chữ trắng/vàng',
+    swatchClass: 'bg-[#0b2342] border-[#60a5fa]',
+  },
+  {
+    id: 'slate',
+    label: 'Xám Rõ Chữ',
+    shortLabel: 'Xám',
+    desc: 'Nền xám xanh sáng hơn giúp nhìn rõ trong phòng đèn mờ',
+    swatchClass: 'bg-[#263449] border-[#94a3b8]',
+  },
+  {
+    id: 'amber',
+    label: 'Hổ Phách Đêm',
+    shortLabel: 'Ấm',
+    desc: 'Ánh hổ phách giảm ánh sáng xanh khi chạy show đêm',
+    swatchClass: 'bg-[#2b1d09] border-[#f59e0b]',
+  },
+  {
+    id: 'emerald',
+    label: 'Xanh Lá Mắt',
+    shortLabel: 'Lá',
+    desc: 'Tông xanh ngọc đậm, êm mắt khi nhìn lâu',
+    swatchClass: 'bg-[#0d2d20] border-[#34d399]',
+  },
+  {
+    id: 'daylight',
+    label: 'Nền Sáng (Ngoài Trời)',
+    shortLabel: 'Sáng',
+    desc: 'Nền sáng chữ đậm rõ nét khi đánh show ngoài trời nắng',
+    swatchClass: 'bg-[#eef2f7] border-[#334155]',
+    isLight: true,
+  },
+];
+
+const VALID_LCD_THEME_IDS = new Set<LcdThemeId>(LCD_THEME_PRESETS.map((t) => t.id));
+
+export function normalizeLcdThemeId(raw: string | null | undefined): LcdThemeId {
+  if (raw && VALID_LCD_THEME_IDS.has(raw as LcdThemeId)) {
+    return raw as LcdThemeId;
+  }
+  return 'obsidian';
 }
 

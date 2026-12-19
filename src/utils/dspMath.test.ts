@@ -41,6 +41,8 @@ import {
   hydrateMatrixMr32State,
   applyMatrixMr32Preset,
   formatMatrixSourceLabel,
+  syncChannelFxSendPatch,
+  computeChannelPreampLinearGain,
 } from './dspMath';
 import {
   createInitialChannels,
@@ -797,6 +799,43 @@ test('Matrix MR32 acoustic delay distance, EQ/crossover curve, presets, hydratio
   const channels = createInitialChannels();
   assert.equal(formatMatrixSourceLabel('MAIN_LR', channels).code, 'MAIN L/R');
   assert.equal(formatMatrixSourceLabel('CH08', channels).code, channels[7].code);
+});
+
+import { LCD_THEME_PRESETS, normalizeLcdThemeId } from '../data/consolePresets';
+
+test('syncChannelFxSendPatch keeps fxSend and sends[0..3] synchronized without clobbering other sends', () => {
+  const ch = createInitialChannels()[7]; // CH08 LEAD
+  const p1 = syncChannelFxSendPatch(ch, 64, 0);
+  assert.equal(p1.fxSend, 64);
+  assert.equal(p1.sends?.[0], 64);
+  assert.equal(p1.sends?.[2], ch.sends[2]);
+
+  const chUpdated = { ...ch, ...p1 };
+  const p3 = syncChannelFxSendPatch(chUpdated, 52, 2);
+  assert.equal(p3.fxSend, undefined);
+  assert.equal(p3.sends?.[0], 64);
+  assert.equal(p3.sends?.[2], 52);
+});
+
+test('computeChannelPreampLinearGain runs FX returns at unity 0 dB while preserving input headroom offset', () => {
+  const channels = createInitialChannels();
+  const fx1 = channels.find((c) => c.id === 33)!;
+  const ch1 = channels.find((c) => c.id === 1)!;
+
+  assert.ok(Math.abs(computeChannelPreampLinearGain(fx1) - 1.0) < 1e-6);
+  const inputWithGain10 = { ...ch1, gain: 10, phase: false, heater: { ...ch1.heater, inputTrimDb: 0 } };
+  assert.ok(Math.abs(computeChannelPreampLinearGain(inputWithGain10) - 1.0) < 1e-6);
+});
+
+test('LCD_THEME_PRESETS exposes 6 distinct readability palettes and normalizes unknown values safely', () => {
+  assert.equal(LCD_THEME_PRESETS.length, 6);
+  const ids = new Set(LCD_THEME_PRESETS.map((t) => t.id));
+  assert.equal(ids.size, 6);
+  assert.equal(LCD_THEME_PRESETS.find((t) => t.id === 'daylight')?.isLight, true);
+  assert.equal(normalizeLcdThemeId('navy'), 'navy');
+  assert.equal(normalizeLcdThemeId('daylight'), 'daylight');
+  assert.equal(normalizeLcdThemeId('unknown-theme'), 'obsidian');
+  assert.equal(normalizeLcdThemeId(null), 'obsidian');
 });
 
 

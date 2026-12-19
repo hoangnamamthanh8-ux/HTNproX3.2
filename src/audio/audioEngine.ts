@@ -26,6 +26,7 @@ import {
   XtecState,
 } from '../types/mixer';
 import {
+  computeChannelPreampLinearGain,
   computeDelaySlotDspParams,
   computeFeedbackCutDb,
   computeModulationSlotDspParams,
@@ -141,6 +142,13 @@ export class MixerAudioEngine {
   matrixChains = new Map<MatrixBusId, MatrixDspChain>();
 
   fxSlotInputGains: Record<1 | 2 | 3 | 4, GainNode | null> = { 1: null, 2: null, 3: null, 4: null };
+  fxSlotInputAnalysers: Record<1 | 2 | 3 | 4, AnalyserNode | null> = { 1: null, 2: null, 3: null, 4: null };
+  private fxInputFfts: Record<1 | 2 | 3 | 4, Uint8Array<ArrayBuffer>> = {
+    1: new Uint8Array(new ArrayBuffer(256)),
+    2: new Uint8Array(new ArrayBuffer(256)),
+    3: new Uint8Array(new ArrayBuffer(256)),
+    4: new Uint8Array(new ArrayBuffer(256)),
+  };
   private fxRouteSignature = '';
   private fxEngineAssignments: Record<1 | 2 | 3 | 4, 'REVERB_A' | 'REVERB_B' | 'DELAY' | 'MOD' | 'BYPASS'> = {
     1: 'REVERB_A',
@@ -535,6 +543,14 @@ export class MixerAudioEngine {
       3: ctx.createGain(),
       4: ctx.createGain(),
     };
+    ([1, 2, 3, 4] as const).forEach((sid) => {
+      const an = ctx.createAnalyser();
+      an.fftSize = 512;
+      an.smoothingTimeConstant = 0.7;
+      this.fxSlotInputGains[sid]!.connect(an);
+      this.fxSlotInputAnalysers[sid] = an;
+      this.fxInputFfts[sid] = new Uint8Array(new ArrayBuffer(an.frequencyBinCount));
+    });
     this.fxRouteSignature = '';
 
     // Engine A: Main Reverb (Vintage / Hall / Room)
@@ -880,12 +896,21 @@ export class MixerAudioEngine {
     this.fxRouteSignature = sig;
     this.fxEngineAssignments = desired;
 
-    // Safely disconnect FX slot input bridges and engine return buses before rewiring
+    // Safely disconnect FX slot input bridges (preserving dedicated Send IN analysers) before rewiring
     for (const sid of slotsToBind) {
+      const inBus = this.fxSlotInputGains[sid];
+      if (!inBus) continue;
       try {
-        this.fxSlotInputGains[sid]?.disconnect();
+        inBus.disconnect();
       } catch {
         // ignore
+      }
+      if (this.fxSlotInputAnalysers[sid]) {
+        try {
+          inBus.connect(this.fxSlotInputAnalysers[sid]!);
+        } catch {
+          // ignore
+        }
       }
     }
     const engineOuts: (AudioNode | null)[] = [
@@ -984,9 +1009,7 @@ export class MixerAudioEngine {
     const now = this.ctx.currentTime;
     const hd = ch.heater;
     const amtScale = (hd.amountPct ?? 100) / 100;
-    const phaseSign = ch.phase ? -1 : 1;
-    const trimDb = hd.inputTrimDb ?? 0;
-    const preampLin = Math.pow(10, (ch.gain + trimDb - 10) / 20) * phaseSign;
+    const preampLin = computeChannelPreampLinearGain(ch);
     d.inputGain.gain.setTargetAtTime(preampLin, now, 0.015);
 
     d.hpf.frequency.setTargetAtTime(ch.hpfOn ? ch.hpfFreq : 15, now, 0.015);
@@ -1490,6 +1513,22 @@ export class MixerAudioEngine {
     return { levels, grs };
   }
 
+  getFxInputLevels(): Record<1 | 2 | 3 | 4, number> {
+    const out: Record<1 | 2 | 3 | 4, number> = { 1: 6, 2: 6, 3: 6, 4: 6 };
+    if (!this.isAudioRunning || !this.ctx) return out;
+    ([1, 2, 3, 4] as const).forEach((sid) => {
+      const an = this.fxSlotInputAnalysers[sid];
+      if (!an) return;
+      const buf = this.fxInputFfts[sid];
+      an.getByteFrequencyData(buf);
+      let sum = 0;
+      const bins = Math.min(32, buf.length);
+      for (let i = 0; i < bins; i++) sum += buf[i];
+      out[sid] = Math.min(100, Math.max(6, Math.round((sum / Math.max(1, bins) / 255) * 165)));
+    });
+    return out;
+  }
+
   updateAllChannels(
     channels: MixerChannel[],
     ctxParams: {
@@ -1835,6 +1874,7 @@ export class MixerAudioEngine {
     this.matrixChains.clear();
     this.mtx1Analyser = null;
     this.masterProQFilters = [];
+    this.fxSlotInputAnalysers = { 1: null, 2: null, 3: null, 4: null };
     this.fxRouteSignature = '';
     this.masterWorklet = null;
     this.masterWorkletActive = false;

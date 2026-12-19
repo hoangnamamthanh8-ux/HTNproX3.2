@@ -17,6 +17,10 @@ import {
   computeStereoPeakRmsAndCorrelation,
   computeWaveformPeakRms,
   faderToDbLabel,
+  INOUT_PATCH_EVENT,
+  INOUT_PATCH_STORAGE_KEY,
+  parseInOutPatchState,
+  serializeInOutPatchState,
 } from '../../utils/dspMath';
 import { MeterTickPayload } from './MetersHomeView';
 
@@ -217,13 +221,65 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
   const idleSettledRef = useRef(false);
   const wiresRef = useRef<WirePath[]>([]);
 
-  const [viewMode, setViewMode] = useState<'patchbay' | 'ports'>('patchbay');
-  const [activeInputs, setActiveInputs] = useState<Set<string>>(DEFAULT_INPUTS);
-  const [activeOutputs, setActiveOutputs] = useState<Set<string>>(DEFAULT_OUTPUTS);
+  const initialPatch = useRef(
+    (() => {
+      const defaults = {
+        activeInputs: Array.from(DEFAULT_INPUTS()),
+        activeOutputs: Array.from(DEFAULT_OUTPUTS()),
+        viewMode: 'patchbay' as const,
+      };
+      try {
+        return parseInOutPatchState(localStorage.getItem(INOUT_PATCH_STORAGE_KEY), defaults);
+      } catch {
+        return defaults;
+      }
+    })(),
+  ).current;
+
+  const [viewMode, setViewMode] = useState<'patchbay' | 'ports'>(initialPatch.viewMode);
+  const [activeInputs, setActiveInputs] = useState<Set<string>>(() => new Set(initialPatch.activeInputs));
+  const [activeOutputs, setActiveOutputs] = useState<Set<string>>(() => new Set(initialPatch.activeOutputs));
   const [selectedNodeId, setSelectedNodeId] = useState<string>('r13');
   const [wires, setWires] = useState<WirePath[]>([]);
   const [scopeTap, setScopeTap] = useState<'post' | 'pre'>('post');
   const [waveScale, setWaveScale] = useState<1 | 2 | 4>(2);
+  const [portFilter, setPortFilter] = useState<'all' | 'on' | 'muted'>('all');
+  const [portQuery, setPortQuery] = useState<string>('');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        INOUT_PATCH_STORAGE_KEY,
+        serializeInOutPatchState({
+          activeInputs: Array.from(activeInputs),
+          activeOutputs: Array.from(activeOutputs),
+          viewMode,
+        }),
+      );
+    } catch {
+      // ignore
+    }
+  }, [activeInputs, activeOutputs, viewMode]);
+
+  useEffect(() => {
+    const handleImport = () => {
+      const defaults = {
+        activeInputs: Array.from(DEFAULT_INPUTS()),
+        activeOutputs: Array.from(DEFAULT_OUTPUTS()),
+        viewMode: 'patchbay' as const,
+      };
+      try {
+        const next = parseInOutPatchState(localStorage.getItem(INOUT_PATCH_STORAGE_KEY), defaults);
+        setActiveInputs(new Set(next.activeInputs));
+        setActiveOutputs(new Set(next.activeOutputs));
+        setViewMode(next.viewMode);
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener(INOUT_PATCH_EVENT, handleImport);
+    return () => window.removeEventListener(INOUT_PATCH_EVENT, handleImport);
+  }, []);
 
   const activeChannel =
     channels.find((c) => c.id === selectedChId) ||
@@ -1398,10 +1454,57 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
         </div>
       ) : (
         /* Individual Visual Port Rack View (Easy Per-Port Adjustment + Real Waveform per Port) */
-        <div
-          data-testid="inout-ports-grid"
-          className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 gap-1.5 overflow-hidden"
-        >
+        <div className="flex-1 min-h-0 flex flex-col gap-1 overflow-hidden">
+          <div className="bg-[#070b12] border border-slate-800 rounded px-1.5 py-1 flex flex-wrap items-center justify-between gap-1.5 shrink-0 text-[6.8px] font-mono-tech">
+            <div className="flex items-center gap-1">
+              <span className="text-slate-400 font-bold">LỌC CỔNG:</span>
+              {([
+                ['all', 'Tất cả'],
+                ['on', 'Đang ON'],
+                ['muted', 'Đang Mute'],
+              ] as const).map(([mode, lbl]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  data-testid={`inout-filter-${mode}`}
+                  onClick={() => setPortFilter(mode)}
+                  className={`px-1.5 py-0.5 rounded border font-extrabold cursor-pointer ${
+                    portFilter === mode
+                      ? mode === 'muted'
+                        ? 'bg-rose-600/30 border-rose-400 text-rose-200'
+                        : 'bg-sky-600/30 border-sky-400 text-sky-200'
+                      : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1">
+              <input
+                type="text"
+                aria-label="Tìm cổng IN hoặc OUT"
+                data-testid="inout-port-search"
+                value={portQuery}
+                onChange={(e) => setPortQuery(e.target.value)}
+                placeholder="Tìm cổng, kênh (VD: vocal, mtx, 13)..."
+                className="bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[6.8px] w-44 text-slate-200 placeholder:text-slate-500"
+              />
+              {portQuery && (
+                <button
+                  type="button"
+                  onClick={() => setPortQuery('')}
+                  className="px-1 py-0.5 rounded bg-slate-800 text-slate-300 hover:text-white"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          </div>
+          <div
+            data-testid="inout-ports-grid"
+            className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 gap-1.5 overflow-hidden"
+          >
           {/* INPUT PORTS COLUMN */}
           <div className="bg-[#060a11] border border-teal-900/50 rounded p-1.5 flex flex-col min-h-0">
             <div className="flex items-center justify-between pb-1 mb-1 border-b border-slate-800 text-[7.5px] font-extrabold text-teal-300 shrink-0">
@@ -1411,7 +1514,16 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
               </span>
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-0.5">
-              {INOUT_NODES.inputs.map((node) => {
+              {INOUT_NODES.inputs.filter((node) => {
+                const isActive = activeInputs.has(node.id);
+                const ch = resolveStageChannel(node.id);
+                if (portFilter === 'on' && !isActive) return false;
+                if (portFilter === 'muted' && !ch?.mute) return false;
+                const q = portQuery.trim().toLowerCase();
+                if (!q) return true;
+                const hay = `${node.label} ${node.id} ${ch?.code || ''} ${ch?.name || ''} ${ch?.inputSource || ''}`.toLowerCase();
+                return hay.includes(q);
+              }).map((node) => {
                 const isActive = activeInputs.has(node.id);
                 const ch = resolveStageChannel(node.id);
                 const isSelected = selectedNodeId === node.id;
@@ -1518,7 +1630,18 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
               </span>
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-0.5">
-              {OUTPUT_PORT_METAS.map((meta) => {
+              {OUTPUT_PORT_METAS.filter((meta) => {
+                const isActive = activeOutputs.has(meta.portId);
+                const ch = meta.chId ? channels.find((c) => c.id === meta.chId) : undefined;
+                const mtx = meta.matrixId ? matrixMr32?.buses[meta.matrixId] : undefined;
+                const isMuted = mtx ? mtx.mute : Boolean(ch?.mute);
+                if (portFilter === 'on' && !isActive) return false;
+                if (portFilter === 'muted' && !isMuted) return false;
+                const q = portQuery.trim().toLowerCase();
+                if (!q) return true;
+                const hay = `out ${meta.num} ${meta.label} ${meta.portId} ${mtx?.name || ''} ${ch?.code || ''} ${ch?.name || ''}`.toLowerCase();
+                return hay.includes(q);
+              }).map((meta) => {
                 const isActive = activeOutputs.has(meta.portId);
                 const isSelected = selectedNodeId === meta.portId;
                 const ch = meta.chId ? channels.find((c) => c.id === meta.chId) : undefined;
@@ -1619,6 +1742,7 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
               })}
             </div>
           </div>
+          </div>
         </div>
       )}
 
@@ -1687,18 +1811,26 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
         </div>
       </div>
 
-      {/* Signal Route Inspector Bar */}
-      <div className="bg-[#080c14] border border-slate-800 rounded px-2 py-0.5 flex flex-wrap items-center justify-between gap-2 text-[7px] font-mono-tech shrink-0">
+      {/* Signal Route Inspector Bar + Live Wire Color Legend */}
+      <div className="bg-[#080c14] border border-slate-800 rounded px-2 py-0.5 flex flex-wrap items-center justify-between gap-2 text-[6.8px] font-mono-tech shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-extrabold">
             ROUTE: {nodeLabelById(selectedNodeId)}
           </span>
           <span className="text-sky-300 truncate">
-            IN: {incomingLinks.length > 0 ? incomingLinks.slice(0, 4).join(', ') + (incomingLinks.length > 4 ? ` (+${incomingLinks.length - 4})` : '') : 'Direct'}
+            IN: {incomingLinks.length > 0 ? incomingLinks.slice(0, 3).join(', ') + (incomingLinks.length > 3 ? ` (+${incomingLinks.length - 3})` : '') : 'Direct'}
+          </span>
+          <span className="text-emerald-300 truncate">
+            OUT: {outgoingLinks.length > 0 ? outgoingLinks.slice(0, 3).join(', ') + (outgoingLinks.length > 3 ? ` (+${outgoingLinks.length - 3})` : '') : 'Hardware Out'}
           </span>
         </div>
-        <div className="text-emerald-300 truncate">
-          OUT: {outgoingLinks.length > 0 ? outgoingLinks.slice(0, 4).join(', ') + (outgoingLinks.length > 4 ? ` (+${outgoingLinks.length - 4})` : '') : 'Hardware Out'}
+        <div className="flex items-center gap-2 shrink-0 text-[6px] font-bold opacity-90">
+          <span className="flex items-center gap-0.5 text-teal-300"><i className="w-2 h-0.5 bg-teal-400 inline-block" />IN</span>
+          <span className="flex items-center gap-0.5 text-emerald-300"><i className="w-2 h-0.5 bg-emerald-400 inline-block" />BUS</span>
+          <span className="flex items-center gap-0.5 text-sky-300"><i className="w-2 h-0.5 bg-sky-400 inline-block" />L</span>
+          <span className="flex items-center gap-0.5 text-orange-300"><i className="w-2 h-0.5 bg-orange-400 inline-block" />R</span>
+          <span className="flex items-center gap-0.5 text-yellow-300"><i className="w-2 h-0.5 bg-yellow-400 inline-block" />SEL</span>
+          <span className="flex items-center gap-0.5 text-rose-300"><i className="w-2 h-0.5 bg-rose-400 inline-block" />MUTE</span>
         </div>
       </div>
     </div>

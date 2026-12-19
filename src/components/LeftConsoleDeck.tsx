@@ -1,4 +1,5 @@
 import React from 'react';
+import { APP_LOGO_URL } from '../data/consolePresets';
 import { EqBandKey, GlobalParams, MixerChannel } from '../types/mixer';
 import { RotaryKnob } from './Knob';
 
@@ -96,7 +97,12 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
               <span className="text-[8.5px] font-extrabold tracking-wider text-slate-300 uppercase">
                 Talkback / Mon
               </span>
-              <span className="text-[8.5px] font-extrabold italic text-amber-400">
+              <span className="flex items-center gap-1 text-[8.5px] font-extrabold italic text-amber-400">
+                <img
+                  src={APP_LOGO_URL}
+                  alt="HTNpro"
+                  className="w-4 h-4 rounded object-cover ring-1 ring-sky-400/60 shadow-[0_0_6px_rgba(56,189,248,0.45)] shrink-0"
+                />
                 HTNproX
               </span>
             </div>

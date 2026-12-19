@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../../audio/audioEngine';
 import {
   CLEAN_MODES_ORDER,
@@ -10,7 +10,7 @@ import {
   TR_MODES_ORDER,
 } from '../../data/consolePresets';
 import { HeaterState, MixerChannel } from '../../types/mixer';
-import { formatHzCompact } from '../../utils/dspMath';
+import { cloneHeaterState, formatHzCompact } from '../../utils/dspMath';
 import { HeaterRingKnob } from '../Knob';
 import { MeterTickPayload } from './MetersHomeView';
 
@@ -122,6 +122,28 @@ export const HeaterDynView: React.FC<HeaterDynViewProps> = ({
   chRef.current = ch;
   const cvsSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const idleSettledRef = useRef(false);
+  const [abSlot, setAbSlot] = useState<'A' | 'B'>('A');
+  const [abBank, setAbBank] = useState<{ chId: number; A: HeaterState; B: HeaterState } | null>(null);
+  const [copiedHeater, setCopiedHeater] = useState<HeaterState | null>(null);
+  const [selectedPreset, setSelectedPreset] = useState<(typeof HEATER_PRESETS_ORDER)[number]>('initial');
+
+  const activeAbSlot = abBank && abBank.chId === ch.id ? abSlot : 'A';
+  const handleSelectAb = (target: 'A' | 'B') => {
+    if (abBank && abBank.chId === ch.id && activeAbSlot === target) return;
+    if (!abBank || abBank.chId !== ch.id) {
+      const snap = cloneHeaterState(hd);
+      setAbBank({ chId: ch.id, A: snap, B: cloneHeaterState(hd) });
+      setAbSlot(target);
+      return;
+    }
+    const nextBank = {
+      ...abBank,
+      [activeAbSlot]: cloneHeaterState(hd),
+    };
+    setAbBank(nextBank);
+    setAbSlot(target);
+    onUpdateHeater(() => cloneHeaterState(nextBank[target]), false);
+  };
 
   const drawAnalyzer = () => {
     const cvs = cvsRef.current;
@@ -1240,7 +1262,7 @@ export const HeaterDynView: React.FC<HeaterDynViewProps> = ({
         </div>
 
         {/* Integrated Gate & Channel Quick Strip */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={onToggleGate}
@@ -1261,10 +1283,54 @@ export const HeaterDynView: React.FC<HeaterDynViewProps> = ({
               className="w-12 h-1 accent-emerald-400 cursor-pointer"
             />
           </label>
+          <div className="flex items-center rounded border border-slate-700 overflow-hidden">
+            {(['A', 'B'] as const).map((slot) => (
+              <button
+                key={slot}
+                type="button"
+                aria-pressed={activeAbSlot === slot}
+                title={`So sánh A/B Heater kênh ${ch.code} (Slot ${slot})`}
+                onClick={() => handleSelectAb(slot)}
+                className={`px-1.5 py-0.5 text-[7px] font-extrabold cursor-pointer transition ${
+                  activeAbSlot === slot
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'bg-slate-950 text-slate-400 hover:text-white'
+                }`}
+              >
+                {slot}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setCopiedHeater(cloneHeaterState(hd))}
+            title={`Copy thông số Heater từ ${ch.code}`}
+            className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-cyan-300"
+          >
+            COPY
+          </button>
+          <button
+            type="button"
+            disabled={!copiedHeater}
+            onClick={() => {
+              if (!copiedHeater) return;
+              onUpdateHeater(() => cloneHeaterState(copiedHeater), true);
+            }}
+            title={`Paste thông số Heater sang ${ch.code}`}
+            className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-emerald-300 ${
+              !copiedHeater ? 'opacity-40 cursor-not-allowed' : ''
+            }`}
+          >
+            PASTE
+          </button>
           <select
             aria-label="Heater Preset"
-            defaultValue="initial"
-            onChange={(e) => onApplyPreset(e.target.value as (typeof HEATER_PRESETS_ORDER)[number])}
+            value={selectedPreset}
+            onChange={(e) => {
+              const pk = e.target.value as (typeof HEATER_PRESETS_ORDER)[number];
+              setSelectedPreset(pk);
+              onApplyPreset(pk);
+            }}
             className="bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-bold text-sky-300"
           >
             {HEATER_PRESETS_ORDER.map((pk) => (
@@ -1273,6 +1339,17 @@ export const HeaterDynView: React.FC<HeaterDynViewProps> = ({
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            title="Đưa Heater về mặc định (initial)"
+            onClick={() => {
+              setSelectedPreset('initial');
+              onApplyPreset('initial');
+            }}
+            className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-amber-300"
+          >
+            ↺ Flat
+          </button>
           <button
             type="button"
             onClick={() => onToggleChannelFlag('mute')}

@@ -16,6 +16,7 @@ interface MasterDockProps {
   onSelectBankLayer: (layer: BankLayerId) => void;
   onSelectChannel: (chId: number) => void;
   onToggleMute: (chId: number) => void;
+  onUnmuteAll?: () => void;
   onToggleSolo: (chId: number) => void;
   onClearSolo?: () => void;
   onToggleLink: (chId: number) => void;
@@ -40,6 +41,7 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
   onSelectBankLayer,
   onSelectChannel,
   onToggleMute,
+  onUnmuteAll,
   onToggleSolo,
   onClearSolo,
   onToggleLink,
@@ -66,6 +68,10 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
   const is12Fx = activeBankLayer === '1-12fx';
   const soloCount = useMemo(
     () => channels.reduce((cnt, c) => (c.solo ? cnt + 1 : cnt), 0),
+    [channels],
+  );
+  const mutedCount = useMemo(
+    () => channels.reduce((cnt, c) => (c.kind === 'input' && c.mute ? cnt + 1 : cnt), 0),
     [channels],
   );
 
@@ -117,6 +123,17 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {mutedCount > 0 && onUnmuteAll && (
+            <button
+              type="button"
+              data-testid="bank-unmute-all-btn"
+              onClick={onUnmuteAll}
+              title="Bỏ mute tất cả các kênh đầu vào đang tắt tiếng"
+              className="hw-btn px-2 py-0.5 rounded text-[8px] font-extrabold active-red whitespace-nowrap"
+            >
+              UNMUTE ({mutedCount})
+            </button>
+          )}
           {soloCount > 0 && onClearSolo && (
             <button
               type="button"

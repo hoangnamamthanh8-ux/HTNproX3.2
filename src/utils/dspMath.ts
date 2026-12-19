@@ -12,6 +12,9 @@ import {
   FxRouteMode,
   FxSlotId,
   FxSlotState,
+  HeaterState,
+  LcdContrastLevel,
+  LcdThemeId,
   MatrixBusId,
   MatrixCrosspoint,
   MatrixMr32PresetId,
@@ -2600,3 +2603,97 @@ export function computeLcdCustomPalette(rawBgHex: string): LcdCustomPalette {
     isLight: false,
   };
 }
+
+export interface InOutPatchPersistData {
+  activeInputs: string[];
+  activeOutputs: string[];
+  viewMode: 'patchbay' | 'ports';
+}
+
+export function parseInOutPatchState(
+  raw: string | null | undefined,
+  defaults: InOutPatchPersistData,
+): InOutPatchPersistData {
+  if (!raw) return defaults;
+  try {
+    const parsed = JSON.parse(raw) as Partial<InOutPatchPersistData>;
+    const validInputs = Array.isArray(parsed.activeInputs)
+      ? parsed.activeInputs.filter((v): v is string => typeof v === 'string' && /^(in-\d+|pb-[lr])$/.test(v))
+      : defaults.activeInputs;
+    const validOutputs = Array.isArray(parsed.activeOutputs)
+      ? parsed.activeOutputs.filter((v): v is string => typeof v === 'string' && /^out-\d+$/.test(v))
+      : defaults.activeOutputs;
+    const viewMode = parsed.viewMode === 'ports' ? 'ports' : 'patchbay';
+    return {
+      activeInputs: Array.from(new Set(validInputs)),
+      activeOutputs: Array.from(new Set(validOutputs)),
+      viewMode,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function serializeInOutPatchState(data: InOutPatchPersistData): string {
+  return JSON.stringify({
+    activeInputs: Array.from(new Set(data.activeInputs)),
+    activeOutputs: Array.from(new Set(data.activeOutputs)),
+    viewMode: data.viewMode === 'ports' ? 'ports' : 'patchbay',
+  });
+}
+
+export function pushCustomSwatchColor(
+  swatches: string[],
+  rawHex: string,
+  maxItems = 6,
+): string[] {
+  const hex = normalizeHexColor(rawHex, '#102033');
+  const rest = swatches
+    .map((s) => normalizeHexColor(s, ''))
+    .filter((s) => /^#[a-f\d]{6}$/.test(s) && s !== hex);
+  return [hex, ...rest].slice(0, Math.max(1, maxItems));
+}
+
+export const INOUT_PATCH_STORAGE_KEY = 'htnprox_inout_patch_v1';
+export const INOUT_PATCH_EVENT = 'htnprox:inout-patch-import';
+
+export function sanitizeDisplayPrefs(
+  raw: Partial<{ lcdTheme: string; lcdContrast: string; lcdCustomBg: string }> | null | undefined,
+  normalizeTheme: (id: string | null | undefined) => LcdThemeId,
+): { lcdTheme: LcdThemeId; lcdContrast: LcdContrastLevel; lcdCustomBg: string } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const lcdTheme = normalizeTheme(typeof raw.lcdTheme === 'string' ? raw.lcdTheme : null);
+  const lcdContrast: LcdContrastLevel =
+    raw.lcdContrast === 'high' || raw.lcdContrast === 'bright' ? raw.lcdContrast : 'normal';
+  const lcdCustomBg = normalizeHexColor(raw.lcdCustomBg, '#102033');
+  return { lcdTheme, lcdContrast, lcdCustomBg };
+}
+
+export function cloneHeaterState(hd: HeaterState): HeaterState {
+  return {
+    ...hd,
+    stages: { ...hd.stages },
+  };
+}
+
+export type FxSlotClipboard = Pick<
+  FxSlotState,
+  'engine' | 'procMode' | 'ratio' | 'p1' | 'p2' | 'p3' | 'pluginParams' | 'echo' | 'presetModeId' | 'title' | 'sub'
+>;
+
+export function extractFxSlotClipboard(slot: FxSlotState): FxSlotClipboard {
+  return {
+    engine: slot.engine,
+    procMode: slot.procMode,
+    ratio: slot.ratio,
+    p1: slot.p1,
+    p2: slot.p2,
+    p3: slot.p3,
+    pluginParams: slot.pluginParams ? { ...slot.pluginParams } : undefined,
+    echo: slot.echo ? { ...slot.echo } : undefined,
+    presetModeId: slot.presetModeId,
+    title: slot.title,
+    sub: slot.sub,
+  };
+}
+

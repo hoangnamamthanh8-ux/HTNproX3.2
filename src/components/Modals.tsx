@@ -7,13 +7,14 @@ import {
   WinAudioProfile,
   WinSoundcardMode,
 } from '../types/mixer';
+import { APP_LOGO_URL } from '../data/consolePresets';
 import {
   computeMachineFingerprint,
   generateSerialFromDevice,
   normalizeSerialInput,
 } from '../utils/dspMath';
 
-export type ActiveModalType = 'hw' | 'mac' | 'license' | 'shortcuts' | null;
+export type ActiveModalType = 'hw' | 'mac' | 'license' | 'shortcuts' | 'about' | null;
 
 interface ConsoleModalsProps {
   activeModal: ActiveModalType;
@@ -48,6 +49,7 @@ interface ConsoleModalsProps {
   licenseState: LicenseState;
   onActivateLicense: (serial: string, code: string) => { ok: boolean; msg: string };
   onDeactivateLicense?: () => void;
+  onOpenModal?: (modal: ActiveModalType) => void;
 }
 
 export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
@@ -78,6 +80,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
   licenseState,
   onActivateLicense,
   onDeactivateLicense,
+  onOpenModal,
 }) => {
   const [hwTab, setHwTab] = useState<'usb' | 'lan' | 'wifi' | 'mon'>('usb');
   const [serialInput, setSerialInput] = useState(licenseState.serial || generateSerialFromDevice());
@@ -116,13 +119,20 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
       {activeModal === 'hw' && (
         <div className="w-full max-w-2xl mixer-module p-4 flex flex-col gap-3 max-h-[90vh] overflow-y-auto">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-            <div>
-              <h2 className="text-sm font-extrabold text-amber-300">
-                Hardware I/O Manager • USB / MIDI / LAN OSC / Wi-Fi
-              </h2>
-              <p className="text-[11px] text-slate-400">
-                Quét Soundcard USB, bộ điều khiển MIDI &amp; đồng bộ hóa mixer X32/XR12 qua mạng LAN/Wi-Fi.
-              </p>
+            <div className="flex items-center gap-2.5">
+              <img
+                src={APP_LOGO_URL}
+                alt="HTNpro"
+                className="w-9 h-9 rounded-lg object-cover ring-1 ring-sky-400/60 shadow-[0_0_10px_rgba(56,189,248,0.4)] shrink-0"
+              />
+              <div>
+                <h2 className="text-sm font-extrabold text-amber-300">
+                  Hardware I/O Manager • USB / MIDI / LAN OSC / Wi-Fi
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  Quét Soundcard USB, bộ điều khiển MIDI &amp; đồng bộ hóa mixer X32/XR12 qua mạng LAN/Wi-Fi.
+                </p>
+              </div>
             </div>
             <button
               type="button"
@@ -391,9 +401,16 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
       {activeModal === 'mac' && (
         <div className="w-full max-w-xl mixer-module p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-            <h2 className="text-sm font-extrabold text-cyan-300">
-              ⊞ Xuất File Cài Đặt Windows (.EXE) • macOS (.DMG) • Offline ZIP
-            </h2>
+            <div className="flex items-center gap-2">
+              <img
+                src={APP_LOGO_URL}
+                alt="HTNpro"
+                className="w-7 h-7 rounded-md object-cover ring-1 ring-sky-400/60 shrink-0"
+              />
+              <h2 className="text-sm font-extrabold text-cyan-300">
+                ⊞ Xuất File Cài Đặt Windows (.EXE) • macOS (.DMG) • Offline ZIP
+              </h2>
+            </div>
             <button
               type="button"
               onClick={onClose}
@@ -486,9 +503,16 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
       {activeModal === 'license' && (
         <div className="w-full max-w-md mixer-module p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-            <h2 className="text-sm font-extrabold text-emerald-300">
-              🔑 Kích Hoạt Key Offline • EQ/RTA, Effects &amp; Auto FBE
-            </h2>
+            <div className="flex items-center gap-2">
+              <img
+                src={APP_LOGO_URL}
+                alt="HTNpro"
+                className="w-7 h-7 rounded-md object-cover ring-1 ring-sky-400/60 shrink-0"
+              />
+              <h2 className="text-sm font-extrabold text-emerald-300">
+                🔑 Kích Hoạt Key Offline • EQ/RTA, Effects &amp; Auto FBE
+              </h2>
+            </div>
             <button
               type="button"
               onClick={onClose}
@@ -601,13 +625,20 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
       {activeModal === 'shortcuts' && (
         <div className="w-full max-w-lg mixer-module p-4 flex flex-col gap-3 max-h-[88vh] overflow-y-auto">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-            <div>
-              <h2 className="text-sm font-extrabold text-sky-300">
-                Phím tắt &amp; Điều khiển chính xác (Pro Console)
-              </h2>
-              <p className="text-[11px] text-slate-400">
-                Thao tác nhanh trên bàn mixer HTNproX X32 32CH.
-              </p>
+            <div className="flex items-center gap-2.5">
+              <img
+                src={APP_LOGO_URL}
+                alt="HTNpro"
+                className="w-8 h-8 rounded-lg object-cover ring-1 ring-sky-400/60 shrink-0"
+              />
+              <div>
+                <h2 className="text-sm font-extrabold text-sky-300">
+                  Phím tắt &amp; Điều khiển chính xác (Pro Console)
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  Thao tác nhanh trên bàn mixer HTNproX X32 32CH.
+                </p>
+              </div>
             </div>
             <button
               type="button"
@@ -642,6 +673,86 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                 <span className="text-slate-300 text-right">{desc}</span>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {activeModal === 'about' && (
+        <div className="w-full max-w-md mixer-module p-5 flex flex-col items-center gap-3 text-center">
+          <img
+            src={APP_LOGO_URL}
+            alt="HTNpro Logo"
+            className="w-28 h-28 rounded-2xl object-cover ring-2 ring-sky-400/70 shadow-[0_0_28px_rgba(56,189,248,0.45)]"
+          />
+          <div>
+            <h2 className="text-lg font-extrabold tracking-wide text-white">
+              HTNproX X32 Vintage Console
+            </h2>
+            <p className="text-xs text-sky-300 font-semibold">
+              32CH Digital Live Mixer &amp; Real-Time Audio DSP Workstation
+            </p>
+          </div>
+          <div className="w-full grid grid-cols-2 gap-1.5 text-[11px] text-left bg-[#080c14] border border-slate-800 rounded-lg p-2.5">
+            <div>
+              <span className="text-slate-500 block">Phiên bản</span>
+              <span className="font-mono-tech font-bold text-slate-100">v2.0 Pro DSP</span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Sample Rate</span>
+              <span className="font-mono-tech font-bold text-emerald-300">
+                {(audioTelemetry.sampleRate / 1000).toFixed(1)} kHz
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Bản quyền DSP</span>
+              <span
+                className={`font-bold ${
+                  licenseState.activated ? 'text-emerald-400' : 'text-amber-300'
+                }`}
+              >
+                {licenseState.activated ? 'Full Unlocked' : 'Standard Mode'}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Cổng Audio</span>
+              <span className="font-mono-tech font-bold text-sky-300">
+                {audioTelemetry.activeInputCount} IN / {audioTelemetry.activeOutputCount} OUT
+              </span>
+            </div>
+          </div>
+          <div className="w-full flex flex-wrap items-center justify-center gap-1.5 pt-1">
+            {onOpenModal && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onOpenModal('license')}
+                  className="hw-btn px-2.5 py-1 rounded text-[11px] font-bold text-emerald-300"
+                >
+                  🔑 Bản quyền
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenModal('shortcuts')}
+                  className="hw-btn px-2.5 py-1 rounded text-[11px] font-bold text-sky-300"
+                >
+                  ⌨ Phím tắt
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenModal('hw')}
+                  className="hw-btn px-2.5 py-1 rounded text-[11px] font-bold text-amber-300"
+                >
+                  🔌 Audio I/O
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="hw-btn px-3 py-1 rounded text-[11px] font-extrabold active-blue"
+            >
+              Đóng
+            </button>
           </div>
         </div>
       )}

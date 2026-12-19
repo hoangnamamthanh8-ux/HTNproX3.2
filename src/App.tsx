@@ -94,6 +94,8 @@ import {
   computeSubAlignCorrelation,
   decodeOscMessage,
   encodeOscMessage,
+  INOUT_PATCH_EVENT,
+  INOUT_PATCH_STORAGE_KEY,
   formatHzCompact,
   generateSerialFromDevice,
   getBpmDivisionMultiplier,
@@ -101,8 +103,11 @@ import {
   getMuteGroupChannelIds,
   hydrateMatrixMr32State,
   normalizeSceneName,
+  parseInOutPatchState,
   parseOscParamUpdate,
+  sanitizeDisplayPrefs,
   scoreAudioInputDevice,
+  serializeInOutPatchState,
   syncChannelFxSendPatch,
   toggleChannelFbeNotch,
   upsertMultiInputRoute,
@@ -1522,6 +1527,12 @@ export default function App() {
     setChannels((prev) => prev.map((c) => (c.solo ? { ...c, solo: false } : c)));
     showToast('Đã tắt toàn bộ SOLO');
   }, [showToast]);
+
+  const handleUnmuteAll = useCallback(() => {
+    recordUndoSnapshot();
+    setChannels((prev) => prev.map((c) => (c.kind === 'input' && c.mute ? { ...c, mute: false } : c)));
+    showToast('Đã mở tiếng tất cả kênh đầu vào');
+  }, [recordUndoSnapshot, showToast]);
 
   const handleToggleSof = useCallback((idx: number) => {
     setSendsOnFaderIdx((cur) => (cur === idx ? null : idx));
@@ -3030,6 +3041,7 @@ export default function App() {
           licenseActivated={licenseState.activated}
           licenseSerial={licenseState.serial}
           onOpenLicenseModal={() => setActiveModal('license')}
+          onOpenAboutModal={() => setActiveModal('about')}
           canUndoHeater={(heaterUndoMap[selectedChId]?.length || 0) > 0}
           hasCopiedChannel={Boolean(copiedChannel)}
           onSelectLcdPage={setActiveLcdPage}
@@ -3128,6 +3140,19 @@ export default function App() {
             setChannels((prev) => prev.map((c) => (c.id === selectedChId ? { ...c, icon } : c)))
           }
           onExportShow={() => {
+            let inOutPatch: FullShowPayload['inOutPatch'];
+            try {
+              const rawPatch = localStorage.getItem(INOUT_PATCH_STORAGE_KEY);
+              if (rawPatch) {
+                inOutPatch = parseInOutPatchState(rawPatch, {
+                  activeInputs: [...Array.from({ length: 15 }, (_, i) => `in-${i + 1}`), 'pb-l', 'pb-r'],
+                  activeOutputs: ['out-1', 'out-2', 'out-3', 'out-4', 'out-5', 'out-15', 'out-16'],
+                  viewMode: 'patchbay',
+                });
+              }
+            } catch {
+              // ignore storage errors
+            }
             const payload: FullShowPayload = {
               version: '2.0',
               channels: channels.map(({ meter: _m, grMeter: _g, gateClosed: _gc, ...rest }) => rest),
@@ -3144,28 +3169,45 @@ export default function App() {
               activeBankLayer,
               selectedChId,
               recallScope,
+              inOutPatch,
+              displayPrefs: {
+                lcdTheme,
+                lcdContrast,
+                lcdCustomBg,
+              },
             };
             triggerTextDownload(
               `HTNproX_X32_Show_${new Date().toISOString().slice(0, 10)}.json`,
               JSON.stringify(payload, null, 2),
               'application/json',
             );
-            showToast('Đã xuất Show (.json)');
+            showToast('Đã xuất Show (.json) gồm 32CH, FX, Matrix, IN/OUT & màu LCD');
           }}
           onImportShowFile={(file) => {
             void file.text().then((txt) => {
               try {
-                const p = JSON.parse(txt) as Partial<FullShowPayload>;
+                const rawParsed: unknown = JSON.parse(txt);
+                if (!rawParsed || typeof rawParsed !== 'object' || Array.isArray(rawParsed)) {
+                  showToast('File Show JSON không đúng cấu trúc bàn mixer');
+                  return;
+                }
+                const p = rawParsed as Partial<FullShowPayload>;
                 recordUndoSnapshot();
-                if (p.channels) {
+                const restoredSections: string[] = [];
+                if (Array.isArray(p.channels) && p.channels.length > 0) {
                   setChannels((prev) => hydrateChannelList(prev, p.channels));
+                  restoredSections.push(`${p.channels.length}CH`);
                 }
                 if (p.muteGroups) setMuteGroups(p.muteGroups);
                 if (p.xtecState) setXtecState({ ...createInitialXtecState(), ...p.xtecState });
                 if (p.geqState) setGeqState({ ...createInitialGeqState(), ...p.geqState });
-                if (p.fxRackState) setFxRackState(hydrateFxRackState(p.fxRackState));
+                if (p.fxRackState) {
+                  setFxRackState(hydrateFxRackState(p.fxRackState));
+                  restoredSections.push('FX');
+                }
                 if (p.matrixMr32State) {
                   setMatrixMr32State(hydrateMatrixMr32State(p.matrixMr32State, createInitialMatrixMr32State()));
+                  restoredSections.push('Matrix');
                 }
                 if (p.globalParams) setGlobalParams(p.globalParams);
                 if (typeof p.autoDucking === 'boolean') setAutoDucking(p.autoDucking);
@@ -3179,7 +3221,32 @@ export default function App() {
                   setSelectedChId(p.selectedChId);
                 }
                 if (p.recallScope) setRecallScope({ ...DEFAULT_RECALL_SCOPE, ...p.recallScope });
-                showToast(`Đã nạp Show: ${file.name}`);
+                if (p.inOutPatch) {
+                  const validatedPatch = parseInOutPatchState(JSON.stringify(p.inOutPatch), {
+                    activeInputs: [...Array.from({ length: 15 }, (_, i) => `in-${i + 1}`), 'pb-l', 'pb-r'],
+                    activeOutputs: ['out-1', 'out-2', 'out-3', 'out-4', 'out-5', 'out-15', 'out-16'],
+                    viewMode: 'patchbay',
+                  });
+                  try {
+                    localStorage.setItem(INOUT_PATCH_STORAGE_KEY, serializeInOutPatchState(validatedPatch));
+                    window.dispatchEvent(new Event(INOUT_PATCH_EVENT));
+                    restoredSections.push('IN/OUT');
+                  } catch {
+                    // ignore storage errors
+                  }
+                }
+                const nextPrefs = sanitizeDisplayPrefs(p.displayPrefs, normalizeLcdThemeId);
+                if (nextPrefs) {
+                  setLcdTheme(nextPrefs.lcdTheme);
+                  setLcdContrast(nextPrefs.lcdContrast);
+                  setLcdCustomBg(nextPrefs.lcdCustomBg);
+                  restoredSections.push('Màu LCD');
+                }
+                showToast(
+                  restoredSections.length > 0
+                    ? `Đã nạp Show: ${file.name} (${restoredSections.join(' · ')})`
+                    : `Đã nạp Show: ${file.name}`,
+                );
               } catch {
                 showToast('File Show JSON không hợp lệ');
               }
@@ -3625,6 +3692,7 @@ export default function App() {
         onSelectBankLayer={setActiveBankLayer}
         onSelectChannel={setSelectedChId}
         onToggleMute={handleToggleMute}
+        onUnmuteAll={handleUnmuteAll}
         onToggleSolo={handleToggleSolo}
         onClearSolo={handleClearSolo}
         onToggleLink={handleToggleLink}
@@ -3758,6 +3826,7 @@ export default function App() {
           }
           showToast('Đã khóa lại Key Offline.');
         }}
+        onOpenModal={(m) => setActiveModal(m)}
       />
     </div>
   );

@@ -856,3 +856,85 @@ test('computeLcdCustomPalette normalizes hex colors and picks readable contrast 
   assert.equal(lightPal.ink, '#0f172a');
   assert.equal(lightPal.bg, '#eef2f7');
 });
+
+import {
+  parseInOutPatchState,
+  pushCustomSwatchColor,
+  serializeInOutPatchState,
+} from './dspMath';
+
+test('IN/OUT patch persistence helpers validate port IDs and preserve viewMode cleanly', () => {
+  const defaults = {
+    activeInputs: ['in-1', 'pb-l'],
+    activeOutputs: ['out-1', 'out-2'],
+    viewMode: 'patchbay' as const,
+  };
+  const serialized = serializeInOutPatchState({
+    activeInputs: ['in-1', 'in-1', 'in-13', 'pb-r'],
+    activeOutputs: ['out-1', 'out-6'],
+    viewMode: 'ports',
+  });
+  const parsed = parseInOutPatchState(serialized, defaults);
+  assert.deepEqual(parsed.activeInputs, ['in-1', 'in-13', 'pb-r']);
+  assert.deepEqual(parsed.activeOutputs, ['out-1', 'out-6']);
+  assert.equal(parsed.viewMode, 'ports');
+
+  assert.deepEqual(parseInOutPatchState('bad-json', defaults), defaults);
+  const filtered = parseInOutPatchState(
+    JSON.stringify({ activeInputs: ['in-2', 'bad-id'], activeOutputs: ['out-3', 'oops'], viewMode: 'other' }),
+    defaults,
+  );
+  assert.deepEqual(filtered.activeInputs, ['in-2']);
+  assert.deepEqual(filtered.activeOutputs, ['out-3']);
+  assert.equal(filtered.viewMode, 'patchbay');
+});
+
+test('pushCustomSwatchColor prepends normalized unique hex values and enforces max length', () => {
+  const res = pushCustomSwatchColor(['#0b1628', '#1d1430', '#132a20'], '#1D1430', 3);
+  assert.deepEqual(res, ['#1d1430', '#0b1628', '#132a20']);
+  const capped = pushCustomSwatchColor(['#111111', '#222222', '#333333'], '#abc', 3);
+  assert.deepEqual(capped, ['#aabbcc', '#111111', '#222222']);
+});
+
+import {
+  cloneHeaterState,
+  extractFxSlotClipboard,
+  sanitizeDisplayPrefs,
+} from './dspMath';
+
+test('sanitizeDisplayPrefs validates theme, contrast, and custom hex color safely', () => {
+  assert.equal(sanitizeDisplayPrefs(null, normalizeLcdThemeId), null);
+  assert.deepEqual(
+    sanitizeDisplayPrefs(
+      { lcdTheme: 'custom', lcdContrast: 'bright', lcdCustomBg: '#234' },
+      normalizeLcdThemeId,
+    ),
+    { lcdTheme: 'custom', lcdContrast: 'bright', lcdCustomBg: '#223344' },
+  );
+  assert.deepEqual(
+    sanitizeDisplayPrefs(
+      { lcdTheme: 'invalid', lcdContrast: 'weird', lcdCustomBg: 'not-hex' },
+      normalizeLcdThemeId,
+    ),
+    { lcdTheme: 'obsidian', lcdContrast: 'normal', lcdCustomBg: '#102033' },
+  );
+});
+
+test('cloneHeaterState and extractFxSlotClipboard produce isolated deep copies', () => {
+  const ch = createInitialChannels()[0];
+  const cloned = cloneHeaterState(ch.heater);
+  assert.deepEqual(cloned, ch.heater);
+  cloned.stages.sat = !ch.heater.stages.sat;
+  assert.notEqual(cloned.stages.sat, ch.heater.stages.sat);
+
+  const rack = createInitialFxRackState();
+  const clip = extractFxSlotClipboard(rack.slots[3]);
+  assert.equal(clip.engine, rack.slots[3].engine);
+  assert.ok(!('routeMode' in clip));
+  assert.ok(!('insertTargetChId' in clip));
+  if (clip.echo && rack.slots[3].echo) {
+    clip.echo.delayMs = 777;
+    assert.notEqual(rack.slots[3].echo.delayMs, 777);
+  }
+});
+

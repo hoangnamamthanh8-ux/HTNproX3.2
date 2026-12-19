@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { HEATER_PRESETS_ORDER, LCD_THEME_PRESETS } from '../../data/consolePresets';
-import { computeLcdCustomPalette, normalizeHexColor } from '../../utils/dspMath';
+import { APP_LOGO_URL, HEATER_PRESETS_ORDER, LCD_THEME_PRESETS } from '../../data/consolePresets';
+import { computeLcdCustomPalette, normalizeHexColor, pushCustomSwatchColor } from '../../utils/dspMath';
 import {
   BankLayerId,
   ChannelStripPresetId,
@@ -93,6 +93,7 @@ interface LcdViewportProps {
   licenseActivated: boolean;
   licenseSerial: string;
   onOpenLicenseModal: () => void;
+  onOpenAboutModal?: () => void;
   canUndoHeater: boolean;
   hasCopiedChannel: boolean;
   onSelectLcdPage: (page: LcdPageId) => void;
@@ -298,6 +299,22 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
 
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [hexDraft, setHexDraft] = useState(lcdCustomBg);
+  const [customSwatches, setCustomSwatches] = useState<string[]>(() => {
+    const defaults = ['#0b1628', '#1d1430', '#132a20', '#2b1c12', '#dce7f3', '#f3ece1'];
+    try {
+      const raw = localStorage.getItem('htnprox_lcd_custom_swatches_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter((x): x is string => typeof x === 'string' && /^#[a-f\d]{6}$/i.test(x));
+          if (valid.length > 0) return valid.slice(0, 6);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return defaults;
+  });
   const shellRef = useRef<HTMLDivElement | null>(null);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
   const activeThemePreset =
@@ -352,7 +369,16 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
     { id: 'high', label: 'Rõ hơn' },
     { id: 'bright', label: 'Rất sáng' },
   ];
-  const customSwatches = ['#0b1628', '#1d1430', '#132a20', '#2b1c12', '#dce7f3', '#f3ece1'];
+
+  const handleSaveCustomSwatch = () => {
+    const next = pushCustomSwatchColor(customSwatches, customPalette.bg, 6);
+    setCustomSwatches(next);
+    try {
+      localStorage.setItem('htnprox_lcd_custom_swatches_v1', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
 
   return (
     <div
@@ -367,9 +393,19 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
         {/* Top Console Status Strip */}
         <div className="relative flex items-center justify-between gap-2 lcd-status-strip border rounded px-2 py-0.5 mb-1 shrink-0 text-[8px] font-mono-tech">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="font-extrabold text-amber-400 tracking-wider shrink-0">
-              HTNproX X32
-            </span>
+            <button
+              type="button"
+              onClick={props.onOpenAboutModal}
+              title="HTNproX X32 — Thông tin phần mềm & bản quyền"
+              className="flex items-center gap-1.5 font-extrabold text-amber-400 tracking-wider shrink-0 cursor-pointer hover:text-amber-300 transition"
+            >
+              <img
+                src={APP_LOGO_URL}
+                alt="HTNpro Logo"
+                className="w-5 h-5 rounded-md object-cover ring-1 ring-sky-400/70 shadow-[0_0_8px_rgba(56,189,248,0.5)] shrink-0"
+              />
+              <span>HTNproX X32</span>
+            </button>
             <div className="flex items-center gap-0.5 min-w-0">
               {props.onStepChannel && (
                 <button
@@ -589,7 +625,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                             Dùng
                           </button>
                         </div>
-                        <div className="grid grid-cols-6 gap-1">
+                        <div className="grid grid-cols-6 gap-1 mb-1.5">
                           {customSwatches.map((sw) => (
                             <button
                               key={sw}
@@ -608,6 +644,26 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                               }`}
                             />
                           ))}
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <button
+                            type="button"
+                            data-testid="lcd-custom-save-swatch"
+                            onClick={handleSaveCustomSwatch}
+                            className="flex-1 py-0.5 rounded border border-emerald-500/60 bg-emerald-500/15 text-emerald-300 text-[7px] font-extrabold cursor-pointer hover:bg-emerald-500/25"
+                          >
+                            + Lưu màu này
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onChangeLcdCustomBg('#102033');
+                              onChangeLcdTheme('obsidian');
+                            }}
+                            className="px-2 py-0.5 rounded border border-slate-600 text-[7px] font-bold opacity-85 cursor-pointer hover:border-slate-400"
+                          >
+                            Mặc định
+                          </button>
                         </div>
                       </div>
                     )}
@@ -948,6 +1004,19 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
         aria-label="Console Display Modes"
         className="w-[68px] shrink-0 flex flex-col justify-between gap-1"
       >
+        <button
+          type="button"
+          onClick={props.onOpenAboutModal}
+          title="Thông tin phần mềm HTNproX X32"
+          aria-label="Mở thông tin phần mềm HTNpro"
+          className="shrink-0 flex flex-col items-center justify-center rounded-md border border-sky-500/40 bg-[#050b18] py-1 px-1 hover:border-sky-400 hover:shadow-[0_0_12px_rgba(56,189,248,0.45)] transition cursor-pointer"
+        >
+          <img
+            src={APP_LOGO_URL}
+            alt="HTNpro"
+            className="w-9 h-9 rounded-lg object-cover shadow-[0_0_10px_rgba(56,189,248,0.35)]"
+          />
+        </button>
         {BEZEL_TABS.map((t) => {
           const isAct = activeLcdPage === t.page || (t.page === 'SETUP' && activeLcdPage === 'CONNECT');
           const isLocked =

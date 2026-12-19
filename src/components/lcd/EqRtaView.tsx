@@ -1603,7 +1603,7 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
           )}
         </div>
 
-        {/* Right Strip: Stereo LEVEL L/R + Depth + Mic Gain (48V) + PINK ON (Image 2) */}
+        {/* Right Strip: Stereo LEVEL L/R + Depth + Mic Gain (48V) */}
         <div className="w-[144px] shrink-0 bg-[#0b1018] border border-slate-800/90 rounded p-1.5 flex flex-col justify-between gap-1">
           <div className="grid grid-cols-2 gap-1.5 flex-1 min-h-0">
             {/* LEVEL L / R */}

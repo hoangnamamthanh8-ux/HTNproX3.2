@@ -28,9 +28,11 @@ import {
   XtecState,
 } from '../../types/mixer';
 import {
+  FxSlotClipboard,
   clampEchoParams,
   computeDelayMsFromBpm,
   computeX32PluginCurve,
+  extractFxSlotClipboard,
   formatFxRouteBadge,
   getDefaultPluginParams,
   isDelayPluginEngine,
@@ -178,6 +180,7 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
 }) => {
   const [drawerMode, setDrawerMode] = useState<'NONE' | 'NINE_MODES' | 'PLUGIN_RACK'>('NONE');
   const [pluginCatFilter, setPluginCatFilter] = useState<'ALL' | X32PluginCategory>('ALL');
+  const [copiedFxSlot, setCopiedFxSlot] = useState<FxSlotClipboard | null>(null);
   const [targetFxFor9, setTargetFxFor9] = useState<FxSlotId>(
     fxRack.activeSlot === 'XTEC' ? 1 : fxRack.activeSlot,
   );
@@ -1059,6 +1062,50 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
 
                 <button
                   type="button"
+                  onClick={() => setCopiedFxSlot(extractFxSlotClipboard(slotObj))}
+                  title={`Copy cấu hình plugin FX${activeSlot}`}
+                  className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-cyan-300"
+                >
+                  Copy
+                </button>
+                <button
+                  type="button"
+                  disabled={!copiedFxSlot}
+                  onClick={() => {
+                    if (!copiedFxSlot) return;
+                    if (activeSlot >= 5 && !licenseActivated) {
+                      onOpenLicenseModal();
+                      return;
+                    }
+                    onUpdateSlot(activeSlot, {
+                      engine: copiedFxSlot.engine,
+                      procMode: copiedFxSlot.procMode,
+                      ratio: copiedFxSlot.ratio,
+                      p1: copiedFxSlot.p1,
+                      p2: copiedFxSlot.p2,
+                      p3: copiedFxSlot.p3,
+                      pluginParams: copiedFxSlot.pluginParams
+                        ? { ...copiedFxSlot.pluginParams }
+                        : undefined,
+                      echo: copiedFxSlot.echo ? { ...copiedFxSlot.echo } : undefined,
+                      presetModeId: copiedFxSlot.presetModeId,
+                      title: `${copiedFxSlot.engine.toUpperCase()} • FX${activeSlot}`,
+                      sub: copiedFxSlot.sub,
+                    });
+                  }}
+                  title={
+                    copiedFxSlot
+                      ? `Paste "${copiedFxSlot.engine}" vào FX${activeSlot}`
+                      : 'Chưa copy FX slot nào'
+                  }
+                  className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-sky-300 ${
+                    !copiedFxSlot ? 'opacity-40 cursor-not-allowed' : ''
+                  }`}
+                >
+                  Paste
+                </button>
+                <button
+                  type="button"
                   onClick={() =>
                     onUpdateSlot(activeSlot, {
                       pluginParams: getDefaultPluginParams(activePluginDef),
@@ -1277,9 +1324,19 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
               <div className="bg-[#05080f] border border-slate-800 rounded p-1.5 flex flex-col gap-1">
                 <div className="flex items-center justify-between text-[6.5px] font-mono-tech text-slate-400">
                   <span>{activePluginDef.category} RESPONSE</span>
-                  <span className={slotObj.power ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                  <button
+                    type="button"
+                    aria-pressed={slotObj.power}
+                    onClick={() => onToggleSlotPower(activeSlot)}
+                    title={`Bật/tắt FX${activeSlot}`}
+                    className={`px-1.5 py-0.5 rounded border text-[6.5px] font-extrabold cursor-pointer transition ${
+                      slotObj.power
+                        ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-300 hover:bg-emerald-900/70'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+                    }`}
+                  >
                     {slotObj.power ? 'ACTIVE' : 'BYPASS'}
-                  </span>
+                  </button>
                 </div>
                 <svg
                   viewBox="0 0 180 62"

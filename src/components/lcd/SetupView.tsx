@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from '../../audio/audioEngine';
 import {
+  APP_LOGO_URL,
   CHANNEL_INPUT_SOURCES,
   OUTPUT_BUS_TARGETS,
   STRIP_ICON_META,
@@ -1319,8 +1320,13 @@ export const SetupView: React.FC<SetupViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-1.5 flex-1 min-h-0">
           {/* Show Export / Import & Console Init */}
           <div className="bg-[#080c14] border border-slate-800 rounded p-2.5 flex flex-col gap-2">
-            <div className="text-[9px] font-extrabold text-emerald-300 uppercase border-b border-slate-800 pb-1">
-              Quản Lý File Show (.JSON) &amp; Khôi Phục Console
+            <div className="flex items-center gap-2 text-[9px] font-extrabold text-emerald-300 uppercase border-b border-slate-800 pb-1">
+              <img
+                src={APP_LOGO_URL}
+                alt="HTNpro"
+                className="w-5 h-5 rounded object-cover ring-1 ring-sky-400/60 shrink-0"
+              />
+              <span>Quản Lý File Show (.JSON) &amp; Khôi Phục Console</span>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               <button
@@ -1345,7 +1351,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
               </label>
             </div>
             <div className="bg-slate-950 border border-slate-800 rounded p-2 text-[7.5px] text-slate-400 leading-relaxed">
-              Show JSON lưu toàn bộ cấu hình 32 kênh, FX1–FX8, Dual Xtec EQ1, Master GEQ 31-Band, Recall Scope và tùy chọn kết nối Soundcard / OSC.
+              Show JSON lưu toàn bộ cấu hình 32 kênh, Matrix MR32, FX1–FX8, Dual Xtec EQ1, Master GEQ 31-Band, sơ đồ IN/OUT, Recall Scope, màu màn hình chính và tùy chọn kết nối Soundcard / OSC.
             </div>
             {onResetConsole && (
               <div className="mt-auto border-t border-slate-800 pt-2 flex items-center justify-between gap-2">

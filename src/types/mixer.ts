@@ -493,6 +493,16 @@ export interface FullShowPayload {
   activeBankLayer: BankLayerId;
   selectedChId: number;
   recallScope?: SceneRecallScope;
+  inOutPatch?: {
+    activeInputs: string[];
+    activeOutputs: string[];
+    viewMode: 'patchbay' | 'ports';
+  };
+  displayPrefs?: {
+    lcdTheme: LcdThemeId;
+    lcdContrast: LcdContrastLevel;
+    lcdCustomBg: string;
+  };
   usbAudioPrefs?: {
     preferredDeviceId: string;
     preferredDeviceLabel?: string;

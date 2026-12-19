@@ -1161,3 +1161,105 @@ body.eco-mode .mixer-module {
   color: #ffffff;
 }
 
+/* 6. Custom User-Selected LCD Background Color (Auto Dark/Light Contrast) */
+#console-lcd-shell[data-lcd-theme="custom"] .lcd-glass-surface {
+  background-color: var(--lcd-custom-bg, #102033);
+  border-color: var(--lcd-custom-border, #3b597d);
+  color: var(--lcd-custom-ink, #f8fafc);
+}
+#console-lcd-shell[data-lcd-theme="custom"] .lcd-status-strip {
+  background-color: var(--lcd-custom-surface, #1a2d44);
+  border-color: var(--lcd-custom-border, #3b597d);
+  color: var(--lcd-custom-ink, #f8fafc);
+}
+#console-lcd-shell[data-lcd-theme="custom"] .studio-lcd-panel,
+#console-lcd-shell[data-lcd-theme="custom"] .inout-matrix-wrap {
+  background-color: var(--lcd-custom-panel, #16263b);
+  border-color: var(--lcd-custom-border, #3b597d);
+  color: var(--lcd-custom-ink, #f8fafc);
+}
+#console-lcd-shell[data-lcd-theme="custom"] .lcd-glass-surface [class*="bg-[#0"],
+#console-lcd-shell[data-lcd-theme="custom"] .lcd-glass-surface [class*="bg-[#1"] {
+  background-color: var(--lcd-custom-sub-bg, #0d1a29);
+}
+#console-lcd-shell[data-lcd-theme="custom"] .lcd-glass-surface [class*="border-slate-8"],
+#console-lcd-shell[data-lcd-theme="custom"] .lcd-glass-surface [class*="border-slate-7"] {
+  border-color: var(--lcd-custom-border, #3b597d);
+}
+#console-lcd-shell[data-lcd-theme="custom"] .lcd-glass-surface .xtec-faceplate .text-white,
+#console-lcd-shell[data-lcd-theme="custom"] .lcd-glass-surface .xtec-faceplate .text-sky-100,
+#console-lcd-shell[data-lcd-theme="custom"] .lcd-glass-surface .xtec-faceplate .text-amber-200 {
+  color: #f8fafc;
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="0"] .lcd-glass-surface .text-slate-400,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="0"] .lcd-glass-surface .text-slate-500 {
+  color: var(--lcd-custom-muted, #cbd5e1);
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .bg-slate-950,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .bg-slate-900,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .bg-slate-800,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface [class*="bg-black"] {
+  background-color: var(--lcd-custom-sub-bg, #dce5f0);
+  color: var(--lcd-custom-ink, #0f172a);
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-white,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-slate-100,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-slate-200 {
+  color: #0f172a;
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-slate-300,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-slate-400,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-slate-500 {
+  color: #334155;
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-sky-300,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-sky-200,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-cyan-300 {
+  color: #0369a1;
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-amber-400,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-amber-300,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-amber-200 {
+  color: #92400e;
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-emerald-400,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .text-emerald-300 {
+  color: #047857;
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .hw-btn:not(.active-green):not(.active-yellow):not(.active-orange):not(.active-red):not(.active-blue):not(.active-purple) {
+  background: var(--lcd-custom-btn-bg, #ffffff);
+  border-color: var(--lcd-custom-btn-border, #64748b);
+  color: var(--lcd-custom-btn-text, #0f172a);
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .inout-col-hdr {
+  color: #1e293b;
+  border-bottom-color: var(--lcd-custom-border, #64748b);
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface .inout-node-rack {
+  background-color: var(--lcd-custom-surface, #ffffff);
+  border-color: var(--lcd-custom-border, #64748b);
+  color: #0f172a;
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface select,
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface input[type="text"],
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface textarea {
+  background-color: #ffffff;
+  color: #0f172a;
+  border-color: var(--lcd-custom-border, #64748b);
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-glass-surface canvas {
+  border: 1px solid #475569;
+  border-radius: 3px;
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-theme-popover {
+  background-color: #ffffff;
+  border-color: #64748b;
+  color: #0f172a;
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-theme-popover input[type="text"] {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+#console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-status-strip .bg-rose-600 {
+  color: #ffffff;
+}

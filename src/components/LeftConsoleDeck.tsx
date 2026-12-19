@@ -7,10 +7,8 @@ interface LeftConsoleDeckProps {
   masterChannel: MixerChannel;
   globalParams: GlobalParams;
   talkbackActive: boolean;
-  pinkNoiseActive: boolean;
   monoSumActive: boolean;
   autoFbeActive: boolean;
-  isBandSynthPlaying: boolean;
   uptimeText: string;
   activeEqBand: EqBandKey;
   usbConnected: boolean;
@@ -32,9 +30,6 @@ interface LeftConsoleDeckProps {
   onSelectEqBand: (band: EqBandKey) => void;
   onUpdateEqBandParam: (param: 'freq' | 'gain', val: number) => void;
   onToggleTalkback: () => void;
-  onTogglePinkNoise: () => void;
-  onToggleBandSynth: () => void;
-  onStopBandSynth: () => void;
   onToggleUsbMic: () => void;
   onOpenViewEq: () => void;
   onOpenEqRta?: () => void;
@@ -52,10 +47,8 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
   masterChannel,
   globalParams,
   talkbackActive,
-  pinkNoiseActive,
   monoSumActive,
   autoFbeActive,
-  isBandSynthPlaying,
   uptimeText,
   activeEqBand,
   usbConnected,
@@ -72,9 +65,6 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
   onSelectEqBand,
   onUpdateEqBandParam,
   onToggleTalkback,
-  onTogglePinkNoise,
-  onToggleBandSynth,
-  onStopBandSynth,
   onToggleUsbMic,
   onOpenViewEq,
   onOpenEqRta,
@@ -116,19 +106,10 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                   type="button"
                   onClick={onToggleTalkback}
                   aria-pressed={talkbackActive}
-                  className={`hw-btn px-1.5 py-0.5 rounded text-[8px] font-extrabold ${talkbackActive ? 'active-red' : ''}`}
+                  className={`hw-btn w-full px-1.5 py-0.5 rounded text-[8px] font-extrabold ${talkbackActive ? 'active-red' : ''}`}
                   title="Giảm nhẹ nhạc nền để đàm thoại"
                 >
-                  TALK
-                </button>
-                <button
-                  type="button"
-                  onClick={onTogglePinkNoise}
-                  aria-pressed={pinkNoiseActive}
-                  className={`hw-btn px-1.5 py-0.5 rounded text-[8px] font-extrabold ${pinkNoiseActive ? 'active-yellow' : ''}`}
-                  title="Phát tín hiệu Pink Noise kiểm tra loa"
-                >
-                  OSC
+                  TALKBACK
                 </button>
               </div>
               <div className="flex flex-col items-center">
@@ -361,13 +342,13 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
           <div className="mixer-module p-1.5">
             <div className="flex items-center justify-between mb-1">
               <span className="text-[8px] font-extrabold text-slate-300 uppercase">
-                DSP
+                AUDIO I/O
               </span>
               <span className="text-[7.5px] font-mono-tech text-emerald-400">
                 {uptimeText}
               </span>
             </div>
-            <div className="flex items-center gap-1 mb-1 text-[7px] font-mono-tech">
+            <div className="flex items-center gap-1 mb-1.5 text-[7px] font-mono-tech">
               <button
                 type="button"
                 onClick={onOpenConnectTab}
@@ -391,23 +372,6 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                 className={`px-1 rounded cursor-pointer transition-colors ${wifiConnected ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'}`}
               >
                 WF
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-1 mb-1">
-              <button
-                type="button"
-                onClick={onToggleBandSynth}
-                aria-pressed={isBandSynthPlaying}
-                className={`hw-btn py-1 rounded text-[8px] font-extrabold ${isBandSynthPlaying ? 'active-green' : ''}`}
-              >
-                ▶ PLAY
-              </button>
-              <button
-                type="button"
-                onClick={onStopBandSynth}
-                className="hw-btn py-1 rounded text-[8px] font-extrabold"
-              >
-                ■ STOP
               </button>
             </div>
             <button

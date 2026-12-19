@@ -119,15 +119,14 @@ export const STRIP_ICON_META: { key: StripIconKey; label: string }[] = [
 ];
 
 export const CHANNEL_INPUT_SOURCES = [
-  'SYNTH',
   'MIC',
-  'PINK',
   'USB IN',
   'USB 1-2',
   'USB 3-4',
   'LPB L',
   'LPB R',
   'ASIO IN',
+  'LINE IN',
   'FILE',
 ] as const;
 
@@ -1022,7 +1021,7 @@ export function createInitialChannels(): MixerChannel[] {
       xtecInsert: id === 1 || id === 5 || id === 8,
       fxSend,
       sends: [fxSend, Math.round(fxSend * 0.7), 15, 10, 45, 45, 50, 50],
-      inputSource: item.inputSource || (id <= 10 ? 'SYNTH' : 'USB IN'),
+      inputSource: item.inputSource || (id <= 10 ? 'MIC' : 'USB IN'),
       grpIdx: group === 'drums' ? 0 : group === 'music' ? 1 : group === 'vocals' ? 2 : 3,
       dcaIdx: item.dcaIdx ?? 3,
       fbeNotches: [],
@@ -1562,6 +1561,7 @@ export const LCD_THEME_PRESETS: LcdThemePreset[] = [
 const VALID_LCD_THEME_IDS = new Set<LcdThemeId>(LCD_THEME_PRESETS.map((t) => t.id));
 
 export function normalizeLcdThemeId(raw: string | null | undefined): LcdThemeId {
+  if (raw === 'custom') return 'custom';
   if (raw && VALID_LCD_THEME_IDS.has(raw as LcdThemeId)) {
     return raw as LcdThemeId;
   }

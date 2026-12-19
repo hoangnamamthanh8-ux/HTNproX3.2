@@ -21,8 +21,6 @@ interface EqRtaViewProps {
   channels: MixerChannel[];
   selectedChannel: MixerChannel;
   geq: GeqState;
-  pinkNoiseActive?: boolean;
-  testSignalLevelDb?: number;
   licenseActivated: boolean;
   licenseSerial: string;
   onOpenLicenseModal: () => void;
@@ -37,8 +35,6 @@ interface EqRtaViewProps {
   onToggleChannelFbe?: (chId: number) => void;
   onToggleChannelVocalAssist?: (chId: number) => void;
   onClearFbeNotches?: (chId: number) => void;
-  onTogglePinkNoise?: () => void;
-  onChangeTestSignalLevelDb?: (db: number) => void;
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
@@ -63,8 +59,6 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   channels,
   selectedChannel,
   geq,
-  pinkNoiseActive = false,
-  testSignalLevelDb,
   licenseActivated,
   licenseSerial,
   onOpenLicenseModal,
@@ -79,8 +73,6 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   onToggleChannelFbe,
   onToggleChannelVocalAssist,
   onClearFbeNotches,
-  onTogglePinkNoise,
-  onChangeTestSignalLevelDb,
   registerTick,
 }) => {
   const [subMode, setSubMode] = useState<'rta' | 'room_eq' | 'eq_curves' | 'ch15_eq' | 'matrix'>('room_eq');
@@ -93,8 +85,6 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   const [activeSpotIdx, setActiveSpotIdx] = useState<number>(0);
   const [spotFreqHz, setSpotFreqHz] = useState<number>(63.8);
   const [calibrationDepth, setCalibrationDepth] = useState<number>(50);
-  const [localNoiseGenDb, setLocalNoiseGenDb] = useState<number>(-24);
-  const noiseGenDb = testSignalLevelDb ?? localNoiseGenDb;
   const [isHoldRaw, setIsHoldRaw] = useState<boolean>(false);
   const [lastVerifyText, setLastVerifyText] = useState<string>('Measured back: within 1.4 dB of the target curve');
 
@@ -1710,40 +1700,6 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
                   </span>
                 </div>
               </div>
-            </div>
-          </div>
-
-          {/* PINK ON Noise Generator Box */}
-          <div className="bg-[#06090f] border border-slate-800 rounded p-1 flex flex-col gap-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={onTogglePinkNoise}
-              aria-pressed={pinkNoiseActive}
-              className={`w-full py-0.5 rounded text-[7px] font-extrabold border transition-colors ${
-                pinkNoiseActive
-                  ? 'bg-fuchsia-950/80 border-fuchsia-400 text-fuchsia-300 shadow-[0_0_8px_rgba(232,121,249,0.3)]'
-                  : 'bg-[#121621] border-slate-700 text-slate-300 hover:text-white'
-              }`}
-            >
-              {pinkNoiseActive ? '● PINK ON' : '○ PINK GEN'}
-            </button>
-            <div className="flex items-center justify-between gap-1 text-[6.5px] font-mono-tech text-slate-400">
-              <span>Noise</span>
-              <input
-                type="range"
-                aria-label="Pink Noise Level"
-                min={-72}
-                max={-3}
-                value={noiseGenDb}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  setLocalNoiseGenDb(val);
-                  if (onChangeTestSignalLevelDb) onChangeTestSignalLevelDb(val);
-                  else audioEngine.setTestSignalLevelDb(val);
-                }}
-                className="w-14 accent-fuchsia-400"
-              />
-              <span>{noiseGenDb}dB</span>
             </div>
           </div>
         </div>

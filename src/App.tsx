@@ -55,7 +55,6 @@ import {
   ScribbleColor,
   SetupSubTab,
   StripIconKey,
-  TestSignalMode,
   WinAudioProfile,
   WinSoundcardMode,
   XtecSideState,
@@ -120,6 +119,7 @@ const MIDI_BINDINGS_KEY = 'htnprox_midi_bindings_v1';
 const SCENE_NAMES_KEY = 'htnprox_scene_names_v1';
 const LCD_THEME_KEY = 'htnprox_lcd_theme_v1';
 const LCD_CONTRAST_KEY = 'htnprox_lcd_contrast_v1';
+const LCD_CUSTOM_BG_KEY = 'htnprox_lcd_custom_bg_v1';
 
 interface ConsoleUndoSnapshot {
   channels: MixerChannel[];
@@ -293,9 +293,6 @@ export default function App() {
     savedShow?.globalParams || { monLevel: 80, talkLevel: 55 },
   );
   const [talkbackActive, setTalkbackActive] = useState(false);
-  const [pinkNoiseActive, setPinkNoiseActive] = useState(false);
-  const [testSignalMode, setTestSignalMode] = useState<TestSignalMode | null>(null);
-  const [testSignalLevelDb, setTestSignalLevelDb] = useState<number>(-24);
   const [autoDucking, setAutoDucking] = useState<boolean>(savedShow?.autoDucking ?? false);
   const [duckingActive, setDuckingActive] = useState(false);
   const duckingActiveRef = useRef(false);
@@ -307,7 +304,6 @@ export default function App() {
   const [lastFbeEvent, setLastFbeEvent] = useState<string | null>(null);
   const fbeHoldMapRef = useRef<Map<string, { freq: number; firstMs: number }>>(new Map());
   const [vocalActivityDetected, setVocalActivityDetected] = useState(false);
-  const [isBandSynthPlaying, setIsBandSynthPlaying] = useState(false);
   const [isRecordingWav, setIsRecordingWav] = useState(false);
   const [activeFilesByCh, setActiveFilesByCh] = useState<Record<number, string>>({});
   const [bpm, setBpm] = useState(124);
@@ -359,6 +355,15 @@ export default function App() {
       return 'normal';
     } catch {
       return 'normal';
+    }
+  });
+  const [lcdCustomBg, setLcdCustomBg] = useState<string>(() => {
+    try {
+      const raw = localStorage.getItem(LCD_CUSTOM_BG_KEY);
+      if (raw && /^#[a-f\d]{6}$/i.test(raw)) return raw.toLowerCase();
+      return '#102033';
+    } catch {
+      return '#102033';
     }
   });
   const [licenseState, setLicenseState] = useState<LicenseState>(() => loadInitialLicense());
@@ -632,6 +637,14 @@ export default function App() {
       // ignore
     }
   }, [lcdContrast]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LCD_CUSTOM_BG_KEY, lcdCustomBg);
+    } catch {
+      // ignore
+    }
+  }, [lcdCustomBg]);
 
   // Debounced localStorage autosave (1200ms to prevent JSON serialization hitches during active fader drags)
   useEffect(() => {
@@ -2225,62 +2238,11 @@ export default function App() {
     showToast('Đã ngắt toàn bộ Soundcard Input & Output');
   }, [multiInputRoutes, multiOutputRoutes, pushPacketLog, showToast]);
 
-  const handleToggleBandSynth = useCallback(() => {
-    ensureAudio();
-    if (audioEngine.isBandSynthPlaying) {
-      audioEngine.stopBandSynth();
-      setIsBandSynthPlaying(false);
-    } else {
-      audioEngine.startBandSynth(bpm);
-      setIsBandSynthPlaying(true);
-      showToast('Đang phát Live Band Synth 32CH');
-    }
-  }, [ensureAudio, bpm, showToast]);
-
-  const handleStopBandSynth = useCallback(() => {
-    audioEngine.stopBandSynth();
-    setIsBandSynthPlaying(false);
-    audioEngine.stopTestSignal();
-    setPinkNoiseActive(false);
-    setTestSignalMode(null);
-  }, []);
-
-  const handleToggleTestSignal = useCallback(
-    (mode: TestSignalMode) => {
-      ensureAudio();
-      const res = audioEngine.toggleTestSignal(mode, selectedChId);
-      setTestSignalMode(res.mode);
-      setPinkNoiseActive(res.mode === 'pink');
-      const labels: Record<TestSignalMode, string> = {
-        pink: 'Pink Noise',
-        sine1k: 'Sine 1kHz (-18 dBFS)',
-        sweep: 'Log Sweep 20Hz–20kHz',
-      };
-      showToast(res.active ? `${labels[mode]} -> ${selectedChannel.code}` : `Đã tắt ${labels[mode]}`);
-    },
-    [ensureAudio, selectedChId, selectedChannel.code, showToast],
-  );
-
-  const handleTogglePinkNoise = useCallback(() => {
-    handleToggleTestSignal('pink');
-  }, [handleToggleTestSignal]);
-
-  const handleChangeTestSignalLevelDb = useCallback((db: number) => {
-    const clamped = Math.max(-72, Math.min(-3, Math.round(db)));
-    setTestSignalLevelDb(clamped);
-    audioEngine.setTestSignalLevelDb(clamped);
-  }, []);
-
   const handleResetConsole = useCallback(() => {
-    audioEngine.stopBandSynth();
-    audioEngine.stopTestSignal();
     for (const chId of Array.from(audioEngine.fileSources.keys())) {
       audioEngine.stopFileOnChannel(chId);
     }
     setActiveFilesByCh({});
-    setIsBandSynthPlaying(false);
-    setPinkNoiseActive(false);
-    setTestSignalMode(null);
     setAutoDucking(false);
     setAutoFbeActive(false);
     setChannels(createInitialChannels());
@@ -2674,10 +2636,7 @@ export default function App() {
         handleLoadScene(Number(e.key));
         return;
       }
-      if (e.code === 'Space') {
-        e.preventDefault();
-        handleToggleBandSynth();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && e.shiftKey) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && e.shiftKey) {
         e.preventDefault();
         handleRedoConsole();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -2703,7 +2662,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeModal, lcdExpanded, handleToggleBandSynth, handleSaveCurrentScene, handleLoadScene, handleToggleWavRecord, handleUndoConsole, handleRedoConsole, requireLicense, selectedChId, updateChannelWithLink]);
+  }, [activeModal, lcdExpanded, handleSaveCurrentScene, handleLoadScene, handleToggleWavRecord, handleUndoConsole, handleRedoConsole, requireLicense, selectedChId, updateChannelWithLink]);
 
   const handleUpdateMatrixBus = useCallback(
     (busId: MatrixBusId, updater: (bus: MatrixOutputBus) => Partial<MatrixOutputBus>) => {
@@ -2957,10 +2916,8 @@ export default function App() {
           masterChannel={masterChannel}
           globalParams={globalParams}
           talkbackActive={talkbackActive}
-          pinkNoiseActive={pinkNoiseActive}
           monoSumActive={monoSumActive}
           autoFbeActive={autoFbeActive}
-          isBandSynthPlaying={isBandSynthPlaying}
           uptimeText={uptimeText}
           activeEqBand={activeEqBand}
           usbConnected={hwState.usbConnected || usbAudioActive}
@@ -2990,9 +2947,6 @@ export default function App() {
             }))
           }
           onToggleTalkback={() => setTalkbackActive((v) => !v)}
-          onTogglePinkNoise={handleTogglePinkNoise}
-          onToggleBandSynth={handleToggleBandSynth}
-          onStopBandSynth={handleStopBandSynth}
           onToggleUsbMic={() => {
             if (usbAudioActive) {
               handleDisconnectAllSoundcards();
@@ -3082,8 +3036,10 @@ export default function App() {
           onToggleLcdExpanded={() => setLcdExpanded((v) => !v)}
           lcdTheme={lcdTheme}
           lcdContrast={lcdContrast}
+          lcdCustomBg={lcdCustomBg}
           onChangeLcdTheme={setLcdTheme}
           onChangeLcdContrast={setLcdContrast}
+          onChangeLcdCustomBg={setLcdCustomBg}
           registerTick={registerLcdTick}
           onSelectChannel={setSelectedChId}
           onSelectProQBand={setSelectedProQIdx}
@@ -3241,12 +3197,7 @@ export default function App() {
           }}
           onSetChannelInputSource={(chId, src) => {
             updateChannelWithLink(chId, () => ({ inputSource: src }));
-            if (src === 'PINK') {
-              ensureAudio();
-              const res = audioEngine.toggleTestSignal('pink', chId);
-              setTestSignalMode(res.mode);
-              setPinkNoiseActive(res.mode === 'pink');
-            } else if (src === 'MIC') {
+            if (src === 'MIC') {
               void routeDeviceStreamToChannel(selectedAudioDeviceId || undefined, 'LIVE MIC', chId);
             }
             const target = channels.find((c) => c.id === chId);
@@ -3459,8 +3410,7 @@ export default function App() {
           onTapTempo={handleTapTempo}
           onSetInputSource={(src) => {
             updateChannelWithLink(selectedChId, () => ({ inputSource: src }));
-            if (src === 'PINK') handleTogglePinkNoise();
-            else if (src === 'MIC') void routeDeviceStreamToChannel(selectedAudioDeviceId || undefined, 'LIVE MIC');
+            if (src === 'MIC') void routeDeviceStreamToChannel(selectedAudioDeviceId || undefined, 'LIVE MIC');
           }}
           onUploadAudioFile={(file) => {
             ensureAudio();
@@ -3537,8 +3487,6 @@ export default function App() {
           onUndoConsole={handleUndoConsole}
           onRedoConsole={handleRedoConsole}
           usbActiveLabel={usbActiveLabel}
-          pinkNoiseActive={pinkNoiseActive}
-          onTogglePinkNoise={handleTogglePinkNoise}
           onUpdateChannel={(chId, patch) => updateChannelWithLink(chId, () => patch)}
           onApplyVocalEqPreset={(chId, preset) => {
             if (!requireLicense('Auto FBE')) return;
@@ -3617,13 +3565,9 @@ export default function App() {
           onDisconnectAllSoundcards={handleDisconnectAllSoundcards}
           autoDucking={autoDucking}
           duckingActive={duckingActive}
-          testSignalMode={testSignalMode}
-          testSignalLevelDb={testSignalLevelDb}
           ecoCpuMode={ecoCpuMode}
           savedSceneSlots={savedSceneSlots}
           onToggleAutoDucking={handleToggleAutoDucking}
-          onToggleTestSignal={handleToggleTestSignal}
-          onChangeTestSignalLevelDb={handleChangeTestSignalLevelDb}
           onResetSelectedUnity={handleResetSelectedUnity}
           onApplyStripPreset={handleApplyStripPreset}
           onResetConsole={handleResetConsole}

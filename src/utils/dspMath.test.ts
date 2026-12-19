@@ -834,9 +834,25 @@ test('LCD_THEME_PRESETS exposes 6 distinct readability palettes and normalizes u
   assert.equal(LCD_THEME_PRESETS.find((t) => t.id === 'daylight')?.isLight, true);
   assert.equal(normalizeLcdThemeId('navy'), 'navy');
   assert.equal(normalizeLcdThemeId('daylight'), 'daylight');
+  assert.equal(normalizeLcdThemeId('custom'), 'custom');
   assert.equal(normalizeLcdThemeId('unknown-theme'), 'obsidian');
   assert.equal(normalizeLcdThemeId(null), 'obsidian');
 });
 
+import { computeLcdCustomPalette, normalizeHexColor } from './dspMath';
 
+test('computeLcdCustomPalette normalizes hex colors and picks readable contrast ink automatically', () => {
+  assert.equal(normalizeHexColor('#abc'), '#aabbcc');
+  assert.equal(normalizeHexColor('123456'), '#123456');
+  assert.equal(normalizeHexColor('invalid', '#102033'), '#102033');
 
+  const darkPal = computeLcdCustomPalette('#0b1628');
+  assert.equal(darkPal.isLight, false);
+  assert.equal(darkPal.ink, '#f8fafc');
+  assert.equal(darkPal.bg, '#0b1628');
+
+  const lightPal = computeLcdCustomPalette('#eef2f7');
+  assert.equal(lightPal.isLight, true);
+  assert.equal(lightPal.ink, '#0f172a');
+  assert.equal(lightPal.bg, '#eef2f7');
+});

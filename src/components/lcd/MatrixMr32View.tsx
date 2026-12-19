@@ -15,7 +15,6 @@ import {
   MatrixOutputBus,
   MatrixSourceBank,
   MixerChannel,
-  TestSignalMode,
 } from '../../types/mixer';
 import {
   delayMsToDistance,
@@ -35,7 +34,6 @@ interface MatrixMr32ViewProps {
   isRecordingWav: boolean;
   autoDucking: boolean;
   duckingActive: boolean;
-  testSignalMode: TestSignalMode | null;
   ecoCpuMode?: boolean;
   onUpdateMatrixBus: (
     busId: MatrixBusId,
@@ -59,7 +57,6 @@ interface MatrixMr32ViewProps {
   onToggleWavRecord: () => void;
   onTapTempo: () => void;
   onToggleAutoDucking: () => void;
-  onToggleTestSignal: (mode: TestSignalMode) => void;
   onResetSelectedUnity: () => void;
   onCopyChannel: () => void;
   onPasteChannel: () => void;
@@ -91,7 +88,6 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
   isRecordingWav,
   autoDucking,
   duckingActive,
-  testSignalMode,
   ecoCpuMode = false,
   onUpdateMatrixBus,
   onToggleMatrixLink,
@@ -108,7 +104,6 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
   onToggleWavRecord,
   onTapTempo,
   onToggleAutoDucking,
-  onToggleTestSignal,
   onResetSelectedUnity,
   onCopyChannel,
   onPasteChannel,
@@ -1238,28 +1233,6 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
               >
                 0dB UNITY
               </button>
-              <div className="inline-flex items-center gap-0.5 bg-[#05080f] border border-slate-800 rounded p-0.5">
-                <span className="text-[6.5px] font-mono-tech text-slate-400 px-1">OSC:</span>
-                {(
-                  [
-                    ['pink', 'PINK'],
-                    ['sine1k', '1kHz'],
-                    ['sweep', 'SWEEP'],
-                  ] as [TestSignalMode, string][]
-                ).map(([m, lbl]) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => onToggleTestSignal(m)}
-                    aria-pressed={testSignalMode === m}
-                    className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-mono-tech font-extrabold ${
-                      testSignalMode === m ? 'active-orange' : 'text-amber-200'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
               <button type="button" onClick={onCopyChannel} className="hw-btn px-1.5 py-1 rounded text-[7.5px]">
                 COPY
               </button>

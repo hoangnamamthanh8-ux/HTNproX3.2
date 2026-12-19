@@ -20,7 +20,6 @@ import {
   MixerChannel,
   OutputBusTarget,
   ProQBand,
-  TestSignalMode,
   WinAudioProfile,
   WinSoundcardMode,
   XtecState,
@@ -221,12 +220,6 @@ export class MixerAudioEngine {
   outputSinks = new Map<string, { bus: OutputBusTarget; dest: MediaStreamAudioDestinationNode; audioEl: HTMLAudioElement; gainNode: GainNode }>();
   fileSources = new Map<number, AudioBufferSourceNode>();
   activeFileNames = new Map<number, string>();
-  pinkNoiseNode: AudioBufferSourceNode | null = null;
-  testSignalNode: AudioBufferSourceNode | OscillatorNode | null = null;
-  testSignalGain: GainNode | null = null;
-  testSignalMode: TestSignalMode | null = null;
-  testSignalLevelDb = -24;
-  private testSweepTimer: ReturnType<typeof setInterval> | null = null;
   loopbackStream: MediaStream | null = null;
   usbAudioStream: MediaStream | null = null;
   usbAudioSourceNode: MediaStreamAudioSourceNode | null = null;
@@ -237,23 +230,17 @@ export class MixerAudioEngine {
   defaultDestinationMuted = false;
   private duckIdleResetDone = true;
 
-  isBandSynthPlaying = false;
   isRecordingWav = false;
-  private bandTimer: ReturnType<typeof setInterval> | null = null;
   private wavProcessor: ScriptProcessorNode | null = null;
   private recordedLeft: Float32Array[] = [];
   private recordedRight: Float32Array[] = [];
-  private synthStep = 0;
 
   get isAudioRunning(): boolean {
     return Boolean(
-      this.isBandSynthPlaying ||
-        this.micStreams.size > 0 ||
+      this.micStreams.size > 0 ||
         this.fileSources.size > 0 ||
         this.loopbackStream ||
-        this.usbAudioStream ||
-        this.pinkNoiseNode ||
-        this.testSignalNode,
+        this.usbAudioStream,
     );
   }
 
@@ -2376,299 +2363,30 @@ export class MixerAudioEngine {
     };
   }
 
-  startBandSynth(bpm: number) {
-    if (!this.ctx) return;
-    this.isBandSynthPlaying = true;
-    const stepMs = (60 / bpm / 4) * 1000;
-    if (this.bandTimer) clearInterval(this.bandTimer);
-    this.bandTimer = setInterval(() => {
-      if (!this.isBandSynthPlaying || !this.ctx) return;
-      const t = this.ctx.currentTime;
-      const step = this.synthStep;
-      const c1 = this.chains.get(1);
-      const c2 = this.chains.get(2);
-      const c3 = this.chains.get(3);
-      const c5 = this.chains.get(5);
-      const c6 = this.chains.get(6);
-      const c7 = this.chains.get(7);
-      const c8 = this.chains.get(8);
-      if (step % 4 === 0 && c1) this.synthKick(t, c1.inputGain);
-      if (step % 8 === 4 && c2) this.synthSnare(t, c2.inputGain);
-      if (step % 2 === 1 && c3) this.synthHat(t, c3.inputGain);
-      if ([0, 2, 3, 6, 8, 10, 14].includes(step % 16) && c5) {
-        const notes = [55, 55, 65.41, 73.42, 55, 82.41, 65.41];
-        this.synthBass(t, notes[step % notes.length], c5.inputGain);
-      }
-      if ([2, 6, 10, 14].includes(step % 16) && c6) {
-        const chordRoots = [220, 261.63, 293.66, 329.63];
-        this.synthGuitar(t, chordRoots[Math.floor(step / 4) % chordRoots.length], c6.inputGain);
-      }
-      if (step % 8 === 0 && c7) {
-        const padRoots = [220, 196, 174.61, 164.81];
-        this.synthKeys(t, padRoots[Math.floor(step / 8) % padRoots.length], c7.inputGain);
-      }
-      if (step % 4 === 0 && c8) {
-        const leadNotes = [220, 261.63, 329.63, 392.0];
-        this.synthLead(t, leadNotes[(step / 4) % leadNotes.length], c8.inputGain);
-      }
-      this.synthStep++;
-    }, stepMs);
-  }
+  /**
+   * Copies real Web Audio time-domain samples for a channel, monitor, IEM, matrix bus, or master L/R.
+   * Returns true if a live analyser was found and written into `outBuf`.
+   */
+  readNodeWaveform(
+    kind: 'ch_pre' | 'ch_post' | 'mon1' | 'mon2' | 'iem1' | 'master_l' | 'master_r' | 'master' | 'matrix',
+    id: number,
+    outBuf: Float32Array<ArrayBuffer>,
+  ): boolean {
+    if (!this.isAudioRunning) return false;
+    let analyser: AnalyserNode | null = null;
+    if (kind === 'ch_pre') analyser = this.chains.get(id)?.preAnalyser ?? null;
+    else if (kind === 'ch_post') analyser = this.chains.get(id)?.analyser ?? null;
+    else if (kind === 'mon1') analyser = this.mon1Analyser;
+    else if (kind === 'mon2') analyser = this.mon2Analyser;
+    else if (kind === 'iem1') analyser = this.iem1Analyser;
+    else if (kind === 'master_l') analyser = this.masterAnalyserL ?? this.masterAnalyser;
+    else if (kind === 'master_r') analyser = this.masterAnalyserR ?? this.masterAnalyser;
+    else if (kind === 'master') analyser = this.masterAnalyser;
+    else if (kind === 'matrix') analyser = this.matrixChains.get(id as MatrixBusId)?.analyser ?? null;
 
-  stopBandSynth() {
-    this.isBandSynthPlaying = false;
-    if (this.bandTimer) {
-      clearInterval(this.bandTimer);
-      this.bandTimer = null;
-    }
-  }
-
-  private synthKick(t: number, dest: AudioNode) {
-    if (!this.ctx) return;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(140, t);
-    osc.frequency.exponentialRampToValueAtTime(42, t + 0.13);
-    g.gain.setValueAtTime(0.85, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
-    osc.connect(g);
-    g.connect(dest);
-    osc.start(t);
-    osc.stop(t + 0.29);
-  }
-
-  private synthSnare(t: number, dest: AudioNode) {
-    if (!this.ctx) return;
-    const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * 0.14), this.ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    const hp = this.ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.value = 900;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.45, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-    src.connect(hp);
-    hp.connect(g);
-    g.connect(dest);
-    src.start(t);
-  }
-
-  private synthHat(t: number, dest: AudioNode) {
-    if (!this.ctx) return;
-    const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * 0.045), this.ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    const hp = this.ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.value = 6500;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.18, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
-    src.connect(hp);
-    hp.connect(g);
-    g.connect(dest);
-    src.start(t);
-  }
-
-  private synthBass(t: number, freq: number, dest: AudioNode) {
-    if (!this.ctx) return;
-    const osc = this.ctx.createOscillator();
-    const lp = this.ctx.createBiquadFilter();
-    const g = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(freq, t);
-    lp.type = 'lowpass';
-    lp.frequency.value = 340;
-    g.gain.setValueAtTime(0.42, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
-    osc.connect(lp);
-    lp.connect(g);
-    g.connect(dest);
-    osc.start(t);
-    osc.stop(t + 0.23);
-  }
-
-  private synthGuitar(t: number, freq: number, dest: AudioNode) {
-    if (!this.ctx) return;
-    const osc = this.ctx.createOscillator();
-    const bp = this.ctx.createBiquadFilter();
-    const g = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq * 1.5, t);
-    bp.type = 'bandpass';
-    bp.frequency.value = 1450;
-    bp.Q.value = 1.1;
-    g.gain.setValueAtTime(0.22, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-    osc.connect(bp);
-    bp.connect(g);
-    g.connect(dest);
-    osc.start(t);
-    osc.stop(t + 0.15);
-  }
-
-  private synthKeys(t: number, rootFreq: number, dest: AudioNode) {
-    if (!this.ctx) return;
-    [1, 1.25].forEach((ratio) => {
-      if (!this.ctx) return;
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(rootFreq * ratio, t);
-      g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.11, t + 0.04);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.62);
-      osc.connect(g);
-      g.connect(dest);
-      osc.start(t);
-      osc.stop(t + 0.64);
-    });
-  }
-
-  private synthLead(t: number, freq: number, dest: AudioNode) {
-    if (!this.ctx) return;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, t);
-    g.gain.setValueAtTime(0.24, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
-    osc.connect(g);
-    g.connect(dest);
-    osc.start(t);
-    osc.stop(t + 0.35);
-  }
-
-  stopTestSignal() {
-    if (this.testSweepTimer) {
-      clearInterval(this.testSweepTimer);
-      this.testSweepTimer = null;
-    }
-    if (this.pinkNoiseNode) {
-      try {
-        this.pinkNoiseNode.stop();
-        this.pinkNoiseNode.disconnect();
-      } catch {
-        // ignore
-      }
-      this.pinkNoiseNode = null;
-    }
-    if (this.testSignalNode) {
-      try {
-        this.testSignalNode.stop();
-        this.testSignalNode.disconnect();
-      } catch {
-        // ignore
-      }
-      this.testSignalNode = null;
-    }
-    if (this.testSignalGain) {
-      try {
-        this.testSignalGain.disconnect();
-      } catch {
-        // ignore
-      }
-      this.testSignalGain = null;
-    }
-    this.testSignalMode = null;
-  }
-
-  private computeTestSignalGain(mode: TestSignalMode | null, db: number): number {
-    const clampedDb = Math.max(-72, Math.min(-3, db));
-    const baseLin = Math.pow(10, clampedDb / 20);
-    return mode === 'pink' ? baseLin * 0.65 : baseLin;
-  }
-
-  setTestSignalLevelDb(db: number) {
-    this.testSignalLevelDb = Math.max(-72, Math.min(-3, db));
-    if (this.ctx && this.testSignalGain) {
-      const lin = this.computeTestSignalGain(this.testSignalMode, this.testSignalLevelDb);
-      this.testSignalGain.gain.setTargetAtTime(lin, this.ctx.currentTime, 0.02);
-    }
-  }
-
-  toggleTestSignal(
-    mode: TestSignalMode,
-    selectedChId: number,
-  ): { active: boolean; mode: TestSignalMode | null } {
-    if (!this.ctx) return { active: false, mode: null };
-    if (this.testSignalMode === mode) {
-      this.stopTestSignal();
-      return { active: false, mode: null };
-    }
-    this.stopTestSignal();
-
-    const chain = this.chains.get(selectedChId);
-    const dest = chain ? chain.inputGain : this.masterBusGain!;
-
-    if (mode === 'pink') {
-      const bufSize = this.ctx.sampleRate * 2;
-      const buf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
-      const out = buf.getChannelData(0);
-      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-      for (let i = 0; i < bufSize; i++) {
-        const white = Math.random() * 2 - 1;
-        b0 = 0.99886 * b0 + white * 0.0555179;
-        b1 = 0.99332 * b1 + white * 0.0750759;
-        b2 = 0.969 * b2 + white * 0.153852;
-        b3 = 0.8665 * b3 + white * 0.3104856;
-        b4 = 0.55 * b4 + white * 0.5329522;
-        b5 = -0.7616 * b5 - white * 0.016898;
-        out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.16;
-        b6 = white * 0.115926;
-      }
-      const src = this.ctx.createBufferSource();
-      const g = this.ctx.createGain();
-      g.gain.value = this.computeTestSignalGain('pink', this.testSignalLevelDb);
-      src.buffer = buf;
-      src.loop = true;
-      src.connect(g);
-      g.connect(dest);
-      src.start();
-      this.pinkNoiseNode = src;
-      this.testSignalNode = src;
-      this.testSignalGain = g;
-      this.testSignalMode = 'pink';
-      return { active: true, mode: 'pink' };
-    }
-
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'sine';
-    g.gain.value = this.computeTestSignalGain(mode, this.testSignalLevelDb);
-    osc.connect(g);
-    g.connect(dest);
-
-    if (mode === 'sine1k') {
-      osc.frequency.value = 1000;
-      osc.start();
-    } else {
-      const scheduleSweep = () => {
-        if (!this.ctx) return;
-        const t0 = this.ctx.currentTime;
-        osc.frequency.cancelScheduledValues(t0);
-        osc.frequency.setValueAtTime(20, t0);
-        osc.frequency.exponentialRampToValueAtTime(20000, t0 + 4.0);
-      };
-      scheduleSweep();
-      osc.start();
-      this.testSweepTimer = setInterval(scheduleSweep, 4050);
-    }
-
-    this.testSignalNode = osc;
-    this.testSignalGain = g;
-    this.testSignalMode = mode;
-    return { active: true, mode };
-  }
-
-  togglePinkNoise(selectedChId: number): boolean {
-    return this.toggleTestSignal('pink', selectedChId).active;
+    if (!analyser) return false;
+    analyser.getFloatTimeDomainData(outBuf);
+    return true;
   }
 
   async decodeAndPlayFile(chId: number, arrayBuf: ArrayBuffer, fileName?: string): Promise<boolean> {

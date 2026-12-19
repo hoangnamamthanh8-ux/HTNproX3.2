@@ -28,7 +28,7 @@ export type LcdPageId =
 
 export type SetupSubTab = 'connect' | 'channels' | 'scenes';
 
-export type LcdThemeId = 'obsidian' | 'navy' | 'slate' | 'amber' | 'emerald' | 'daylight';
+export type LcdThemeId = 'obsidian' | 'navy' | 'slate' | 'amber' | 'emerald' | 'daylight' | 'custom';
 export type LcdContrastLevel = 'normal' | 'high' | 'bright';
 
 export interface LcdThemePreset {
@@ -234,7 +234,6 @@ export type FxRouteMode = 'SEND_RETURN' | 'INSERT_CH' | 'BUS_GROUP' | 'PARALLEL'
 export type OutputBusTarget = 'MAIN_LR' | 'MON1' | 'MON2' | 'IEM1' | 'MTX1';
 export type WinSoundcardMode = 'MONO' | 'STEREO_SPLIT' | 'MULTI_CH';
 export type WinAudioProfile = 'WASAPI_48K' | 'WASAPI_44K' | 'LOW_LATENCY';
-export type TestSignalMode = 'pink' | 'sine1k' | 'sweep';
 export type ChannelStripPresetId =
   | 'vocal_male'
   | 'vocal_female'

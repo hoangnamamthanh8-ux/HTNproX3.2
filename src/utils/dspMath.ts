@@ -2518,7 +2518,85 @@ export function computeChannelPreampLinearGain(
   return Math.pow(10, db / 20) * phaseSign;
 }
 
+export function normalizeHexColor(raw: string | null | undefined, fallback = '#102033'): string {
+  const cleaned = String(raw || '').trim();
+  const shortMatch = /^#?([a-f\d])([a-f\d])([a-f\d])$/i.exec(cleaned);
+  if (shortMatch) {
+    return `#${shortMatch[1]}${shortMatch[1]}${shortMatch[2]}${shortMatch[2]}${shortMatch[3]}${shortMatch[3]}`.toLowerCase();
+  }
+  const fullMatch = /^#?([a-f\d]{6})$/i.exec(cleaned);
+  if (fullMatch) {
+    return `#${fullMatch[1].toLowerCase()}`;
+  }
+  return fallback.toLowerCase();
+}
 
+function mixHex(hexA: string, hexB: string, ratioB: number): string {
+  const a = normalizeHexColor(hexA, '#000000');
+  const b = normalizeHexColor(hexB, '#ffffff');
+  const t = Math.max(0, Math.min(1, ratioB));
+  const ar = parseInt(a.slice(1, 3), 16);
+  const ag = parseInt(a.slice(3, 5), 16);
+  const ab = parseInt(a.slice(5, 7), 16);
+  const br = parseInt(b.slice(1, 3), 16);
+  const bg = parseInt(b.slice(3, 5), 16);
+  const bb = parseInt(b.slice(5, 7), 16);
+  const r = Math.round(ar + (br - ar) * t);
+  const g = Math.round(ag + (bg - ag) * t);
+  const bl = Math.round(ab + (bb - ab) * t);
+  return `#${[r, g, bl].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
 
+export interface LcdCustomPalette {
+  bg: string;
+  surface: string;
+  panel: string;
+  subBg: string;
+  border: string;
+  ink: string;
+  muted: string;
+  accent: string;
+  btnBg: string;
+  btnBorder: string;
+  btnText: string;
+  isLight: boolean;
+}
 
-
+/**
+ * Generates high-readability LCD CSS palette tokens for any user-chosen custom background color.
+ */
+export function computeLcdCustomPalette(rawBgHex: string): LcdCustomPalette {
+  const bg = normalizeHexColor(rawBgHex, '#102033');
+  const ink = getContrastInkForHex(bg);
+  const isLight = ink === '#06090f';
+  if (isLight) {
+    return {
+      bg,
+      surface: mixHex(bg, '#ffffff', 0.58),
+      panel: mixHex(bg, '#ffffff', 0.45),
+      subBg: mixHex(bg, '#0f172a', 0.06),
+      border: mixHex(bg, '#334155', 0.42),
+      ink: '#0f172a',
+      muted: '#334155',
+      accent: '#0369a1',
+      btnBg: mixHex(bg, '#ffffff', 0.65),
+      btnBorder: mixHex(bg, '#475569', 0.45),
+      btnText: '#0f172a',
+      isLight: true,
+    };
+  }
+  return {
+    bg,
+    surface: mixHex(bg, '#ffffff', 0.08),
+    panel: mixHex(bg, '#ffffff', 0.05),
+    subBg: shadeHexColor(bg, 0.78),
+    border: mixHex(bg, '#94a3b8', 0.3),
+    ink: '#f8fafc',
+    muted: '#cbd5e1',
+    accent: '#38bdf8',
+    btnBg: mixHex(bg, '#ffffff', 0.12),
+    btnBorder: mixHex(bg, '#94a3b8', 0.34),
+    btnText: '#f1f5f9',
+    isLight: false,
+  };
+}

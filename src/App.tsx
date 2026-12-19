@@ -106,6 +106,7 @@ import {
   hydrateMatrixMr32State,
   isConnectedHardwareSoundcard,
   normalizeSceneName,
+  parseAutoFxEchoParams,
   parseInOutPatchState,
   parseOscParamUpdate,
   sanitizeDisplayPrefs,
@@ -240,6 +241,7 @@ function hydrateFxRackState(saved?: Partial<FxRackState>): FxRackState {
       7: hydrateSlot(7),
       8: hydrateSlot(8),
     },
+    customAutoFxModes: saved.customAutoFxModes ? { ...saved.customAutoFxModes } : undefined,
   };
 }
 
@@ -3531,6 +3533,82 @@ export default function App() {
           onOpenEqRtaForChannel={(chId) => {
             setSelectedChId(chId);
             setActiveLcdPage('ROUTING');
+          }}
+          onEnsureAudio={() => {
+            ensureAudio();
+          }}
+          onApplyRoomFxAndEq={({ modeId, modePreset, saveEqChId, eq15Gains, suggestedHpfHz, summary }) => {
+            ensureAudio();
+            recordUndoSnapshot();
+            setFxRackState((prev) => {
+              const parsedEcho = parseAutoFxEchoParams(modePreset);
+              const nextRev = prev.slots[1];
+              const nextDly = prev.slots[3];
+              return {
+                ...prev,
+                customAutoFxModes: {
+                  ...(prev.customAutoFxModes || {}),
+                  [modeId]: modePreset,
+                },
+                slots: {
+                  ...prev.slots,
+                  1: {
+                    ...nextRev,
+                    power: true,
+                    presetModeId: modeId,
+                    p1: modePreset.p1,
+                    p2: modePreset.p2,
+                    p3: modePreset.p3,
+                    pluginParams: {
+                      ...(nextRev.pluginParams || {}),
+                      decay: Number(modePreset.reverbTimeSec.toFixed(2)),
+                      preDelay: modePreset.reverbPreDelayMs,
+                      mix: modePreset.reverbPct,
+                    },
+                    title: `MODE ${modeId}: ${modePreset.name.toUpperCase()} • FX1`,
+                    sub: modePreset.desc,
+                  },
+                  3: {
+                    ...nextDly,
+                    power: true,
+                    presetModeId: modeId,
+                    p1: Math.round(Math.min(100, (parsedEcho.delayMs / 500) * 100)),
+                    p2: parsedEcho.repeatPct,
+                    p3: Math.round(((parsedEcho.lpfHz - 1500) / 18500) * 100),
+                    echo: parsedEcho,
+                    title: `MODE ${modeId}: ${modePreset.name.toUpperCase()} • FX3`,
+                    sub: modePreset.desc,
+                  },
+                },
+              };
+            });
+            setChannels((prev) =>
+              prev.map((c) =>
+                c.id === saveEqChId
+                  ? {
+                      ...c,
+                      eqOn: true,
+                      eq15Gains: [...eq15Gains],
+                      hpfOn: true,
+                      hpfFreq: suggestedHpfHz,
+                    }
+                  : c,
+              ),
+            );
+            setLastFbeEvent(summary);
+            showToast(summary);
+          }}
+          onResetCapturedMode={(modeId) => {
+            setFxRackState((prev) => {
+              if (!prev.customAutoFxModes?.[modeId]) return prev;
+              const nextModes = { ...prev.customAutoFxModes };
+              delete nextModes[modeId];
+              return {
+                ...prev,
+                customAutoFxModes: Object.keys(nextModes).length > 0 ? nextModes : undefined,
+              };
+            });
+            showToast(`Đã khôi phục thông số gốc cho Mode ${modeId}`);
           }}
           onScanUsbDevices={() => void scanAudioDevices()}
           onUnlockAndScanDevices={() => void unlockAndScanDevices()}

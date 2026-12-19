@@ -1,7 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CH_15_EQ_FREQS } from '../../data/consolePresets';
-import { MixerChannel } from '../../types/mixer';
+import { AUTO_FX_9_MODES, CH_15_EQ_FREQS } from '../../data/consolePresets';
 import {
+  AutoFxModePreset,
+  MixerChannel,
+  RoomCaptureFrame,
+  RoomFxCaptureResult,
+} from '../../types/mixer';
+import {
+  analyzeRoomFxCapture,
+  buildCapturedAutoFxMode,
   computeLogRtaSpectrum,
   evalIso226ThresholdDb,
   findLogRtaPeak,
@@ -38,6 +45,17 @@ interface AutoFbeViewProps {
   onOpenEqRtaForChannel?: (chId: number) => void;
   onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
   onApplyVocalEqPreset?: (chId: number, preset: 'clean' | 'warm' | 'bright' | 'antimud') => void;
+  fxModes?: AutoFxModePreset[];
+  onApplyRoomFxAndEq?: (payload: {
+    modeId: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+    modePreset: AutoFxModePreset;
+    saveEqChId: number;
+    eq15Gains: number[];
+    suggestedHpfHz: number;
+    summary: string;
+  }) => void;
+  onOpenEffects?: () => void;
+  onEnsureAudio?: () => void;
   autoDucking?: boolean;
   duckingActive?: boolean;
   onToggleAutoDucking?: () => void;
@@ -74,6 +92,10 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
   onOpenEqRtaForChannel,
   onUpdateChannel,
   onApplyVocalEqPreset,
+  fxModes,
+  onApplyRoomFxAndEq,
+  onOpenEffects,
+  onEnsureAudio,
   autoDucking,
   duckingActive,
   onToggleAutoDucking,
@@ -85,6 +107,25 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
   const [showIso226, setShowIso226] = useState<boolean>(false);
   const [feedbackAlert, setFeedbackAlert] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState<boolean>(false);
+
+  // Room Mic FX (Reverb + Echo) & EQ Capture Analyzer state
+  const availableModes = fxModes && fxModes.length === 9 ? fxModes : AUTO_FX_9_MODES;
+  const [captureChId, setCaptureChId] = useState<number>(ch.kind === 'input' ? ch.id : 1);
+  const [targetModeId, setTargetModeId] = useState<1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9>(1);
+  const [saveEqChId, setSaveEqChId] = useState<number>(ch.kind === 'input' ? ch.id : 1);
+  const [captureDurationSec, setCaptureDurationSec] = useState<3 | 5 | 8>(5);
+  const [autoApplyCapture, setAutoApplyCapture] = useState<boolean>(true);
+  const [isCapturingRoom, setIsCapturingRoom] = useState<boolean>(false);
+  const [captureElapsedSec, setCaptureElapsedSec] = useState<number>(0);
+  const [captureLiveDb, setCaptureLiveDb] = useState<number>(-96);
+  const [capturePeakDb, setCapturePeakDb] = useState<number>(-96);
+  const [roomResult, setRoomResult] = useState<RoomFxCaptureResult | null>(null);
+  const [appliedInfo, setAppliedInfo] = useState<string | null>(null);
+
+  const captureTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const captureFramesRef = useRef<RoomCaptureFrame[]>([]);
+  const captureStartMsRef = useRef<number>(0);
+  const capturePeakRef = useRef<number>(-96);
 
   const scanMode = fbeScanMode ?? localScanMode;
   const subTab = fbeSubTab ?? localSubTab;
@@ -111,7 +152,104 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
     (c) => (c.kind === 'input' || c.kind === 'fx') && (c.fbeActive || c.vocalAssistActive),
   );
   const selectableChannels = channels.filter((c) => c.kind === 'input' || c.kind === 'fx');
+  const inputOnlyChannels = channels.filter((c) => c.kind === 'input');
   const totalNotchCount = channels.reduce((sum, c) => sum + (c.fbeNotches?.length || 0), 0);
+
+  const applyAnalyzedRoomResult = (res: RoomFxCaptureResult) => {
+    if (!res.valid) return;
+    const baseMode = availableModes.find((m) => m.id === targetModeId) || availableModes[0];
+    const modePreset = buildCapturedAutoFxMode(baseMode, res);
+    const saveCh = inputOnlyChannels.find((c) => c.id === saveEqChId);
+    const saveLabel = saveCh ? `${saveCh.code} ${saveCh.name}` : `CH${String(saveEqChId).padStart(2, '0')}`;
+    const summary = `Đã nạp Mode ${targetModeId} (${modePreset.name}): Echo ${res.echoDetected ? `${res.echoDelayMs}ms/${res.echoRepeatPct}%` : 'nhẹ'} · Reverb ${res.reverbTimeSec.toFixed(2)}s/${res.reverbPreDelayMs}ms · Lưu EQ ${saveLabel}`;
+    if (onApplyRoomFxAndEq) {
+      onApplyRoomFxAndEq({
+        modeId: targetModeId,
+        modePreset,
+        saveEqChId,
+        eq15Gains: res.eq15Gains,
+        suggestedHpfHz: res.suggestedHpfHz,
+        summary,
+      });
+    } else if (onUpdateChannel) {
+      onUpdateChannel(saveEqChId, {
+        eqOn: true,
+        eq15Gains: res.eq15Gains,
+        hpfOn: true,
+        hpfFreq: res.suggestedHpfHz,
+      });
+    }
+    setAppliedInfo(`Đã nạp M${targetModeId} & lưu EQ ${saveLabel} (${res.capturedAt})`);
+  };
+
+  const stopAndAnalyzeRoomCapture = () => {
+    if (captureTimerRef.current) {
+      clearInterval(captureTimerRef.current);
+      captureTimerRef.current = null;
+    }
+    setIsCapturingRoom(false);
+    const baseMode = availableModes.find((m) => m.id === targetModeId) || availableModes[0];
+    const frames = captureFramesRef.current;
+    const analyzed = analyzeRoomFxCapture(frames, baseMode, {
+      captureChId,
+      targetModeId,
+      saveEqChId,
+    });
+    setRoomResult(analyzed);
+    if (analyzed.valid && autoApplyCapture) {
+      applyAnalyzedRoomResult(analyzed);
+    } else if (!analyzed.valid) {
+      setAppliedInfo(null);
+    }
+  };
+
+  const startRoomCapture = () => {
+    if (onEnsureAudio) onEnsureAudio();
+    if (captureTimerRef.current) {
+      clearInterval(captureTimerRef.current);
+      captureTimerRef.current = null;
+    }
+    captureFramesRef.current = [];
+    capturePeakRef.current = -96;
+    captureStartMsRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    setCaptureElapsedSec(0);
+    setCapturePeakDb(-96);
+    setAppliedInfo(null);
+    setIsCapturingRoom(true);
+
+    captureTimerRef.current = setInterval(() => {
+      const frame = audioEngine.sampleChannelRoomFrame(captureChId, CH_15_EQ_FREQS);
+      captureFramesRef.current.push(frame);
+      if (frame.peakDb > capturePeakRef.current) {
+        capturePeakRef.current = frame.peakDb;
+        setCapturePeakDb(Math.round(frame.peakDb));
+      }
+      setCaptureLiveDb(Math.round(frame.rmsDb));
+      const elapsed = (frame.timeMs - captureStartMsRef.current) / 1000;
+      setCaptureElapsedSec(Math.min(captureDurationSec, Number(elapsed.toFixed(1))));
+      if (elapsed >= captureDurationSec) {
+        stopAndAnalyzeRoomCapture();
+      }
+    }, 40);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (captureTimerRef.current) {
+        clearInterval(captureTimerRef.current);
+        captureTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Poll live dB meter of selected Capture CH when Vocal tab is open and idle
+  useEffect(() => {
+    if (subTab !== 'vocal' || isCapturingRoom) return;
+    const id = setInterval(() => {
+      setCaptureLiveDb(Math.round(audioEngine.getChannelSignalDb(captureChId)));
+    }, 180);
+    return () => clearInterval(id);
+  }, [subTab, captureChId, isCapturingRoom]);
 
   const cvsRef = useRef<HTMLCanvasElement | null>(null);
   const inputMeterRef = useRef<HTMLDivElement | null>(null);
@@ -767,11 +905,223 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
         )}
       </div>
 
+      {/* Room Mic Reverb / Echo Capture -> 9 FX Modes & Save EQ Panel (Vocal Tab) */}
+      {subTab === 'vocal' && inputOnlyChannels.length > 0 && (
+        <div
+          data-testid="room-fx-capture-panel"
+          className="bg-[#0d141d] border border-cyan-500/45 rounded p-1.5 flex flex-col gap-1 shrink-0"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="px-1.5 py-0.5 rounded bg-cyan-600/90 text-white text-[7px] font-extrabold uppercase tracking-wide">
+                Thu Phòng → FX &amp; EQ
+              </span>
+              <label className="flex items-center gap-1 text-[7px] text-slate-300">
+                <span className="font-bold text-cyan-300">Mic thu:</span>
+                <select
+                  aria-label="Chọn kênh Micro thu âm phòng"
+                  value={captureChId}
+                  disabled={isCapturingRoom}
+                  onChange={(e) => setCaptureChId(Number(e.target.value))}
+                  className="bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-mono-tech font-bold text-amber-300"
+                >
+                  {inputOnlyChannels.map((ic) => (
+                    <option key={ic.id} value={ic.id}>
+                      {ic.code} {ic.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <span
+                className={`px-1 py-0.5 rounded font-mono-tech text-[6.5px] font-bold border ${
+                  captureLiveDb > -48
+                    ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-300'
+                    : 'bg-slate-950 border-slate-700 text-slate-400'
+                }`}
+                title="Mức tín hiệu đầu vào thực tế của kênh Micro thu phòng"
+              >
+                {captureLiveDb <= -90 ? '— dB' : `${captureLiveDb} dB`}
+              </span>
+
+              <label className="flex items-center gap-1 text-[7px] text-slate-300">
+                <span className="font-bold text-orange-300">Nạp FX:</span>
+                <select
+                  aria-label="Chọn 1 trong 9 Mode Effects đích"
+                  value={targetModeId}
+                  onChange={(e) =>
+                    setTargetModeId(Number(e.target.value) as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9)
+                  }
+                  className="bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-mono-tech font-bold text-orange-300 max-w-[140px]"
+                >
+                  {availableModes.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      M{m.id}: {m.name}
+                      {m.roomCaptured ? ' ★' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex items-center gap-1 text-[7px] text-slate-300">
+                <span className="font-bold text-emerald-300">Lưu EQ:</span>
+                <select
+                  aria-label="Chọn kênh lưu thông số EQ"
+                  value={saveEqChId}
+                  onChange={(e) => setSaveEqChId(Number(e.target.value))}
+                  className="bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-mono-tech font-bold text-emerald-300"
+                >
+                  {inputOnlyChannels.map((ic) => (
+                    <option key={ic.id} value={ic.id}>
+                      {ic.code} {ic.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0 flex-wrap">
+              <div className="inline-flex bg-slate-950 border border-slate-700 rounded p-0.5 gap-0.5">
+                {([3, 5, 8] as const).map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    disabled={isCapturingRoom}
+                    onClick={() => setCaptureDurationSec(sec)}
+                    className={`px-1 py-0 rounded text-[6.5px] font-mono-tech font-extrabold ${
+                      captureDurationSec === sec
+                        ? 'bg-cyan-500 text-black'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {sec}s
+                  </button>
+                ))}
+              </div>
+              <label className="inline-flex items-center gap-0.5 text-[6.5px] text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoApplyCapture}
+                  onChange={(e) => setAutoApplyCapture(e.target.checked)}
+                  className="accent-cyan-400 w-2.5 h-2.5"
+                />
+                <span>Tự nạp</span>
+              </label>
+              <button
+                type="button"
+                onClick={isCapturingRoom ? stopAndAnalyzeRoomCapture : startRoomCapture}
+                className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold whitespace-nowrap ${
+                  isCapturingRoom ? 'active-red' : 'active-green'
+                }`}
+              >
+                {isCapturingRoom
+                  ? `⏹ Dừng & Phân tích (${captureElapsedSec.toFixed(1)}s)`
+                  : `🎙 Thu & Phân tích (${captureDurationSec}s)`}
+              </button>
+            </div>
+          </div>
+
+          {isCapturingRoom && (
+            <div className="flex items-center gap-2 text-[6.8px] font-mono-tech text-cyan-200">
+              <div className="flex-1 h-1.5 bg-slate-950 rounded-full overflow-hidden border border-cyan-500/40">
+                <div
+                  className="h-full bg-gradient-to-r from-cyan-400 via-emerald-400 to-amber-300 transition-[width] duration-75"
+                  style={{
+                    width: `${Math.min(100, (captureElapsedSec / captureDurationSec) * 100)}%`,
+                  }}
+                />
+              </div>
+              <span className="shrink-0">
+                Đang nghe CH{String(captureChId).padStart(2, '0')} · Peak {capturePeakDb <= -90 ? '—' : `${capturePeakDb}dB`}
+              </span>
+            </div>
+          )}
+
+          {roomResult && (
+            <div
+              className={`rounded border px-1.5 py-1 flex flex-wrap items-center justify-between gap-1.5 text-[6.8px] ${
+                roomResult.valid
+                  ? 'bg-[#08121a] border-cyan-500/40 text-slate-200'
+                  : 'bg-[#1c1013] border-rose-500/50 text-rose-200'
+              }`}
+            >
+              {!roomResult.valid ? (
+                <span className="font-semibold">{roomResult.reason}</span>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono-tech">
+                    <span className="px-1 py-0.2 rounded bg-orange-500/15 border border-orange-400/40 text-orange-200">
+                      Echo:{' '}
+                      {roomResult.echoDetected
+                        ? `${roomResult.echoDelayMs}ms · Rep ${roomResult.echoRepeatPct}% · Lvl ${roomResult.echoLevelPct}%`
+                        : `Nhẹ (${roomResult.echoLevelPct}%)`}
+                    </span>
+                    <span className="px-1 py-0.2 rounded bg-purple-500/15 border border-purple-400/40 text-purple-200">
+                      Reverb: {roomResult.reverbTimeSec.toFixed(2)}s · Pre {roomResult.reverbPreDelayMs}ms · Lvl{' '}
+                      {roomResult.reverbLevelPct}% · LPF {(roomResult.reverbLpfHz / 1000).toFixed(1)}k
+                    </span>
+                    <span className="px-1 py-0.2 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-200">
+                      HPF {roomResult.suggestedHpfHz}Hz
+                    </span>
+                    {/* Mini 15-band EQ preview */}
+                    <div
+                      className="flex items-end gap-[1.5px] h-4 px-1 bg-black/50 rounded border border-slate-700/80"
+                      title={`EQ 15-band phân tích từ phòng: ${roomResult.eq15Gains.map((g, idx) => `${formatHzCompact(CH_15_EQ_FREQS[idx])}:${g >= 0 ? '+' : ''}${g}`).join(', ')}`}
+                    >
+                      {roomResult.eq15Gains.map((g, idx) => {
+                        const pct = Math.max(12, Math.min(100, Math.round(((g + 9) / 15) * 100)));
+                        const color = g > 0.5 ? 'bg-emerald-400' : g < -0.5 ? 'bg-amber-400' : 'bg-sky-400';
+                        return (
+                          <span
+                            key={idx}
+                            className={`w-[2.5px] rounded-t ${color}`}
+                            style={{ height: `${pct}%` }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0 flex-wrap">
+                    {appliedInfo && (
+                      <span className="text-emerald-300 font-bold text-[6.5px]">✓ {appliedInfo}</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => applyAnalyzedRoomResult(roomResult)}
+                      className="hw-btn px-1.5 py-0.5 rounded text-[6.8px] font-extrabold active-blue"
+                    >
+                      Áp dụng → M{targetModeId} &amp; EQ CH{String(saveEqChId).padStart(2, '0')}
+                    </button>
+                    {onOpenEffects && (
+                      <button
+                        type="button"
+                        onClick={onOpenEffects}
+                        className="hw-btn px-1.5 py-0.5 rounded text-[6.8px] font-extrabold text-orange-300"
+                      >
+                        Mở Effects →
+                      </button>
+                    )}
+                    {onOpenEqRtaForChannel && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenEqRtaForChannel(saveEqChId)}
+                        className="hw-btn px-1.5 py-0.5 rounded text-[6.8px] font-extrabold text-teal-300"
+                      >
+                        EQ CH{String(saveEqChId).padStart(2, '0')} →
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Main High-Resolution RTA Spectrum Canvas */}
       <canvas
         ref={cvsRef}
         data-testid="autofbe-canvas"
-        className="w-full flex-1 min-h-[110px] rounded border border-slate-800/90"
+        className="w-full flex-1 min-h-[100px] rounded border border-slate-800/90"
       />
 
       {/* Sensitivity, HPF/LPF, ISO 226 & Feedback Status Strip */}

@@ -20,6 +20,7 @@ import {
   MixerChannel,
   OutputBusTarget,
   ProQBand,
+  RoomCaptureFrame,
   WinAudioProfile,
   WinSoundcardMode,
   XtecState,
@@ -1914,6 +1915,58 @@ export class MixerAudioEngine {
     if (!chain || !this.ctx || !this.isAudioRunning) return -96;
     chain.preAnalyser.getFloatTimeDomainData(chain.preTimeData);
     return computeWaveformPeakRms(chain.preTimeData).rmsDb;
+  }
+
+  sampleChannelRoomFrame(chId: number, freqs15: readonly number[] = CH_15_EQ_FREQS): RoomCaptureFrame {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const chain = this.chains.get(chId);
+    if (!chain || !this.ctx || !this.isAudioRunning) {
+      return {
+        timeMs: now,
+        rmsDb: -96,
+        peakDb: -96,
+        bandDb15: new Array(15).fill(-96),
+        highBandDb: -96,
+        lowBandDb: -96,
+      };
+    }
+    chain.preAnalyser.getFloatTimeDomainData(chain.preTimeData);
+    const { rmsDb, peakDb } = computeWaveformPeakRms(chain.preTimeData);
+    chain.preAnalyser.getFloatFrequencyData(chain.preFftData);
+
+    const sr = this.ctx.sampleRate || 48000;
+    const fftSize = chain.preAnalyser.fftSize || 2048;
+    const binHz = sr / fftSize;
+    const maxBin = chain.preFftData.length - 1;
+
+    const avgBandDb = (loHz: number, hiHz: number): number => {
+      const i0 = Math.max(1, Math.min(maxBin, Math.floor(loHz / binHz)));
+      const i1 = Math.max(i0, Math.min(maxBin, Math.ceil(hiHz / binHz)));
+      let sumLin = 0;
+      let count = 0;
+      for (let i = i0; i <= i1; i++) {
+        const db = chain.preFftData[i];
+        const clamped = Number.isFinite(db) ? Math.max(-96, Math.min(0, db)) : -96;
+        sumLin += Math.pow(10, clamped / 10);
+        count++;
+      }
+      if (count === 0 || sumLin <= 0) return -96;
+      return Math.max(-96, 10 * Math.log10(sumLin / count));
+    };
+
+    const bandDb15 = freqs15.slice(0, 15).map((f) => avgBandDb(f * 0.78, f * 1.28));
+    while (bandDb15.length < 15) bandDb15.push(-96);
+    const lowBandDb = avgBandDb(80, 400);
+    const highBandDb = avgBandDb(3000, 10000);
+
+    return {
+      timeMs: now,
+      rmsDb,
+      peakDb,
+      bandDb15,
+      highBandDb,
+      lowBandDb,
+    };
   }
 
   getAudioTelemetry() {

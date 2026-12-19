@@ -25,6 +25,8 @@ import {
   MultiOutputRoute,
   OutputBusTarget,
   ProQBand,
+  RoomCaptureFrame,
+  RoomFxCaptureResult,
   SceneRecallScope,
   ScribbleColor,
   StripIconKey,
@@ -2876,4 +2878,360 @@ export function findNextEmptySceneSlot(savedSlots: number[], totalSlots = 8): nu
   return null;
 }
 
+const VOCAL_TARGET_REL_DB_15: readonly number[] = [
+  -18, -14, -9, -3.5, -1.0, 0.0, 0.5, 1.0, 1.5, 1.8, 2.0, 1.2, 0.0, -1.5, -4.0,
+];
 
+function formatKhzLabel(hz: number): string {
+  if (hz >= 1000) return `${(hz / 1000).toFixed(1)} kHz`;
+  return `${Math.round(hz)} Hz`;
+}
+
+/**
+ * Analyzes real captured microphone frames from a room speaker/device playing vocal + reverb + echo.
+ * - Echo delayMs & repeatPct via normalized envelope autocorrelation across 80..550 ms lags.
+ * - Reverb decay time (RT60) via falling envelope slope regression (dB/s -> -60 / slope).
+ * - 15-band vocal EQ profile relative to captured vocal midrange median (aligned to CH_15_EQ_FREQS).
+ */
+export function analyzeRoomFxCapture(
+  frames: RoomCaptureFrame[],
+  baseMode: AutoFxModePreset,
+  opts: {
+    captureChId: number;
+    targetModeId: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+    saveEqChId: number;
+    capturedAt?: string;
+  },
+): RoomFxCaptureResult {
+  const nowLabel = opts.capturedAt || new Date().toLocaleTimeString('vi-VN', { hour12: false });
+  const emptyEq = new Array(15).fill(0);
+  const emptySpec = new Array(15).fill(-96);
+
+  if (!frames || frames.length < 12) {
+    return {
+      captureChId: opts.captureChId,
+      targetModeId: opts.targetModeId,
+      saveEqChId: opts.saveEqChId,
+      durationSec: 0,
+      sampleCount: frames?.length || 0,
+      peakDb: -96,
+      rmsDb: -96,
+      valid: false,
+      reason: 'Thời gian thu quá ngắn. Hãy thu ít nhất 2–5 giây có âm thanh.',
+      echoDetected: false,
+      echoDelayMs: baseMode.echoDelayMs || 220,
+      echoRepeatPct: baseMode.echoRepeatPct || 50,
+      echoPreDelayMs: baseMode.echoPreDelayMs || 10,
+      echoLevelPct: baseMode.echoPct || 60,
+      echoHpfHz: 90,
+      echoLpfHz: 12000,
+      echoConfidence: 0,
+      reverbTimeSec: baseMode.reverbTimeSec || 1.5,
+      reverbPreDelayMs: baseMode.reverbPreDelayMs || 12,
+      reverbLevelPct: baseMode.reverbPct || 28,
+      reverbHpfHz: 90,
+      reverbLpfHz: 15000,
+      reverbDampHz: 9500,
+      eq15Gains: emptyEq,
+      avgSpectrumDb: emptySpec,
+      suggestedHpfHz: 90,
+      capturedAt: nowLabel,
+    };
+  }
+
+  const sorted = [...frames].sort((a, b) => a.timeMs - b.timeMs);
+  const tStart = sorted[0].timeMs;
+  const tEnd = sorted[sorted.length - 1].timeMs;
+  const durationSec = Number(Math.max(0.1, (tEnd - tStart) / 1000).toFixed(2));
+
+  let maxPeakDb = -96;
+  const activeFrames: RoomCaptureFrame[] = [];
+  for (const f of sorted) {
+    if (f.peakDb > maxPeakDb) maxPeakDb = f.peakDb;
+    if (f.rmsDb > -60) activeFrames.push(f);
+  }
+  const avgActiveRms =
+    activeFrames.length > 0
+      ? activeFrames.reduce((s, f) => s + f.rmsDb, 0) / activeFrames.length
+      : -96;
+
+  if (maxPeakDb < -52 || activeFrames.length < 4 || avgActiveRms < -60) {
+    return {
+      captureChId: opts.captureChId,
+      targetModeId: opts.targetModeId,
+      saveEqChId: opts.saveEqChId,
+      durationSec,
+      sampleCount: sorted.length,
+      peakDb: Number(maxPeakDb.toFixed(1)),
+      rmsDb: Number(avgActiveRms.toFixed(1)),
+      valid: false,
+      reason: `Tín hiệu quá nhỏ (Peak ${Math.round(maxPeakDb)} dB). Hãy mở loa/mic từ thiết bị ngoài gần micro phòng hoặc tăng Gain kênh thu.`,
+      echoDetected: false,
+      echoDelayMs: baseMode.echoDelayMs || 220,
+      echoRepeatPct: baseMode.echoRepeatPct || 50,
+      echoPreDelayMs: baseMode.echoPreDelayMs || 10,
+      echoLevelPct: baseMode.echoPct || 60,
+      echoHpfHz: 90,
+      echoLpfHz: 12000,
+      echoConfidence: 0,
+      reverbTimeSec: baseMode.reverbTimeSec || 1.5,
+      reverbPreDelayMs: baseMode.reverbPreDelayMs || 12,
+      reverbLevelPct: baseMode.reverbPct || 28,
+      reverbHpfHz: 90,
+      reverbLpfHz: 15000,
+      reverbDampHz: 9500,
+      eq15Gains: emptyEq,
+      avgSpectrumDb: emptySpec,
+      suggestedHpfHz: 90,
+      capturedAt: nowLabel,
+    };
+  }
+
+  // 1) Resample linear amplitude envelope onto uniform dt = 10ms grid for echo autocorrelation
+  const dt = 10;
+  const gridCount = Math.min(1200, Math.max(20, Math.floor((tEnd - tStart) / dt) + 1));
+  const env = new Float64Array(gridCount);
+  let srcIdx = 0;
+  for (let i = 0; i < gridCount; i++) {
+    const t = tStart + i * dt;
+    while (srcIdx < sorted.length - 2 && sorted[srcIdx + 1].timeMs < t) srcIdx++;
+    const a = sorted[srcIdx];
+    const b = sorted[Math.min(sorted.length - 1, srcIdx + 1)];
+    const span = Math.max(1e-3, b.timeMs - a.timeMs);
+    const frac = Math.max(0, Math.min(1, (t - a.timeMs) / span));
+    const db = a.rmsDb + (b.rmsDb - a.rmsDb) * frac;
+    env[i] = Math.pow(10, Math.max(-96, Math.min(0, db)) / 20);
+  }
+
+  let envMean = 0;
+  for (let i = 0; i < gridCount; i++) envMean += env[i];
+  envMean /= gridCount;
+
+  const centered = new Float64Array(gridCount);
+  let r0 = 0;
+  for (let i = 0; i < gridCount; i++) {
+    const v = env[i] - envMean;
+    centered[i] = v;
+    r0 += v * v;
+  }
+
+  const minLag = Math.max(8, Math.round(80 / dt)); // 80 ms
+  const maxLag = Math.min(Math.floor(gridCount * 0.55), Math.round(550 / dt)); // 550 ms
+  const acf = new Float64Array(maxLag + 2);
+  if (r0 > 1e-12 && maxLag > minLag + 2) {
+    for (let lag = minLag - 1; lag <= maxLag + 1; lag++) {
+      let sum = 0;
+      const limit = gridCount - lag;
+      for (let i = 0; i < limit; i++) {
+        sum += centered[i] * centered[i + lag];
+      }
+      // Bias-corrected normalization for shorter overlaps
+      acf[lag] = (sum / Math.max(1, limit)) / (r0 / gridCount);
+    }
+  }
+
+  let bestLag = 0;
+  let bestCorr = -1;
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    const v = acf[lag];
+    if (v > bestCorr && v >= acf[lag - 1] && v >= acf[lag + 1]) {
+      bestCorr = v;
+      bestLag = lag;
+    }
+  }
+
+  const echoDetected = bestLag > 0 && bestCorr >= 0.22;
+  const echoConfidence = Math.round(Math.max(0, Math.min(100, Math.max(0, bestCorr) * 120)));
+  let echoDelayMs = baseMode.echoDelayMs > 0 ? baseMode.echoDelayMs : 220;
+  let echoRepeatPct = 35;
+  let echoLevelPct = 28;
+  let echoPreDelayMs = 10;
+
+  if (echoDetected) {
+    echoDelayMs = Math.max(80, Math.min(600, Math.round(bestLag * dt)));
+    const lag2 = bestLag * 2;
+    const secondHarmRatio =
+      lag2 <= maxLag && acf[lag2] > 0 ? Math.max(0, Math.min(0.95, acf[lag2] / Math.max(0.05, bestCorr))) : 0;
+    const repFromCorr = 28 + bestCorr * 54;
+    const repFromHarm = secondHarmRatio > 0.15 ? 25 + secondHarmRatio * 62 : repFromCorr;
+    echoRepeatPct = Math.round(Math.max(20, Math.min(84, (repFromCorr + repFromHarm) * 0.5)));
+    echoLevelPct = Math.round(Math.max(40, Math.min(98, 36 + bestCorr * 66)));
+    echoPreDelayMs = Math.round(Math.max(4, Math.min(35, echoDelayMs * 0.045)));
+  } else {
+    echoLevelPct = Math.round(Math.max(12, Math.min(45, Math.max(0, bestCorr) * 120)));
+    echoRepeatPct = Math.round(Math.max(18, Math.min(42, 18 + Math.max(0, bestCorr) * 80)));
+    echoPreDelayMs = Math.max(6, Math.min(20, baseMode.echoPreDelayMs || 10));
+  }
+
+  // 2) Reverb decay time (RT60) from falling dB envelope segments
+  const slopesDbPerSec: number[] = [];
+  const onsetPreDelays: number[] = [];
+  const noiseFloorDb = Math.max(-72, avgActiveRms - 18);
+  let i = 1;
+  while (i < sorted.length - 3) {
+    const isPeak = sorted[i].rmsDb >= sorted[i - 1].rmsDb && sorted[i].rmsDb > sorted[i + 1].rmsDb && sorted[i].rmsDb > noiseFloorDb + 6;
+    if (isPeak) {
+      let j = i + 1;
+      while (j < sorted.length - 1 && sorted[j + 1].rmsDb <= sorted[j].rmsDb + 1.2 && sorted[j].rmsDb > noiseFloorDb) {
+        j++;
+      }
+      const spanSec = (sorted[j].timeMs - sorted[i].timeMs) / 1000;
+      const dropDb = sorted[j].rmsDb - sorted[i].rmsDb;
+      if (spanSec >= 0.12 && dropDb <= -4) {
+        const slope = dropDb / spanSec; // negative dB/sec
+        if (slope <= -6 && slope >= -140) {
+          slopesDbPerSec.push(slope);
+        }
+        // Approximate early reflection shoulder delay (time to drop first 3 dB)
+        for (let k = i + 1; k <= j; k++) {
+          if (sorted[k].rmsDb <= sorted[i].rmsDb - 3) {
+            onsetPreDelays.push(Math.max(6, Math.min(55, sorted[k].timeMs - sorted[i].timeMs)));
+            break;
+          }
+        }
+      }
+      i = j + 1;
+    } else {
+      i++;
+    }
+  }
+
+  let reverbTimeSec = 1.65;
+  if (slopesDbPerSec.length > 0) {
+    const sortedSlopes = [...slopesDbPerSec].sort((a, b) => a - b);
+    const medianSlope = sortedSlopes[Math.floor(sortedSlopes.length / 2)];
+    reverbTimeSec = Number(Math.max(0.55, Math.min(5.2, -60 / medianSlope)).toFixed(2));
+  } else {
+    const crestDb = Math.max(2, Math.min(24, maxPeakDb - avgActiveRms));
+    reverbTimeSec = Number(Math.max(0.95, Math.min(3.2, 3.0 - (crestDb - 4) * 0.095)).toFixed(2));
+  }
+
+  const reverbPreDelayMs =
+    onsetPreDelays.length > 0
+      ? Math.round(onsetPreDelays.reduce((s, v) => s + v, 0) / onsetPreDelays.length)
+      : Math.round(Math.max(8, Math.min(32, reverbTimeSec * 8.5)));
+
+  const tailCrestDb = Math.max(1, Math.min(26, maxPeakDb - avgActiveRms));
+  const reverbLevelPct = Math.round(
+    Math.max(16, Math.min(88, 68 - tailCrestDb * 2.1 + (reverbTimeSec - 1.5) * 11)),
+  );
+
+  // 3) 15-Band EQ Spectral Profile across active frames
+  const avgSpectrumDb = new Array(15).fill(-96);
+  const lowVals: number[] = [];
+  const highVals: number[] = [];
+  for (let b = 0; b < 15; b++) {
+    let sumLin = 0;
+    let cnt = 0;
+    for (const f of activeFrames) {
+      const db = Number.isFinite(f.bandDb15[b]) ? f.bandDb15[b] : -96;
+      sumLin += Math.pow(10, Math.max(-96, Math.min(0, db)) / 10);
+      cnt++;
+    }
+    avgSpectrumDb[b] =
+      cnt > 0 && sumLin > 0 ? Number(Math.max(-96, 10 * Math.log10(sumLin / cnt)).toFixed(1)) : -96;
+  }
+  for (const f of activeFrames) {
+    lowVals.push(f.lowBandDb);
+    highVals.push(f.highBandDb);
+  }
+  const avgLowDb = lowVals.reduce((s, v) => s + v, 0) / Math.max(1, lowVals.length);
+  const avgHighDb = highVals.reduce((s, v) => s + v, 0) / Math.max(1, highVals.length);
+
+  // Midrange reference (400, 630, 1000, 1600, 2500 Hz -> indices 6..10)
+  const midSlice = avgSpectrumDb.slice(6, 11).sort((a, b) => a - b);
+  const midRefDb = midSlice[Math.floor(midSlice.length / 2)] || avgActiveRms;
+
+  const hfRolloffDb = avgHighDb - midRefDb;
+  const reverbLpfHz = Math.round(Math.max(8500, Math.min(17500, 15500 + (hfRolloffDb + 4) * 320)) / 100) * 100;
+  const reverbDampHz = Math.round(Math.max(4500, Math.min(13000, reverbLpfHz * 0.72)) / 100) * 100;
+  const echoLpfHz = Math.round(Math.max(7000, Math.min(15000, reverbLpfHz - 2200)) / 100) * 100;
+
+  const lowExcessDb = avgLowDb - midRefDb;
+  const suggestedHpfHz = lowExcessDb > 2 ? 110 : lowExcessDb > -1 ? 95 : 80;
+  const reverbHpfHz = suggestedHpfHz;
+  const echoHpfHz = Math.min(140, suggestedHpfHz + 10);
+
+  const rawEq = avgSpectrumDb.map((db, idx) => {
+    const rel = db - midRefDb;
+    const diff = VOCAL_TARGET_REL_DB_15[idx] - rel;
+    // Sub-bass (25, 40, 63 Hz): cut rumble cleanly, avoid boosting room boom
+    if (idx <= 2) {
+      const cut = Math.min(0, diff * 0.55);
+      return Math.max(-9, cut);
+    }
+    return Math.max(-9, Math.min(6, diff * 0.62));
+  });
+
+  // Gentle 3-tap smoothing so EQ curve stays musical & natural
+  const eq15Gains = rawEq.map((v, idx) => {
+    const prev = idx > 0 ? rawEq[idx - 1] : v;
+    const next = idx < rawEq.length - 1 ? rawEq[idx + 1] : v;
+    const smoothed = v * 0.64 + prev * 0.18 + next * 0.18;
+    return Number((Math.round(smoothed * 2) / 2).toFixed(1));
+  });
+
+  return {
+    captureChId: opts.captureChId,
+    targetModeId: opts.targetModeId,
+    saveEqChId: opts.saveEqChId,
+    durationSec,
+    sampleCount: sorted.length,
+    peakDb: Number(maxPeakDb.toFixed(1)),
+    rmsDb: Number(avgActiveRms.toFixed(1)),
+    valid: true,
+    echoDetected,
+    echoDelayMs,
+    echoRepeatPct,
+    echoPreDelayMs,
+    echoLevelPct,
+    echoHpfHz,
+    echoLpfHz,
+    echoConfidence,
+    reverbTimeSec,
+    reverbPreDelayMs,
+    reverbLevelPct,
+    reverbHpfHz,
+    reverbLpfHz,
+    reverbDampHz,
+    eq15Gains,
+    avgSpectrumDb,
+    suggestedHpfHz,
+    capturedAt: nowLabel,
+  };
+}
+
+export function buildCapturedAutoFxMode(
+  baseMode: AutoFxModePreset,
+  res: RoomFxCaptureResult,
+): AutoFxModePreset {
+  const recommendedEngine =
+    res.reverbTimeSec >= 2.2
+      ? 'XR12 Hall Reverb'
+      : res.echoDetected
+        ? 'XR12 Modulation Delay'
+        : baseMode.recommendedEngine;
+  return {
+    ...baseMode,
+    sub: `Thu phòng CH${String(res.captureChId).padStart(2, '0')} · ${res.capturedAt}`,
+    echoPct: res.echoLevelPct,
+    reverbPct: res.reverbLevelPct,
+    desc: `Đo từ phòng (CH${String(res.captureChId).padStart(2, '0')}): Echo ${res.echoDetected ? `${res.echoDelayMs}ms / ${res.echoRepeatPct}%` : 'nhẹ'} · Reverb ${res.reverbTimeSec.toFixed(2)}s / Pre ${res.reverbPreDelayMs}ms.`,
+    echoLevelDirect: `${res.echoLevelPct} % / 100 %`,
+    echoDelayMs: res.echoDelayMs,
+    echoRepeatPct: res.echoRepeatPct,
+    echoPreDelayMs: res.echoPreDelayMs,
+    rChDelayPre: `+${Math.round(Math.min(20, Math.max(6, res.echoDelayMs * 0.045)))} % / ${Math.round(Math.min(30, res.echoRepeatPct * 0.35))} %`,
+    echoHpfLpf: `${res.echoHpfHz} Hz · ${formatKhzLabel(res.echoLpfHz)}`,
+    reverbLevelDirect: `${res.reverbLevelPct} % / 55 %`,
+    reverbTimeSec: res.reverbTimeSec,
+    reverbPreDelayMs: res.reverbPreDelayMs,
+    reverbHpfLpf: `${res.reverbHpfHz} Hz · ${formatKhzLabel(res.reverbLpfHz)}`,
+    recommendedEngine,
+    p1: Math.round(Math.max(10, Math.min(100, (res.reverbTimeSec / 4.5) * 100))),
+    p2: Math.round(Math.max(10, Math.min(100, res.echoRepeatPct))),
+    p3: Math.round(Math.max(10, Math.min(100, res.reverbLevelPct))),
+    roomCaptured: true,
+    capturedAt: res.capturedAt,
+  };
+}

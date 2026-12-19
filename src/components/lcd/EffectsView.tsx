@@ -70,6 +70,7 @@ interface EffectsViewProps {
   onSelectTargetCh: (chId: number) => void;
   onUpdateXtec: (updater: (prev: XtecState) => XtecState) => void;
   onUpdateXtecSide: (patch: Partial<XtecSideState>) => void;
+  onResetCapturedMode?: (modeId: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9) => void;
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
@@ -177,6 +178,7 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   onSelectTargetCh,
   onUpdateXtec,
   onUpdateXtecSide,
+  onResetCapturedMode,
   registerTick,
 }) => {
   const [drawerMode, setDrawerMode] = useState<'NONE' | 'NINE_MODES' | 'PLUGIN_RACK'>('NONE');
@@ -253,10 +255,14 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
     [activePluginDef, activePluginParams],
   );
 
+  const effective9Modes = useMemo(
+    () => AUTO_FX_9_MODES.map((m) => fxRack.customAutoFxModes?.[m.id] || m),
+    [fxRack.customAutoFxModes],
+  );
   const targetSlotForRack: FxSlotId = activeSlot === 'XTEC' ? 5 : activeSlot;
   const active9ModeId = fxRack.slots[targetFxFor9]?.presetModeId ?? 1;
   const selected9Mode =
-    AUTO_FX_9_MODES.find((m) => m.id === active9ModeId) || AUTO_FX_9_MODES[0];
+    effective9Modes.find((m) => m.id === active9ModeId) || effective9Modes[0];
 
   const handleLoadX32Plugin = (slotId: FxSlotId, plugin: X32PluginDef) => {
     if (!licenseActivated) {
@@ -283,7 +289,7 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   };
 
   const handleApply9ModeToSlot = (slotId: FxSlotId, mode: AutoFxModePreset) => {
-    if (!licenseActivated) {
+    if (slotId >= 5 && !licenseActivated) {
       onOpenLicenseModal();
       return;
     }
@@ -309,7 +315,7 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
     }
     onUpdateSlot(slotId, (curSlot) => {
       const modeDefault = parseAutoFxEchoParams(
-        AUTO_FX_9_MODES.find((m) => m.id === curSlot.presetModeId) || AUTO_FX_9_MODES[0],
+        effective9Modes.find((m) => m.id === curSlot.presetModeId) || effective9Modes[0],
       );
       const nextEcho = clampEchoParams({ ...(curSlot.echo || modeDefault), ...patch }, modeDefault);
       return {
@@ -705,7 +711,7 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
           </div>
 
           <div className="grid grid-cols-3 gap-1.5">
-            {AUTO_FX_9_MODES.map((m) => {
+            {effective9Modes.map((m) => {
               const isSel = active9ModeId === m.id;
               return (
                 <button
@@ -720,16 +726,21 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                   }`}
                   style={{ borderTopWidth: '3px', borderTopColor: m.accentColor }}
                 >
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <span
                       className="w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-extrabold text-white shrink-0"
                       style={{ backgroundColor: m.accentColor }}
                     >
                       {m.id}
                     </span>
-                    <span className="text-[8.5px] font-extrabold text-white truncate">
+                    <span className="text-[8.5px] font-extrabold text-white truncate flex-1">
                       {m.name}
                     </span>
+                    {m.roomCaptured && (
+                      <span className="px-1 py-0.2 rounded bg-cyan-500/20 border border-cyan-400/50 text-[5.5px] font-mono-tech font-extrabold text-cyan-300 shrink-0">
+                        PHÒNG
+                      </span>
+                    )}
                   </div>
                   <div className="text-[6.5px] text-slate-400 truncate">{m.sub}</div>
                   <div className="space-y-0.5">
@@ -761,8 +772,26 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
             className="bg-[#12161f] border border-slate-700 rounded p-2 text-[7.5px]"
             style={{ borderTopWidth: '2px', borderTopColor: selected9Mode.accentColor }}
           >
-            <div className="font-extrabold text-white text-[8.5px]">
-              Mode {selected9Mode.id}: {selected9Mode.name} (Đang gắn cho FX{targetFxFor9})
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-extrabold text-white text-[8.5px] flex items-center gap-1.5 flex-wrap">
+                <span>
+                  Mode {selected9Mode.id}: {selected9Mode.name} (Đang gắn cho FX{targetFxFor9})
+                </span>
+                {selected9Mode.roomCaptured && (
+                  <span className="px-1.5 py-0.2 rounded bg-cyan-500/20 border border-cyan-400/50 text-[6.5px] font-mono-tech text-cyan-200">
+                    ĐO TỪ PHÒNG {selected9Mode.capturedAt ? `· ${selected9Mode.capturedAt}` : ''}
+                  </span>
+                )}
+              </div>
+              {selected9Mode.roomCaptured && onResetCapturedMode && (
+                <button
+                  type="button"
+                  onClick={() => onResetCapturedMode(selected9Mode.id)}
+                  className="hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-bold text-rose-300 shrink-0"
+                >
+                  Khôi phục gốc
+                </button>
+              )}
             </div>
             <div className="text-slate-300 mb-1.5">{selected9Mode.desc}</div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-0.5 font-mono-tech text-[7px]">
@@ -1446,7 +1475,7 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
             {isDelayPluginEngine(slotObj.engine) &&
               (() => {
                 const curMode =
-                  AUTO_FX_9_MODES.find((m) => m.id === slotObj.presetModeId) || AUTO_FX_9_MODES[0];
+                  effective9Modes.find((m) => m.id === slotObj.presetModeId) || effective9Modes[0];
                 const echo = slotObj.echo || parseAutoFxEchoParams(curMode);
                 const echoFields: {
                   key: keyof EchoParams;

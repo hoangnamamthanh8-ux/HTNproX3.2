@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { APP_LOGO_URL, HEATER_PRESETS_ORDER, LCD_THEME_PRESETS } from '../../data/consolePresets';
+import {
+  APP_LOGO_URL,
+  AUTO_FX_9_MODES,
+  HEATER_PRESETS_ORDER,
+  LCD_THEME_PRESETS,
+} from '../../data/consolePresets';
 import { computeLcdCustomPalette, normalizeHexColor, pushCustomSwatchColor } from '../../utils/dspMath';
 import {
+  AutoFxModePreset,
   BankLayerId,
   ChannelStripPresetId,
   EqBandKey,
@@ -167,6 +173,16 @@ interface LcdViewportProps {
   onClearFbeNotches: (chId: number) => void;
   onToggleFbeNotch: (chId: number, idx: number) => void;
   onOpenEqRtaForChannel?: (chId: number) => void;
+  onApplyRoomFxAndEq?: (payload: {
+    modeId: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+    modePreset: AutoFxModePreset;
+    saveEqChId: number;
+    eq15Gains: number[];
+    suggestedHpfHz: number;
+    summary: string;
+  }) => void;
+  onResetCapturedMode?: (modeId: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9) => void;
+  onEnsureAudio?: () => void;
   onScanUsbDevices: () => void;
   onUnlockAndScanDevices: () => void;
   onToggleMultiInput: (deviceId: string, label: string, chId: number, enabled: boolean) => void;
@@ -904,6 +920,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onSelectTargetCh={props.onSelectChannel}
             onUpdateXtec={props.onUpdateXtec}
             onUpdateXtecSide={props.onUpdateXtecSide}
+            onResetCapturedMode={props.onResetCapturedMode}
             registerTick={props.registerTick}
           />
         )}
@@ -936,6 +953,10 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onOpenEqRtaForChannel={props.onOpenEqRtaForChannel}
             onUpdateChannel={props.onUpdateChannel}
             onApplyVocalEqPreset={props.onApplyVocalEqPreset}
+            fxModes={AUTO_FX_9_MODES.map((m) => props.fxRack.customAutoFxModes?.[m.id] || m)}
+            onApplyRoomFxAndEq={props.onApplyRoomFxAndEq}
+            onOpenEffects={() => onSelectLcdPage('EFFECTS')}
+            onEnsureAudio={props.onEnsureAudio}
             autoDucking={props.autoDucking}
             duckingActive={props.duckingActive}
             onToggleAutoDucking={props.onToggleAutoDucking}

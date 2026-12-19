@@ -346,6 +346,47 @@ export interface AutoFxModePreset {
   p1: number;
   p2: number;
   p3: number;
+  roomCaptured?: boolean;
+  capturedAt?: string;
+}
+
+export interface RoomCaptureFrame {
+  timeMs: number;
+  rmsDb: number;
+  peakDb: number;
+  bandDb15: number[];
+  highBandDb: number;
+  lowBandDb: number;
+}
+
+export interface RoomFxCaptureResult {
+  captureChId: number;
+  targetModeId: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+  saveEqChId: number;
+  durationSec: number;
+  sampleCount: number;
+  peakDb: number;
+  rmsDb: number;
+  valid: boolean;
+  reason?: string;
+  echoDetected: boolean;
+  echoDelayMs: number;
+  echoRepeatPct: number;
+  echoPreDelayMs: number;
+  echoLevelPct: number;
+  echoHpfHz: number;
+  echoLpfHz: number;
+  echoConfidence: number;
+  reverbTimeSec: number;
+  reverbPreDelayMs: number;
+  reverbLevelPct: number;
+  reverbHpfHz: number;
+  reverbLpfHz: number;
+  reverbDampHz: number;
+  eq15Gains: number[];
+  avgSpectrumDb: number[];
+  suggestedHpfHz: number;
+  capturedAt: string;
 }
 
 export interface VocalStage {
@@ -361,6 +402,7 @@ export interface FxRackState {
   slots: Record<FxSlotId, FxSlotState>;
   vocalPreset: 'pop' | 'bolero' | 'live';
   vocalStages: VocalStage[];
+  customAutoFxModes?: Partial<Record<1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9, AutoFxModePreset>>;
 }
 
 export interface GlobalParams {

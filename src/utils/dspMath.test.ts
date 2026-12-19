@@ -1053,4 +1053,67 @@ test('computeChannelFxSendGain and countActiveFxSendChannels ensure live FX1-FX4
   assert.equal(countActiveFxSendChannels(mutedOnly, 1), 1);
 });
 
+import { analyzeRoomFxCapture, buildCapturedAutoFxMode } from './dspMath';
 
+test('analyzeRoomFxCapture detects echo delayMs, reverb decay time, and 15-band EQ from room mic frames and maps to Effects mode', () => {
+  // 1) Quiet signal must be rejected cleanly
+  const quietFrames = Array.from({ length: 30 }, (_, i) => ({
+    timeMs: i * 40,
+    rmsDb: -76,
+    peakDb: -70,
+    bandDb15: new Array(15).fill(-78),
+    highBandDb: -80,
+    lowBandDb: -75,
+  }));
+  const quietRes = analyzeRoomFxCapture(quietFrames, AUTO_FX_9_MODES[0], {
+    captureChId: 2,
+    targetModeId: 3,
+    saveEqChId: 1,
+    capturedAt: '12:00:00',
+  });
+  assert.equal(quietRes.valid, false);
+  assert.ok(quietRes.reason && quietRes.reason.length > 0);
+
+  // 2) Synthetic room signal with periodic echo pulses every 240 ms + exponential reverb tail
+  const frames = Array.from({ length: 100 }, (_, i) => {
+    const tMs = i * 40;
+    const mod = tMs % 720;
+    const p0 = Math.exp(-mod / 140) * 0.9;
+    const p1 = mod >= 240 ? Math.exp(-(mod - 240) / 140) * 0.55 : 0;
+    const p2 = mod >= 480 ? Math.exp(-(mod - 480) / 140) * 0.3 : 0;
+    const amp = Math.max(0.005, p0 + p1 + p2);
+    const rmsDb = Math.max(-65, 20 * Math.log10(amp));
+    // Muddy low-mid bump at 250Hz (index 5) so analyzer should cut it
+    const bandDb15 = new Array(15).fill(rmsDb - 8);
+    bandDb15[5] = rmsDb - 1;
+    bandDb15[10] = rmsDb - 12;
+    return {
+      timeMs: tMs,
+      rmsDb,
+      peakDb: Math.min(-1, rmsDb + 4),
+      bandDb15,
+      highBandDb: rmsDb - 12,
+      lowBandDb: rmsDb - 2,
+    };
+  });
+
+  const res = analyzeRoomFxCapture(frames, AUTO_FX_9_MODES[0], {
+    captureChId: 2,
+    targetModeId: 5,
+    saveEqChId: 1,
+    capturedAt: '12:05:10',
+  });
+  assert.equal(res.valid, true);
+  assert.equal(res.echoDetected, true);
+  assert.ok(res.echoDelayMs >= 210 && res.echoDelayMs <= 270, `expected echo ~240ms, got ${res.echoDelayMs}`);
+  assert.ok(res.reverbTimeSec >= 0.55 && res.reverbTimeSec <= 5.2);
+  assert.equal(res.eq15Gains.length, 15);
+  assert.ok(res.eq15Gains.every((g) => g >= -9 && g <= 6));
+
+  const modePreset = buildCapturedAutoFxMode(AUTO_FX_9_MODES[4], res);
+  assert.equal(modePreset.id, 5);
+  assert.equal(modePreset.roomCaptured, true);
+  assert.equal(modePreset.echoDelayMs, res.echoDelayMs);
+  assert.equal(modePreset.reverbTimeSec, res.reverbTimeSec);
+  assert.equal(modePreset.capturedAt, '12:05:10');
+});

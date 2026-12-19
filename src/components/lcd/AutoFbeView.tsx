@@ -84,6 +84,7 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
   const [localSensitivity, setLocalSensitivity] = useState<'low' | 'mid' | 'high'>('mid');
   const [showIso226, setShowIso226] = useState<boolean>(false);
   const [feedbackAlert, setFeedbackAlert] = useState<string | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState<boolean>(false);
 
   const scanMode = fbeScanMode ?? localScanMode;
   const subTab = fbeSubTab ?? localSubTab;
@@ -110,6 +111,7 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
     (c) => (c.kind === 'input' || c.kind === 'fx') && (c.fbeActive || c.vocalAssistActive),
   );
   const selectableChannels = channels.filter((c) => c.kind === 'input' || c.kind === 'fx');
+  const totalNotchCount = channels.reduce((sum, c) => sum + (c.fbeNotches?.length || 0), 0);
 
   const cvsRef = useRef<HTMLCanvasElement | null>(null);
   const inputMeterRef = useRef<HTMLDivElement | null>(null);
@@ -654,8 +656,32 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
             onClick={() => onClearNotches(ch.id)}
             className="hw-btn px-1.5 py-0.5 rounded text-[7.5px] font-bold text-rose-300 whitespace-nowrap"
           >
-            Xả Notch
+            Xả Notch ({ch.fbeNotches.length})
           </button>
+          {totalNotchCount > 0 && channels.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!confirmClearAll) {
+                  setConfirmClearAll(true);
+                  setTimeout(() => setConfirmClearAll(false), 3200);
+                  return;
+                }
+                setConfirmClearAll(false);
+                channels.forEach((c) => {
+                  if (c.fbeNotches && c.fbeNotches.length > 0) {
+                    onClearNotches(c.id);
+                  }
+                });
+              }}
+              title="Xả toàn bộ điểm cắt chống hú trên tất cả các kênh"
+              className={`hw-btn px-1.5 py-0.5 rounded text-[7.5px] font-extrabold whitespace-nowrap ${
+                confirmClearAll ? 'active-red' : 'text-amber-300'
+              }`}
+            >
+              {confirmClearAll ? 'XÁC NHẬN?' : `Xả hết (${totalNotchCount})`}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleTogglePrimaryRun}

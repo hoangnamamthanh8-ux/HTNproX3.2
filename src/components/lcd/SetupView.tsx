@@ -107,6 +107,7 @@ interface SetupViewProps {
   onSaveScene: () => void;
   onRenameScene?: (slot: number, name: string) => void;
   onDeleteScene?: (slot: number) => void;
+  onDuplicateScene?: () => void;
   onResetConsole?: () => void;
   onApplyStripPreset: (presetId: ChannelStripPresetId) => void;
 }
@@ -194,6 +195,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onSaveScene,
   onRenameScene,
   onDeleteScene,
+  onDuplicateScene,
   onResetConsole,
   onApplyStripPreset,
 }) => {
@@ -1383,7 +1385,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
           <div className="bg-[#080c14] border border-slate-800 rounded p-2.5 flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-800 pb-1">
               <span className="text-[9px] font-extrabold text-amber-300 uppercase">
-                Scene Recall Scope (SC0{currentSceneSlot})
+                Scene Recall Scope (SC0{currentSceneSlot}) · <span className="text-emerald-300">{savedSceneSlots.length}/8</span>
               </span>
               <div className="flex flex-wrap items-center gap-1">
                 {(
@@ -1464,6 +1466,19 @@ export const SetupView: React.FC<SetupViewProps> = ({
               >
                 SAVE SC0{currentSceneSlot}
               </button>
+              {onDuplicateScene && (
+                <button
+                  type="button"
+                  disabled={savedSceneSlots.length >= 8}
+                  onClick={onDuplicateScene}
+                  title="Nhân bản Scene hiện tại sang slot trống kế tiếp"
+                  className={`hw-btn px-2 py-1 rounded text-[7.5px] font-extrabold text-cyan-300 shrink-0 ${
+                    savedSceneSlots.length >= 8 ? 'opacity-40 cursor-not-allowed' : ''
+                  }`}
+                >
+                  NHÂN BẢN
+                </button>
+              )}
               {onDeleteScene && savedSceneSlots.includes(currentSceneSlot) && (
                 <button
                   type="button"

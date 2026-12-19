@@ -938,3 +938,35 @@ test('cloneHeaterState and extractFxSlotClipboard produce isolated deep copies',
   }
 });
 
+import {
+  buildMatrixBusFlatDspPatch,
+  extractMatrixBusDspClipboard,
+  findNextEmptySceneSlot,
+} from './dspMath';
+
+test('Matrix DSP clipboard isolates EQ bands and flat DSP resets delay, filters, polarity, and EQ', () => {
+  const init = createInitialMatrixMr32State();
+  const subBus = init.buses[3];
+  const clip = extractMatrixBusDspClipboard(subBus);
+  assert.equal(clip.lpfOn, true);
+  assert.ok(!('name' in clip));
+  assert.ok(!('crosspoints' in clip));
+  clip.eqBands.low.gain = 9;
+  assert.notEqual(subBus.eqBands.low.gain, 9);
+
+  const flat = buildMatrixBusFlatDspPatch();
+  assert.equal(flat.polarity, false);
+  assert.equal(flat.delayMs, 0);
+  assert.equal(flat.hpfOn, false);
+  assert.equal(flat.lpfOn, false);
+  assert.equal(flat.eqBands?.mid.gain, 0);
+  assert.equal(flat.limiterOn, false);
+});
+
+test('findNextEmptySceneSlot picks the lowest free slot or null when all 8 are filled', () => {
+  assert.equal(findNextEmptySceneSlot([], 8), 1);
+  assert.equal(findNextEmptySceneSlot([1, 2, 4], 8), 3);
+  assert.equal(findNextEmptySceneSlot([1, 2, 3, 4, 5, 6, 7, 8], 8), null);
+});
+
+

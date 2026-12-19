@@ -70,6 +70,7 @@ interface LcdViewportProps {
   sceneNames?: Record<number, string>;
   onRenameScene?: (slot: number, name: string) => void;
   onDeleteScene?: (slot: number) => void;
+  onDuplicateScene?: () => void;
   channels: MixerChannel[];
   selectedChannel: MixerChannel;
   activeEqBand: EqBandKey;
@@ -858,6 +859,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onSaveScene={props.onSaveScene}
             onRenameScene={props.onRenameScene}
             onDeleteScene={props.onDeleteScene}
+            onDuplicateScene={props.onDuplicateScene}
             onResetConsole={props.onResetConsole}
             onApplyStripPreset={props.onApplyStripPreset}
           />

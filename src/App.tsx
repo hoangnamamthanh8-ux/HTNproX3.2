@@ -96,6 +96,7 @@ import {
   encodeOscMessage,
   INOUT_PATCH_EVENT,
   INOUT_PATCH_STORAGE_KEY,
+  findNextEmptySceneSlot,
   formatHzCompact,
   generateSerialFromDevice,
   getBpmDivisionMultiplier,
@@ -1647,6 +1648,49 @@ export default function App() {
     }
   }, [channels, muteGroups, xtecState, geqState, fxRackState, matrixMr32State, globalParams, proQBands, roomEqActive, autoFbeActive, autoDucking, bpm, currentSceneSlot, sceneNames, showToast]);
 
+  const handleDuplicateScene = useCallback(() => {
+    const targetSlot = findNextEmptySceneSlot(savedSceneSlots, 8);
+    if (!targetSlot) {
+      showToast('Tất cả 8 slot Scene đã đầy — hãy xóa bớt trước khi nhân bản');
+      return;
+    }
+    const payload = {
+      channels: channels.map(({ meter: _m, grMeter: _g, gateClosed: _gc, ...r }) => r),
+      muteGroups,
+      xtecState,
+      geqState,
+      fxRackState,
+      matrixMr32State,
+      globalParams,
+      proQBands,
+      roomEqActive,
+      autoFbeActive,
+      autoDucking,
+      bpm,
+    };
+    const baseName = sceneNames[currentSceneSlot] || `Scene ${currentSceneSlot}`;
+    const dupName = normalizeSceneName(`${baseName} B`, targetSlot);
+    try {
+      localStorage.setItem(`x32_pro_scene_${targetSlot}`, JSON.stringify(payload));
+      setSavedSceneSlots((prev) =>
+        prev.includes(targetSlot) ? prev : [...prev, targetSlot].sort((a, b) => a - b),
+      );
+      setSceneNames((prev) => {
+        const next = { ...prev, [targetSlot]: dupName };
+        try {
+          localStorage.setItem(SCENE_NAMES_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      setCurrentSceneSlot(targetSlot);
+      showToast(`Đã nhân bản SC0${currentSceneSlot} → SC0${targetSlot} (${dupName})`);
+    } catch {
+      showToast('Không thể nhân bản Scene vào localStorage');
+    }
+  }, [savedSceneSlots, channels, muteGroups, xtecState, geqState, fxRackState, matrixMr32State, globalParams, proQBands, roomEqActive, autoFbeActive, autoDucking, bpm, currentSceneSlot, sceneNames, showToast]);
+
   const handleLoadScene = useCallback(
     (slot: number) => {
       setCurrentSceneSlot(slot);
@@ -3018,6 +3062,7 @@ export default function App() {
           sceneNames={sceneNames}
           onRenameScene={handleRenameScene}
           onDeleteScene={handleDeleteScene}
+          onDuplicateScene={handleDuplicateScene}
           channels={channels}
           selectedChannel={selectedChannel}
           activeEqBand={activeEqBand}

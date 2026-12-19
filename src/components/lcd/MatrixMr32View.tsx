@@ -17,8 +17,11 @@ import {
   MixerChannel,
 } from '../../types/mixer';
 import {
+  MatrixBusDspClipboard,
+  buildMatrixBusFlatDspPatch,
   delayMsToDistance,
   evalMatrixBusCurveDb,
+  extractMatrixBusDspClipboard,
   faderToDbLabel,
   formatHzCompact,
   formatMatrixSourceLabel,
@@ -117,6 +120,7 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
 }) => {
   const [viewMode, setViewMode] = useState<MatrixViewMode>('MATRIX_MR32');
   const [meterTab, setMeterTab] = useState<UtilityMeterTab>('CH1-16');
+  const [copiedBusDsp, setCopiedBusDsp] = useState<MatrixBusDspClipboard | null>(null);
 
   const ledLevelRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const ledGrRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -734,24 +738,75 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
       {/* TAB 2: ZONE DSP, CROSSOVER, 3-BAND PEQ, TIME ALIGNMENT DELAY & LIMITER */}
       {viewMode === 'ZONE_DSP' && (
         <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-hidden">
-          {/* Matrix Bus Tabs */}
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
-            {MATRIX_BUS_IDS.map((mId) => {
-              const b = matrixMr32.buses[mId];
-              const act = matrixMr32.selectedMatrixId === mId;
-              return (
-                <button
-                  key={mId}
-                  type="button"
-                  onClick={() => onSelectMatrixBus(mId)}
-                  className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold shrink-0 ${
-                    act ? 'active-blue' : ''
-                  }`}
-                >
-                  MTX {mId}: {b.name}
-                </button>
-              );
-            })}
+          {/* Matrix Bus Tabs + DSP Copy/Paste/Reset */}
+          <div className="flex flex-wrap items-center justify-between gap-1 shrink-0">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              {MATRIX_BUS_IDS.map((mId) => {
+                const b = matrixMr32.buses[mId];
+                const act = matrixMr32.selectedMatrixId === mId;
+                return (
+                  <button
+                    key={mId}
+                    type="button"
+                    onClick={() => onSelectMatrixBus(mId)}
+                    className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold shrink-0 ${
+                      act ? 'active-blue' : ''
+                    }`}
+                  >
+                    MTX {mId}: {b.name}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setCopiedBusDsp(extractMatrixBusDspClipboard(selectedBus))}
+                title={`Copy toàn bộ DSP (EQ/HPF/LPF/Delay/Limiter) từ MTX ${selectedBus.id}`}
+                className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-cyan-300"
+              >
+                COPY DSP
+              </button>
+              <button
+                type="button"
+                disabled={!copiedBusDsp}
+                onClick={() => {
+                  if (!copiedBusDsp) return;
+                  onUpdateMatrixBus(selectedBus.id, () => ({
+                    polarity: copiedBusDsp.polarity,
+                    delayMs: copiedBusDsp.delayMs,
+                    hpfOn: copiedBusDsp.hpfOn,
+                    hpfFreq: copiedBusDsp.hpfFreq,
+                    hpfSlope: copiedBusDsp.hpfSlope,
+                    lpfOn: copiedBusDsp.lpfOn,
+                    lpfFreq: copiedBusDsp.lpfFreq,
+                    lpfSlope: copiedBusDsp.lpfSlope,
+                    eqOn: copiedBusDsp.eqOn,
+                    eqBands: {
+                      low: { ...copiedBusDsp.eqBands.low },
+                      mid: { ...copiedBusDsp.eqBands.mid },
+                      high: { ...copiedBusDsp.eqBands.high },
+                    },
+                    limiterOn: copiedBusDsp.limiterOn,
+                    limiterThrDb: copiedBusDsp.limiterThrDb,
+                  }));
+                }}
+                title={`Paste DSP đã copy vào MTX ${selectedBus.id} (giữ nguyên tên & routing)`}
+                className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-emerald-300 ${
+                  !copiedBusDsp ? 'opacity-40 cursor-not-allowed' : ''
+                }`}
+              >
+                PASTE DSP
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateMatrixBus(selectedBus.id, () => buildMatrixBusFlatDspPatch())}
+                title={`Đưa EQ, HPF/LPF, Delay và Polarity của MTX ${selectedBus.id} về mặc định`}
+                className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold text-amber-300"
+              >
+                ↺ FLAT DSP
+              </button>
+            </div>
           </div>
 
           <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-1.5 overflow-y-auto pr-0.5">

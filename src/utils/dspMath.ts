@@ -2697,3 +2697,66 @@ export function extractFxSlotClipboard(slot: FxSlotState): FxSlotClipboard {
   };
 }
 
+export type MatrixBusDspClipboard = Pick<
+  MatrixOutputBus,
+  | 'polarity'
+  | 'delayMs'
+  | 'hpfOn'
+  | 'hpfFreq'
+  | 'hpfSlope'
+  | 'lpfOn'
+  | 'lpfFreq'
+  | 'lpfSlope'
+  | 'eqOn'
+  | 'eqBands'
+  | 'limiterOn'
+  | 'limiterThrDb'
+>;
+
+export function extractMatrixBusDspClipboard(bus: MatrixOutputBus): MatrixBusDspClipboard {
+  return {
+    polarity: bus.polarity,
+    delayMs: bus.delayMs,
+    hpfOn: bus.hpfOn,
+    hpfFreq: bus.hpfFreq,
+    hpfSlope: bus.hpfSlope,
+    lpfOn: bus.lpfOn,
+    lpfFreq: bus.lpfFreq,
+    lpfSlope: bus.lpfSlope,
+    eqOn: bus.eqOn,
+    eqBands: {
+      low: { ...bus.eqBands.low },
+      mid: { ...bus.eqBands.mid },
+      high: { ...bus.eqBands.high },
+    },
+    limiterOn: bus.limiterOn,
+    limiterThrDb: bus.limiterThrDb,
+  };
+}
+
+export function buildMatrixBusFlatDspPatch(): Partial<MatrixOutputBus> {
+  return {
+    polarity: false,
+    delayMs: 0,
+    hpfOn: false,
+    lpfOn: false,
+    eqOn: true,
+    eqBands: {
+      low: { freq: 100, gain: 0, q: 0.9 },
+      mid: { freq: 1000, gain: 0, q: 1.2 },
+      high: { freq: 8000, gain: 0, q: 0.9 },
+    },
+    limiterOn: false,
+    limiterThrDb: -1,
+  };
+}
+
+export function findNextEmptySceneSlot(savedSlots: number[], totalSlots = 8): number | null {
+  const taken = new Set(savedSlots);
+  for (let i = 1; i <= totalSlots; i++) {
+    if (!taken.has(i)) return i;
+  }
+  return null;
+}
+
+

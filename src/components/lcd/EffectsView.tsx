@@ -265,10 +265,6 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
     effective9Modes.find((m) => m.id === active9ModeId) || effective9Modes[0];
 
   const handleLoadX32Plugin = (slotId: FxSlotId, plugin: X32PluginDef) => {
-    if (!licenseActivated) {
-      onOpenLicenseModal();
-      return;
-    }
     const defaults = getDefaultPluginParams(plugin);
     const nextRouteMode: FxRouteMode =
       plugin.isInsertPreferred && slotId >= 5 ? 'INSERT_CH' : slotId >= 5 ? 'INSERT_CH' : 'SEND_RETURN';
@@ -289,10 +285,6 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   };
 
   const handleApply9ModeToSlot = (slotId: FxSlotId, mode: AutoFxModePreset) => {
-    if (slotId >= 5 && !licenseActivated) {
-      onOpenLicenseModal();
-      return;
-    }
     const resolved = resolveX32PluginDef(X32_PLUGIN_CATALOG, mode.recommendedEngine);
     onUpdateSlot(slotId, {
       power: true,
@@ -309,10 +301,6 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   };
 
   const updateSlotEcho = (slotId: FxSlotId, patch: Partial<EchoParams>) => {
-    if (slotId >= 5 && !licenseActivated) {
-      onOpenLicenseModal();
-      return;
-    }
     onUpdateSlot(slotId, (curSlot) => {
       const modeDefault = parseAutoFxEchoParams(
         effective9Modes.find((m) => m.id === curSlot.presetModeId) || effective9Modes[0],
@@ -328,10 +316,6 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   };
 
   const updatePluginParam = (slotId: FxSlotId, paramKey: string, val: number) => {
-    if (slotId >= 5 && !licenseActivated) {
-      onOpenLicenseModal();
-      return;
-    }
     onUpdateSlot(slotId, (cur) => {
       const def = resolveX32PluginDef(X32_PLUGIN_CATALOG, cur.engine);
       const nextParams = { ...mergePluginParams(def, cur.pluginParams), [paramKey]: val };
@@ -463,22 +447,6 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
 
   return (
     <div className="relative flex-1 min-h-0 flex flex-col gap-1.5 overflow-y-auto pr-0.5">
-      {!licenseActivated && (
-        <div className="flex flex-wrap items-center justify-between gap-1.5 bg-amber-950/35 border border-amber-500/45 rounded px-2 py-1 shrink-0">
-          <div className="flex items-center gap-1.5 text-[7.5px] text-amber-200">
-            <span className="font-extrabold text-amber-300">FX1–FX4 Send/Return đang hoạt động trực tiếp</span>
-            <span className="text-slate-300 hidden sm:inline">· Serial {licenseSerial} · Nhập Key để mở 23 Plugin, 9 Mode Pro, Xtec &amp; FX5–FX8.</span>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenLicenseModal}
-            className="hw-btn active-orange px-2 py-0.5 rounded text-[7px] font-extrabold shrink-0"
-          >
-            🔑 Nhập Key Pro
-          </button>
-        </div>
-      )}
-
       {/* Top 8-Slot X32 Compact FX Rack (FX1-FX4 Send/Ret + FX5-FX8 Insert) + XTEC Card */}
       <div className="grid grid-cols-5 gap-1 shrink-0">
         {([1, 2, 3, 4] as const).map(renderSlotCard)}
@@ -1103,10 +1071,6 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
                   disabled={!copiedFxSlot}
                   onClick={() => {
                     if (!copiedFxSlot) return;
-                    if (activeSlot >= 5 && !licenseActivated) {
-                      onOpenLicenseModal();
-                      return;
-                    }
                     onUpdateSlot(activeSlot, {
                       engine: copiedFxSlot.engine,
                       procMode: copiedFxSlot.procMode,

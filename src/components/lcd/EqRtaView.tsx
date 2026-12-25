@@ -14,7 +14,7 @@ import {
   formatHzCompact,
 } from '../../utils/dspMath';
 import { audioEngine } from '../../audio/audioEngine';
-import { LcdLockedOverlay } from '../LcdLockedOverlay';
+import { CompGateTransferView } from './CompGateTransferView';
 import { MeterTickPayload } from './MetersHomeView';
 
 interface EqRtaViewProps {
@@ -75,7 +75,7 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   onClearFbeNotches,
   registerTick,
 }) => {
-  const [subMode, setSubMode] = useState<'rta' | 'room_eq' | 'eq_curves' | 'ch15_eq' | 'matrix'>('room_eq');
+  const [subMode, setSubMode] = useState<'compgate' | 'rta' | 'room_eq' | 'eq_curves' | 'ch15_eq' | 'matrix'>('compgate');
   const [targetCurve, setTargetCurve] = useState<RoomTargetCurve>('live');
   const [showProblems, setShowProblems] = useState<boolean>(true);
   const [showBandsOverlay, setShowBandsOverlay] = useState<boolean>(true);
@@ -803,6 +803,7 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   ]);
 
   useEffect(() => {
+    if (subMode === 'compgate') return;
     let lastLvlL = -1;
     let lastLvlR = -1;
     let lastPeakTxt = '';
@@ -840,7 +841,7 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
       }
     });
     return () => registerTick(null);
-  }, [registerTick]);
+  }, [registerTick, subMode]);
 
   const activeBands = geq.abSlot === 'B' ? geq.bandsB : geq.bandsA;
   const selBandFreq = GEQ_31_FREQS[geq.selectedBand] || 1000;
@@ -852,10 +853,6 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   ).toFixed(1);
 
   const setBandValue = (idx: number, val: number) => {
-    if (!licenseActivated) {
-      onOpenLicenseModal();
-      return;
-    }
     const clamped = Math.max(-15, Math.min(15, Math.round(val * 2) / 2));
     onUpdateGeq((prev) => {
       const nextA = [...prev.bandsA];
@@ -867,10 +864,6 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   };
 
   const handleRtaPointer = (e: React.PointerEvent<HTMLCanvasElement>, isDown: boolean) => {
-    if (!licenseActivated) {
-      if (isDown) onOpenLicenseModal();
-      return;
-    }
     const cvs = rtaCanvasRef.current;
     if (!cvs) return;
     const rect = cvs.getBoundingClientRect();
@@ -896,10 +889,6 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   };
 
   const handleRunMeasurement = () => {
-    if (!licenseActivated) {
-      onOpenLicenseModal();
-      return;
-    }
     const newGeq = computeAutoRoomGeqBands(
       frozenBands31Ref.current,
       GEQ_31_FREQS,
@@ -918,10 +907,6 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   };
 
   const handleCh15CanvasPointer = (e: React.PointerEvent<HTMLCanvasElement>, isDown: boolean) => {
-    if (!licenseActivated) {
-      if (isDown) onOpenLicenseModal();
-      return;
-    }
     const cvs = ch15CanvasRef.current;
     if (!cvs) return;
     const rect = cvs.getBoundingClientRect();
@@ -952,10 +937,6 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
       : new Array(15).fill(0);
 
   const setCh15BandGain = (bandIdx: number, gainDb: number) => {
-    if (!licenseActivated) {
-      onOpenLicenseModal();
-      return;
-    }
     const clamped = Math.max(-15, Math.min(15, Math.round(gainDb * 2) / 2));
     setSelected15Band(bandIdx);
     if (onUpdateCh15Band) {
@@ -968,10 +949,6 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   };
 
   const applyCh15Preset = (preset: 'flat' | 'vocal' | 'warm' | 'bright' | 'antimud') => {
-    if (!licenseActivated) {
-      onOpenLicenseModal();
-      return;
-    }
     if (preset === 'flat') {
       if (onResetCh15Flat) onResetCh15Flat(selectedChannel.id);
       else if (onUpdateChannel) onUpdateChannel(selectedChannel.id, { eq15Gains: new Array(15).fill(0) });
@@ -995,21 +972,27 @@ export const EqRtaView: React.FC<EqRtaViewProps> = ({
   );
   const targetOptions = channels.filter((c) => c.isMaster || c.kind === 'grp' || c.kind === 'aux' || c.id <= 16);
 
+  if (subMode === 'compgate') {
+    return (
+      <CompGateTransferView
+        channels={channels}
+        selectedChannel={selectedChannel}
+        onSelectChannel={onSelectChannel}
+        onUpdateChannel={onUpdateChannel}
+        onOpenLegacyGeq={() => setSubMode('room_eq')}
+        registerTick={registerTick}
+      />
+    );
+  }
+
   return (
     <div className="relative flex-1 min-h-0 flex flex-col gap-1 bg-[#080d14] rounded p-1.5 border border-slate-800/90 overflow-hidden">
-      {!licenseActivated && (
-        <LcdLockedOverlay
-          title="EQ/RTA 31-Band & 15-Band Channel EQ"
-          subtitle="Bộ cân chỉnh âm học phòng 31-Band RTA/GEQ, EQ 15-Band từng kênh, Room Target P1–P5 & Sub-Align Phase yêu cầu kích hoạt Key Offline."
-          serial={licenseSerial}
-          onUnlockClick={onOpenLicenseModal}
-        />
-      )}
-      {/* Top Bar (Image 2 Header) */}
+      {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800/90 pb-1 shrink-0">
         <div className="flex items-center gap-1 flex-wrap">
           {(
             [
+              ['compgate', 'COMP / GATE RTA'],
               ['rta', 'RTA SPECTRUM'],
               ['room_eq', 'ROOM EQ / CALIBRATION'],
               ['eq_curves', 'EQ CURVES'],

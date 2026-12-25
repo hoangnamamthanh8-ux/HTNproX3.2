@@ -15,7 +15,6 @@ import {
   formatHzCompact,
 } from '../../utils/dspMath';
 import { audioEngine } from '../../audio/audioEngine';
-import { LcdLockedOverlay } from '../LcdLockedOverlay';
 import { MeterTickPayload } from './MetersHomeView';
 
 interface AutoFbeViewProps {
@@ -713,14 +712,6 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
 
   return (
     <div className="relative flex-1 min-h-0 flex flex-col gap-1 bg-[#14171c] rounded p-1.5 border border-slate-800/90 overflow-hidden">
-      {!licenseActivated && (
-        <LcdLockedOverlay
-          title="Auto FBE Chống Hú Tự Động & Trợ Lý EQ Giọng Hát"
-          subtitle="Bộ quét đỉnh hú FFT thời gian thực 8 điểm Notch, tự động hạ thẳng vào EQ/RTA từng kênh và Trợ lý EQ Micro yêu cầu kích hoạt Key Offline."
-          serial={licenseSerial}
-          onUnlockClick={onOpenLicenseModal}
-        />
-      )}
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 min-w-0 flex-wrap">

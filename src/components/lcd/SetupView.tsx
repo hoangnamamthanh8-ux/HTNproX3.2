@@ -320,9 +320,6 @@ export const SetupView: React.FC<SetupViewProps> = ({
           >
             IN:{activeInCount} • OUT:{activeOutCount} • {Math.round(audioTelemetry.sampleRate / 1000)}kHz / {audioTelemetry.baseLatencyMs}ms
           </span>
-          <span className="text-[7px] font-mono-tech text-slate-400 whitespace-nowrap">
-            {licenseActivated ? 'PRO OK' : 'DEMO'}
-          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1">

@@ -284,9 +284,9 @@ interface LcdViewportProps {
 
 const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
   { page: 'METERS', label: 'HOME' },
-  { page: 'ROUTING', label: 'EQ/RTA' },
+  { page: 'ROUTING', label: 'COMP/GATE' },
   { page: 'SETUP', label: 'SETUP/IO' },
-  { page: 'LIBRARY', label: 'COM/GATE' },
+  { page: 'LIBRARY', label: 'HEATER DYN' },
   { page: 'EFFECTS', label: 'EFFECTS' },
   { page: 'AUTOFBE', label: 'AUTO FBE' },
   { page: 'MUTEG', label: 'IN/OUT' },
@@ -502,18 +502,6 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                 ↷
               </button>
             )}
-            <button
-              type="button"
-              onClick={props.onOpenLicenseModal}
-              data-testid="license-status-btn"
-              className={`hw-btn px-2 py-0.5 rounded text-[7px] font-extrabold cursor-pointer ${
-                props.licenseActivated
-                  ? 'border-emerald-500/50 text-emerald-300 bg-emerald-950/40'
-                  : 'border-amber-400 text-amber-300 bg-amber-950/50'
-              }`}
-            >
-              {props.licenseActivated ? '🔓 PRO KEY OK' : '🔒 NHẬP KEY OFFLINE'}
-            </button>
             {onChangeLcdTheme && (
               <div ref={themeMenuRef} className="relative">
                 <button
@@ -1022,6 +1010,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             activeFileName={props.activeFileName}
             onStopAudioFile={props.onStopAudioFile}
             onRoutePreferredKind={(k) => props.onRoutePreferredKind(k)}
+            onUpdateChannel={props.onUpdateChannel}
             registerTick={props.registerTick}
           />
         )}
@@ -1047,9 +1036,6 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
         </button>
         {BEZEL_TABS.map((t) => {
           const isAct = activeLcdPage === t.page || (t.page === 'SETUP' && activeLcdPage === 'CONNECT');
-          const isLocked =
-            !props.licenseActivated &&
-            (t.page === 'ROUTING' || t.page === 'EFFECTS' || t.page === 'AUTOFBE');
           return (
             <button
               key={t.page}
@@ -1059,7 +1045,6 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
               className={`bezel-btn hw-btn flex-1 rounded text-[7.5px] font-extrabold px-1 flex items-center justify-center gap-0.5 ${isAct ? 'active-blue' : ''}`}
             >
               <span>{t.label}</span>
-              {isLocked && <span className="text-[7px] text-amber-300" aria-hidden="true">🔒</span>}
             </button>
           );
         })}

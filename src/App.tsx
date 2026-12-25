@@ -160,26 +160,8 @@ const LCD_PAGE_CYCLE: LcdPageId[] = [
 
 function loadInitialLicense(): LicenseState {
   const defaultSerial = generateSerialFromDevice();
-  try {
-    const raw = localStorage.getItem(LICENSE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<LicenseState>;
-      if (parsed && parsed.activated && parsed.serial && parsed.activationCode) {
-        const check = verifyOfflineLicenseKey(parsed.serial, parsed.activationCode, defaultSerial);
-        if (check.valid) {
-          return {
-            activated: true,
-            serial: check.serial,
-            activationCode: parsed.activationCode.trim().toUpperCase(),
-          };
-        }
-      }
-    }
-  } catch {
-    // ignore storage read error
-  }
   return {
-    activated: false,
+    activated: true,
     serial: defaultSerial,
     activationCode: '',
   };

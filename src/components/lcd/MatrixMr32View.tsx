@@ -26,6 +26,7 @@ import {
   formatHzCompact,
   formatMatrixSourceLabel,
 } from '../../utils/dspMath';
+import { LiveSignalMatrixGrid } from './LiveSignalMatrixGrid';
 import { MeterTickPayload } from './MetersHomeView';
 
 interface MatrixMr32ViewProps {
@@ -69,10 +70,11 @@ interface MatrixMr32ViewProps {
   activeFileName?: string | null;
   onStopAudioFile?: (chId: number) => void;
   onRoutePreferredKind: (kind: 'AUTO' | 'USB18') => void;
+  onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
-type MatrixViewMode = 'MATRIX_MR32' | 'ZONE_DSP' | 'METERS_TOOLS';
+type MatrixViewMode = 'LIVE_LEDS' | 'MATRIX_MR32' | 'ZONE_DSP' | 'METERS_TOOLS';
 type UtilityMeterTab = 'CH1-16' | 'CH17-32' | 'MIXBUS' | 'AUXFX' | 'INOUT';
 
 const DEFAULT_XP: MatrixCrosspoint = {
@@ -116,11 +118,13 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
   activeFileName,
   onStopAudioFile,
   onRoutePreferredKind,
+  onUpdateChannel,
   registerTick,
 }) => {
-  const [viewMode, setViewMode] = useState<MatrixViewMode>('MATRIX_MR32');
+  const [viewMode, setViewMode] = useState<MatrixViewMode>('LIVE_LEDS');
   const [meterTab, setMeterTab] = useState<UtilityMeterTab>('CH1-16');
   const [copiedBusDsp, setCopiedBusDsp] = useState<MatrixBusDspClipboard | null>(null);
+  const liveGridTickRef = useRef<((info: MeterTickPayload) => void) | null>(null);
 
   const ledLevelRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const ledGrRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -212,6 +216,10 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
             dspGrRef.current.style.width = `${selGr}%`;
           }
         }
+      }
+
+      if (liveGridTickRef.current) {
+        liveGridTickRef.current(info);
       }
     });
     return () => registerTick(null);
@@ -360,6 +368,7 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
           </span>
           {(
             [
+              ['LIVE_LEDS', 'MATRIX LED LIVE'],
               ['MATRIX_MR32', 'ROUTING 32×6'],
               ['ZONE_DSP', 'ZONE DSP & DELAY'],
               ['METERS_TOOLS', 'METERS & TOOLS'],
@@ -392,6 +401,21 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
           </span>
         </div>
       </div>
+
+      {/* TAB 0: LIVE SIGNAL LED MATRIX (FX / AUX / MON / MAIN L/R) */}
+      {viewMode === 'LIVE_LEDS' && (
+        <LiveSignalMatrixGrid
+          channels={channels}
+          selectedChannel={selectedChannel}
+          matrixMr32={matrixMr32}
+          onSelectChannel={onSelectChannel}
+          onUpdateChannel={onUpdateChannel}
+          onUpdateMatrixCrosspoint={onUpdateMatrixCrosspoint}
+          onRegisterLiveTick={(fn) => {
+            liveGridTickRef.current = fn;
+          }}
+        />
+      )}
 
       {/* TAB 1: MATRIX MR32 32×6 ROUTING & OUTPUT MASTERS */}
       {viewMode === 'MATRIX_MR32' && (

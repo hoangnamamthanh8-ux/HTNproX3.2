@@ -160,7 +160,7 @@ export const ChEqView: React.FC<ChEqViewProps> = ({
       ctx.stroke();
 
       // Active FBE / Vocal Notch Markers
-      if (licenseActivated && Array.isArray(ch.fbeNotches)) {
+      if (Array.isArray(ch.fbeNotches)) {
         ch.fbeNotches
           .filter((n) => n.active)
           .forEach((n) => {

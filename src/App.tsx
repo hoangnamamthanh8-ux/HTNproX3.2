@@ -2,28 +2,34 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
 import { midiController } from './audio/midiEngine';
 import { wifiOscClient } from './audio/oscClient';
+import { FaderChannelPopup } from './components/FaderChannelPopup';
 import { StripMeterHandles } from './components/FaderStrip';
 import { LeftConsoleDeck } from './components/LeftConsoleDeck';
-import { MasterDock } from './components/MasterDock';
+import { DriveMeterHandles, MasterDock } from './components/MasterDock';
 import { ActiveModalType, ConsoleModals } from './components/Modals';
 import { LcdViewport } from './components/lcd/LcdViewport';
 import { MeterTickPayload } from './components/lcd/MetersHomeView';
 import {
   CH_15_EQ_FREQS,
+  DRIVE_WAY_IDS,
   GEQ_31_FREQS,
   HEATER_PRESETS_ORDER,
   MASTER_CH_ID,
   createInitialChannels,
+  createInitialDriveRackState,
   createInitialFxRackState,
   createInitialGeqState,
   createInitialMatrixMr32State,
   createInitialProQBands,
   createInitialXtecState,
+  hydrateDriveRackState,
   normalizeLcdThemeId,
 } from './data/consolePresets';
 import {
   BankLayerId,
   ChannelStripPresetId,
+  DriveRackState,
+  DriveWayId,
   EqBandKey,
   FullShowPayload,
   FxRackState,
@@ -48,6 +54,7 @@ import {
   MultiInputRoute,
   MultiOutputRoute,
   OutputBusTarget,
+  PreampModel,
   ProQBand,
   ScannedAudioDevice,
   ScannedOutputDevice,
@@ -296,6 +303,9 @@ export default function App() {
   const [matrixMr32State, setMatrixMr32State] = useState<MatrixMr32State>(() =>
     hydrateMatrixMr32State(savedShow?.matrixMr32State, createInitialMatrixMr32State()),
   );
+  const [driveRackState, setDriveRackState] = useState<DriveRackState>(() =>
+    hydrateDriveRackState(savedShow?.driveRackState),
+  );
   const [proQBands, setProQBands] = useState<ProQBand[]>(() =>
     Array.isArray(savedShow?.proQBands) && savedShow.proQBands.length > 0
       ? savedShow.proQBands
@@ -387,6 +397,7 @@ export default function App() {
   const [consoleRedoStack, setConsoleRedoStack] = useState<ConsoleUndoSnapshot[]>([]);
   const lastUndoPushMsRef = useRef<number>(0);
   const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
+  const [popupChId, setPopupChId] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const [audioDevices, setAudioDevices] = useState<ScannedAudioDevice[]>([]);
@@ -444,6 +455,11 @@ export default function App() {
   const gateGrRef = useRef<HTMLDivElement | null>(null);
   const dynGrRef = useRef<HTMLDivElement | null>(null);
   const stripMeterRefs = useRef<Map<number, StripMeterHandles>>(new Map());
+  const driveMeterRefs = useRef<Record<DriveWayId, DriveMeterHandles | null>>({
+    sub: null,
+    mid: null,
+    high: null,
+  });
   const lcdTickCbRef = useRef<((info: MeterTickPayload) => void) | null>(null);
   const lcdPeakTextRef = useRef<HTMLSpanElement | null>(null);
   const lcdClipBadgeRef = useRef<HTMLButtonElement | null>(null);
@@ -526,6 +542,7 @@ export default function App() {
     monoSum: boolean;
     licenseActivated: boolean;
     matrixMr32: MatrixMr32State;
+    driveRack: DriveRackState;
   } | null>(null);
 
   // Sync audio DSP selectively whenever mixer state changes
@@ -599,6 +616,10 @@ export default function App() {
       audioEngine.updateMatrixMr32(matrixMr32State, channels, licenseState.activated);
     }
 
+    if (!prev || prev.driveRack !== driveRackState) {
+      audioEngine.updateDriveRack(driveRackState);
+    }
+
     prevAudioSyncRef.current = {
       channels,
       xtec: xtecState,
@@ -611,6 +632,7 @@ export default function App() {
       monoSum: monoSumActive,
       licenseActivated: licenseState.activated,
       matrixMr32: matrixMr32State,
+      driveRack: driveRackState,
     };
   }, [
     channels,
@@ -624,6 +646,7 @@ export default function App() {
     monoSumActive,
     licenseState.activated,
     matrixMr32State,
+    driveRackState,
   ]);
 
   // Body ECO class sync
@@ -672,6 +695,7 @@ export default function App() {
           geqState,
           fxRackState,
           matrixMr32State,
+          driveRackState,
           globalParams,
           autoFbeActive,
           autoDucking,
@@ -707,6 +731,7 @@ export default function App() {
     geqState,
     fxRackState,
     matrixMr32State,
+    driveRackState,
     globalParams,
     autoFbeActive,
     autoDucking,
@@ -751,6 +776,7 @@ export default function App() {
     const chLevels = new Map<number, number>();
     const chGrs = new Map<number, number>();
     const lastDomPct = new Map<number, number>();
+    const lastDrivePct: Record<DriveWayId, number> = { sub: -1, mid: -1, high: -1 };
     let lastPreampPct = -1;
     let lastGatePct = '';
     let lastDynPct = -1;
@@ -828,6 +854,19 @@ export default function App() {
             if (handles.rail) handles.rail.style.height = pctStr;
             if (handles.slot) handles.slot.style.height = pctStr;
           }
+        }
+      }
+
+      const driveLevels = audioEngine.getDriveWayLevels();
+      for (const wayId of DRIVE_WAY_IDS) {
+        const dHandles = driveMeterRefs.current[wayId];
+        if (!dHandles) continue;
+        const dPct = Math.max(4, Math.min(100, Math.round(driveLevels[wayId])));
+        if (lastDrivePct[wayId] !== dPct) {
+          lastDrivePct[wayId] = dPct;
+          const pctStr = `${dPct}%`;
+          if (dHandles.rail) dHandles.rail.style.height = pctStr;
+          if (dHandles.slot) dHandles.slot.style.height = pctStr;
         }
       }
 
@@ -1051,6 +1090,39 @@ export default function App() {
   const registerMeterRef = useCallback((chId: number, handles: StripMeterHandles | null) => {
     if (handles) stripMeterRefs.current.set(chId, handles);
     else stripMeterRefs.current.delete(chId);
+  }, []);
+
+  const registerDriveMeterRef = useCallback((wayId: DriveWayId, handles: DriveMeterHandles | null) => {
+    driveMeterRefs.current[wayId] = handles;
+  }, []);
+
+  const handleDriveFaderChange = useCallback((wayId: DriveWayId, pct: number) => {
+    const clamped = Math.max(0, Math.min(100, pct));
+    setDriveRackState((prev) => ({
+      ...prev,
+      [wayId]: { ...prev[wayId], faderPct: clamped },
+    }));
+  }, []);
+
+  const handleDriveToggleMute = useCallback((wayId: DriveWayId) => {
+    setDriveRackState((prev) => ({
+      ...prev,
+      [wayId]: { ...prev[wayId], mute: !prev[wayId].mute },
+    }));
+  }, []);
+
+  const handleDriveToggleSolo = useCallback((wayId: DriveWayId) => {
+    setDriveRackState((prev) => ({
+      ...prev,
+      [wayId]: { ...prev[wayId], solo: !prev[wayId].solo },
+    }));
+  }, []);
+
+  const handleDriveTogglePolarity = useCallback((wayId: DriveWayId) => {
+    setDriveRackState((prev) => ({
+      ...prev,
+      [wayId]: { ...prev[wayId], polarity: !prev[wayId].polarity },
+    }));
   }, []);
 
   const registerLcdTick = useCallback((cb: ((info: MeterTickPayload) => void) | null) => {
@@ -1552,6 +1624,53 @@ export default function App() {
     setSendsOnFaderIdx(null);
   }, []);
 
+  const handleUpdatePreamp = useCallback(
+    (
+      chId: number,
+      patch: Partial<
+        Pick<
+          MixerChannel,
+          | 'gain'
+          | 'phantom48v'
+          | 'phase'
+          | 'preampPad20'
+          | 'preampModel'
+          | 'preampDrive'
+          | 'hpfOn'
+          | 'hpfFreq'
+          | 'pan'
+        >
+      >,
+    ) => {
+      const preampMap: Record<PreampModel, string> = {
+        CLEAN: 'PRE 01',
+        SSL: 'PRE 02',
+        API: 'PRE 03',
+        TUBE: 'PRE 04',
+        NEVE: 'PRE 08',
+      };
+      updateChannelWithLink(chId, (ch) => {
+        const next: Partial<MixerChannel> = { ...patch };
+        if (patch.preampModel !== undefined || patch.preampDrive !== undefined) {
+          const nextDrive = patch.preampDrive ?? ch.preampDrive ?? 0;
+          const nextModel = patch.preampModel ?? ch.preampModel ?? 'CLEAN';
+          const mappedSatDrive = Number(((Math.max(0, Math.min(100, nextDrive)) / 100) * 24).toFixed(1));
+          next.heater = {
+            ...ch.heater,
+            satPreamp: preampMap[nextModel] || 'PRE 01',
+            satDrive: mappedSatDrive,
+            stages: {
+              ...ch.heater.stages,
+              sat: nextDrive > 0 || (nextModel !== 'CLEAN' && mappedSatDrive > 0),
+            },
+          };
+        }
+        return next;
+      });
+    },
+    [updateChannelWithLink],
+  );
+
   const handleToggleLink = useCallback(
     (chId: number) => {
       recordUndoSnapshot();
@@ -1735,6 +1854,9 @@ export default function App() {
         }
         if (parsed.matrixMr32State && recallScope.fxRouting) {
           setMatrixMr32State(hydrateMatrixMr32State(parsed.matrixMr32State, createInitialMatrixMr32State()));
+        }
+        if (parsed.driveRackState && recallScope.fxRouting) {
+          setDriveRackState(hydrateDriveRackState(parsed.driveRackState));
         }
         if (parsed.globalParams) setGlobalParams(parsed.globalParams);
         if (typeof parsed.autoDucking === 'boolean') setAutoDucking(parsed.autoDucking);
@@ -2361,6 +2483,7 @@ export default function App() {
     setXtecState(createInitialXtecState());
     setFxRackState(createInitialFxRackState());
     setMatrixMr32State(createInitialMatrixMr32State());
+    setDriveRackState(createInitialDriveRackState());
     setProQBands(createInitialProQBands());
     setRoomEqActive(false);
     setMuteGroups([false, false, false, false, false, false]);
@@ -3263,6 +3386,7 @@ export default function App() {
               geqState,
               fxRackState,
               matrixMr32State,
+              driveRackState,
               globalParams,
               autoFbeActive,
               autoDucking,
@@ -3310,6 +3434,10 @@ export default function App() {
                 if (p.matrixMr32State) {
                   setMatrixMr32State(hydrateMatrixMr32State(p.matrixMr32State, createInitialMatrixMr32State()));
                   restoredSections.push('Matrix');
+                }
+                if (p.driveRackState) {
+                  setDriveRackState(hydrateDriveRackState(p.driveRackState));
+                  restoredSections.push('Drive');
                 }
                 if (p.globalParams) setGlobalParams(p.globalParams);
                 if (typeof p.autoDucking === 'boolean') setAutoDucking(p.autoDucking);
@@ -3874,6 +4002,7 @@ export default function App() {
         savedSceneSlots={savedSceneSlots}
         sceneNames={sceneNames}
         muteGroups={muteGroups}
+        driveRack={driveRackState}
         onSelectBankLayer={setActiveBankLayer}
         onSelectChannel={setSelectedChId}
         onToggleMute={handleToggleMute}
@@ -3882,13 +4011,64 @@ export default function App() {
         onClearSolo={handleClearSolo}
         onToggleLink={handleToggleLink}
         onFaderChange={handleFaderChange}
+        onDriveFaderChange={handleDriveFaderChange}
+        onDriveToggleMute={handleDriveToggleMute}
+        onDriveToggleSolo={handleDriveToggleSolo}
+        onDriveTogglePolarity={handleDriveTogglePolarity}
+        onOpenDriveRack={() => setActiveLcdPage('MATRIX')}
+        onRegisterDriveMeterRef={registerDriveMeterRef}
         onToggleSof={handleToggleSof}
         onExitSof={handleExitSof}
         onSaveCurrentScene={handleSaveCurrentScene}
         onLoadScene={handleLoadScene}
         onToggleMuteGroup={handleToggleMuteGroup}
         onRegisterMeterRef={registerMeterRef}
+        onOpenChannelPopup={(chId) => {
+          setSelectedChId(chId);
+          setPopupChId(chId);
+        }}
       />
+
+      {popupChId !== null && (() => {
+        const popupCh = channels.find((c) => c.id === popupChId);
+        if (!popupCh) return null;
+        const popupPartner = getLinkPartner(channels, popupCh);
+        return (
+          <FaderChannelPopup
+            channel={popupCh}
+            partner={popupPartner}
+            onClose={() => setPopupChId(null)}
+            onRename={(chId, name) =>
+              setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, name } : c)))
+            }
+            onSetCustomColor={(chId, customColor) =>
+              setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, customColor } : c)))
+            }
+            onSetIcon={(chId, icon: StripIconKey | null) =>
+              setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, icon } : c)))
+            }
+            onSetInputSource={(chId, src) => {
+              updateChannelWithLink(chId, () => ({ inputSource: src }));
+              if (src === 'MIC') {
+                if (!selectedAudioDeviceId) {
+                  showToast('Chưa có Soundcard Input đang cắm để mở MIC');
+                } else {
+                  void routeDeviceStreamToChannel(selectedAudioDeviceId, usbActiveLabel || 'Soundcard', chId);
+                }
+              }
+            }}
+            onToggleLink={handleToggleLink}
+            onUpdateChannel={(chId, patch) => updateChannelWithLink(chId, () => patch)}
+            onUpdatePreamp={handleUpdatePreamp}
+            onResetFaderUnity={(chId) => handleFaderChange(chId, 82)}
+            onOpenEqRta={(chId) => {
+              setSelectedChId(chId);
+              setActiveLcdPage('METERS');
+              setPopupChId(null);
+            }}
+          />
+        );
+      })()}
 
       <ConsoleModals
         activeModal={activeModal}

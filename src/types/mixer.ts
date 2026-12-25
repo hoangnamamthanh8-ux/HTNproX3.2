@@ -158,6 +158,9 @@ export interface MixerChannel {
   linked: boolean;
   phantom48v: boolean;
   phase: boolean;
+  preampPad20?: boolean;
+  preampModel?: PreampModel;
+  preampDrive?: number;
   pan: number;
   xtecInsert: boolean;
   fxSend: number;
@@ -175,6 +178,8 @@ export interface MixerChannel {
   grMeter: number;
   gateClosed: boolean;
 }
+
+export type PreampModel = 'CLEAN' | 'TUBE' | 'NEVE' | 'SSL' | 'API';
 
 export interface ProQBand {
   type: 'hpf' | 'bell' | 'shelf';
@@ -529,6 +534,7 @@ export interface FullShowPayload {
   geqState: GeqState;
   fxRackState: FxRackState;
   matrixMr32State?: MatrixMr32State;
+  driveRackState?: DriveRackState;
   globalParams: GlobalParams;
   autoFbeActive: boolean;
   autoDucking?: boolean;
@@ -620,3 +626,16 @@ export interface MatrixMr32State {
   buses: Record<MatrixBusId, MatrixOutputBus>;
 }
 
+export type DriveWayId = 'sub' | 'mid' | 'high';
+
+export interface DriveWayState {
+  id: DriveWayId;
+  label: 'SUB' | 'MID' | 'HIGH';
+  shortRange: string;
+  faderPct: number;
+  mute: boolean;
+  solo: boolean;
+  polarity: boolean;
+}
+
+export type DriveRackState = Record<DriveWayId, DriveWayState>;

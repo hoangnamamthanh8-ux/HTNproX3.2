@@ -752,10 +752,137 @@ body {
   padding: 3px 4px;
 }
 #master-utility-dock #cluster-master .ch-strip-card.is-master {
-  border-right: none;
+  border-right: 1px solid #06070a;
   border-left: none;
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
+  border-radius: 0;
+}
+
+/* 3-Way Drive Fader Rack (SUB / MID / HIGH) adjacent to Master */
+#cluster-drive-rack.drive-rack-dock {
+  background: linear-gradient(180deg, #171a22 0%, #11141a 40%, #0a0c11 41%, #0c0f15 100%);
+  border-right: 1px solid #06070a;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid #07090c;
+  display: flex;
+  flex-direction: column;
+  padding: 2px 2px 2px 2px;
+  gap: 2px;
+}
+.drive-rack-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1px 3px;
+  background: #0b0e14;
+  border: 1px solid #1e2636;
+  border-radius: 2px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 6.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #e2e8f0;
+  line-height: 1;
+  cursor: pointer;
+}
+.drive-rack-header:hover {
+  border-color: #38bdf8;
+  color: #7dd3fc;
+}
+.drive-strip-card {
+  background: linear-gradient(180deg, #191c23 0%, #14171e 40%, #0d0f14 41%, #0f1117 100%);
+  border-right: 1px solid #06070a;
+  border-left: 1px solid rgba(255, 255, 255, 0.03);
+  border-top: 2px solid #334155;
+  border-radius: 1.5px;
+  padding: 2px 2px 2px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  flex: 1 1 0%;
+  min-width: 48px;
+  height: 100%;
+  overflow: hidden;
+}
+.drive-strip-card:last-child { border-right: none; }
+.drive-strip-card.is-sub { border-top-color: #ff4038; }
+.drive-strip-card.is-mid { border-top-color: #2ee66b; }
+.drive-strip-card.is-high { border-top-color: #00cfff; }
+.drive-strip-badge {
+  width: 100%;
+  border-radius: 2px;
+  padding: 1.5px 2px;
+  text-align: center;
+  border: 1px solid rgba(0, 0, 0, 0.7);
+  cursor: pointer;
+  line-height: 1.05;
+}
+.drive-strip-badge.is-sub {
+  background: linear-gradient(180deg, #ff5850 0%, #b91c1c 100%);
+  color: #fff5f5;
+  border-color: #7f1d1d;
+}
+.drive-strip-badge.is-mid {
+  background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%);
+  color: #041208;
+  border-color: #166534;
+}
+.drive-strip-badge.is-high {
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  color: #04111a;
+  border-color: #075985;
+}
+.drive-pol-btn {
+  height: 12px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #272c36 0%, #1a1e26 100%);
+  border: 1px solid #101319;
+  color: #94a3b8;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 6.5px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.drive-pol-btn:hover { color: #f8fafc; border-color: #475569; }
+.drive-pol-btn.is-active {
+  background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
+  border-color: #fde68a;
+  color: #1a1102;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.55);
+}
+.fader-cap.drive-cap-sub {
+  width: 21px;
+  background: linear-gradient(180deg, #fecaca 0%, #ff4038 24%, #b91c1c 48%, #991b1b 54%, #ff4038 80%, #fee2e2 100%);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.95), 0 0 6px rgba(255, 64, 56, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+.fader-cap.drive-cap-mid {
+  width: 21px;
+  background: linear-gradient(180deg, #dcfce7 0%, #2ee66b 24%, #15803d 48%, #166534 54%, #2ee66b 80%, #bbf7d0 100%);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.95), 0 0 6px rgba(46, 230, 107, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+.fader-cap.drive-cap-high {
+  width: 21px;
+  background: linear-gradient(180deg, #e0f2fe 0%, #00cfff 24%, #0284c7 48%, #0369a1 54%, #00cfff 80%, #bae6fd 100%);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 207, 255, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+.drive-strip-card .strip-solo-key {
+  width: auto;
+  flex: 1 1 0%;
+  margin: 0;
+  border-radius: 2px;
+  font-size: 6px;
+}
+.drive-strip-card .strip-mute-key {
+  font-size: 6.5px;
+}
+.drive-strip-card .fader-db-row {
+  justify-content: center;
+  padding: 0;
 }
 
 /* SETUP Custom Color & Instrument Icon Picker */

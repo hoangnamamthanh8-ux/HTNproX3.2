@@ -1,5 +1,7 @@
 import {
   CH_15_EQ_FREQS,
+  DRIVE_CROSSOVER_HZ,
+  DRIVE_WAY_IDS,
   FX1_CH_ID,
   FX2_CH_ID,
   FX3_CH_ID,
@@ -11,6 +13,8 @@ import {
   X32_PLUGIN_CATALOG,
 } from '../data/consolePresets';
 import {
+  DriveRackState,
+  DriveWayId,
   FxRackState,
   FxSlotId,
   GeqState,
@@ -238,6 +242,15 @@ export class MixerAudioEngine {
   preferredLatencyHint: AudioContextLatencyCategory | number = 'interactive';
   defaultOutGain: GainNode | null = null;
   defaultDestinationMuted = false;
+  driveOutSum: GainNode | null = null;
+  driveWayGains: Record<DriveWayId, GainNode | null> = { sub: null, mid: null, high: null };
+  driveAnalysers: Record<DriveWayId, AnalyserNode | null> = { sub: null, mid: null, high: null };
+  private driveTimeBufs: Record<DriveWayId, Float32Array<ArrayBuffer>> = {
+    sub: new Float32Array(new ArrayBuffer(256 * 4)),
+    mid: new Float32Array(new ArrayBuffer(256 * 4)),
+    high: new Float32Array(new ArrayBuffer(256 * 4)),
+  };
+  private lastDriveRackState: DriveRackState | null = null;
   private duckIdleResetDone = true;
 
   isRecordingWav = false;
@@ -486,8 +499,69 @@ export class MixerAudioEngine {
     this.masterCompressor.connect(this.masterAnalyser);
     this.defaultOutGain = ctx.createGain();
     this.defaultOutGain.gain.value = this.defaultDestinationMuted ? 0 : 1;
-    this.masterAnalyser.connect(this.defaultOutGain);
+
+    // Complementary 3-Way Drive Crossover (SUB <90Hz, MID 90-2.5kHz, HIGH >2.5kHz)
+    // Exact algebraic unity sum: sub + mid + ((x - sub) - mid) === x
+    const subFilter = ctx.createBiquadFilter();
+    subFilter.type = 'lowpass';
+    subFilter.frequency.value = DRIVE_CROSSOVER_HZ.subMid;
+    subFilter.Q.value = -6.02;
+
+    const subInvert = ctx.createGain();
+    subInvert.gain.value = -1;
+
+    const upperSum = ctx.createGain();
+    upperSum.gain.value = 1;
+
+    const midFilter = ctx.createBiquadFilter();
+    midFilter.type = 'lowpass';
+    midFilter.frequency.value = DRIVE_CROSSOVER_HZ.midHigh;
+    midFilter.Q.value = -6.02;
+
+    const midInvert = ctx.createGain();
+    midInvert.gain.value = -1;
+
+    const highSum = ctx.createGain();
+    highSum.gain.value = 1;
+
+    const driveOutSum = ctx.createGain();
+    driveOutSum.gain.value = 1;
+    this.driveOutSum = driveOutSum;
+
+    this.masterAnalyser.connect(subFilter);
+    this.masterAnalyser.connect(upperSum);
+    subFilter.connect(subInvert);
+    subInvert.connect(upperSum);
+
+    upperSum.connect(midFilter);
+    upperSum.connect(highSum);
+    midFilter.connect(midInvert);
+    midInvert.connect(highSum);
+
+    const bandSources: Record<DriveWayId, AudioNode> = {
+      sub: subFilter,
+      mid: midFilter,
+      high: highSum,
+    };
+
+    DRIVE_WAY_IDS.forEach((wayId) => {
+      const g = ctx.createGain();
+      g.gain.value = 1;
+      const an = ctx.createAnalyser();
+      an.fftSize = 256;
+      an.smoothingTimeConstant = 0.72;
+      bandSources[wayId].connect(g);
+      g.connect(driveOutSum);
+      g.connect(an);
+      this.driveWayGains[wayId] = g;
+      this.driveAnalysers[wayId] = an;
+    });
+
+    driveOutSum.connect(this.defaultOutGain);
     this.defaultOutGain.connect(ctx.destination);
+    if (this.lastDriveRackState) {
+      this.updateDriveRack(this.lastDriveRackState);
+    }
 
     this.masterSplitter = ctx.createChannelSplitter(2);
     this.masterAnalyserL = ctx.createAnalyser();
@@ -1532,6 +1606,37 @@ export class MixerAudioEngine {
     return out;
   }
 
+  updateDriveRack(driveState: DriveRackState) {
+    this.lastDriveRackState = driveState;
+    if (!this.ctx || !this.driveOutSum) return;
+    const now = this.ctx.currentTime;
+    const anySolo = DRIVE_WAY_IDS.some((id) => driveState[id]?.solo);
+    DRIVE_WAY_IDS.forEach((id) => {
+      const g = this.driveWayGains[id];
+      const way = driveState[id];
+      if (!g || !way) return;
+      const audible = !way.mute && (!anySolo || way.solo);
+      const lin = audible ? faderPctToLinearGain(way.faderPct) * (way.polarity ? -1 : 1) : 0;
+      g.gain.setTargetAtTime(lin, now, 0.015);
+    });
+  }
+
+  getDriveWayLevels(): Record<DriveWayId, number> {
+    const out: Record<DriveWayId, number> = { sub: 4, mid: 4, high: 4 };
+    if (!this.isAudioRunning || !this.ctx) return out;
+    DRIVE_WAY_IDS.forEach((id) => {
+      const an = this.driveAnalysers[id];
+      if (!an) return;
+      const buf = this.driveTimeBufs[id];
+      an.getFloatTimeDomainData(buf);
+      const { rmsDb } = computeWaveformPeakRms(buf);
+      if (rmsDb > -60) {
+        out[id] = Math.min(100, Math.max(4, Math.round(((rmsDb + 60) / 60) * 96 + 4)));
+      }
+    });
+    return out;
+  }
+
   updateAllChannels(
     channels: MixerChannel[],
     ctxParams: {
@@ -1907,6 +2012,9 @@ export class MixerAudioEngine {
     this.masterWorkletActive = false;
     this.masterLimiterGrDb = 0;
     this.defaultOutGain = null;
+    this.driveOutSum = null;
+    this.driveWayGains = { sub: null, mid: null, high: null };
+    this.driveAnalysers = { sub: null, mid: null, high: null };
     return { recreated: true, sampleRate: this.preferredSampleRate };
   }
 

@@ -2632,12 +2632,26 @@ export function countActiveFxSendChannels(
  * while input channels keep the +10 dB headroom calibration offset.
  */
 export function computeChannelPreampLinearGain(
-  ch: Pick<MixerChannel, 'kind' | 'gain' | 'phase' | 'heater'>,
+  ch: Pick<MixerChannel, 'kind' | 'gain' | 'phase' | 'heater'> & { preampPad20?: boolean },
 ): number {
   const phaseSign = ch.phase ? -1 : 1;
   const trimDb = ch.heater?.inputTrimDb ?? 0;
-  const db = ch.kind === 'fx' ? (ch.gain || 0) + trimDb : ch.gain + trimDb - 10;
+  const padDb = ch.preampPad20 ? -20 : 0;
+  const db = ch.kind === 'fx' ? (ch.gain || 0) + trimDb + padDb : ch.gain + trimDb + padDb - 10;
   return Math.pow(10, db / 20) * phaseSign;
+}
+
+const MUSICAL_NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+export function freqToMusicalNote(freqHz: number): string {
+  if (!Number.isFinite(freqHz) || freqHz <= 10) return '—';
+  const midiFloat = 69 + 12 * Math.log2(freqHz / 440);
+  const midi = Math.round(midiFloat);
+  const cents = Math.round((midiFloat - midi) * 100);
+  const noteName = MUSICAL_NOTE_NAMES[((midi % 12) + 12) % 12];
+  const octave = Math.floor(midi / 12) - 1;
+  const cStr = cents >= 0 ? `+${String(cents).padStart(2, '0')}c` : `-${String(Math.abs(cents)).padStart(2, '0')}c`;
+  return `${noteName}${octave} ${cStr}`;
 }
 
 export function normalizeHexColor(raw: string | null | undefined, fallback = '#102033'): string {

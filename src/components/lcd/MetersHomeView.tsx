@@ -7,6 +7,7 @@ import {
   evalProQBandDb,
   findNearest15BandIndex,
   formatHzCompact,
+  freqToMusicalNote,
 } from '../../utils/dspMath';
 import { audioEngine } from '../../audio/audioEngine';
 
@@ -47,6 +48,11 @@ interface MetersHomeViewProps {
   roomEqActive?: boolean;
   onToggleRoomEq?: () => void;
   onSelectGeqBand: (idx: number) => void;
+  onToggleChannelFbe?: (chId: number) => void;
+  onScanFbeChannel?: (chId: number, source?: 'fbe' | 'vocal') => void;
+  onClearFbeNotches?: (chId: number) => void;
+  onToggleFbeNotch?: (chId: number, idx: number) => void;
+  lastFbeEvent?: string | null;
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
@@ -81,19 +87,26 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   roomEqActive = false,
   onToggleRoomEq,
   onSelectGeqBand,
+  onToggleChannelFbe,
+  onScanFbeChannel,
+  onClearFbeNotches,
+  onToggleFbeNotch,
+  lastFbeEvent,
   registerTick,
 }) => {
   const [topRightMode, setTopRightMode] = useState<'room_rta' | 'ir_phase' | 'vectorscope'>('room_rta');
-  const [rtaSource, setRtaSource] = useState<'post' | 'pre' | 'ch'>('post');
+  const [rtaSource, setRtaSource] = useState<'post' | 'pre' | 'ch'>('ch');
   const [rtaStyle, setRtaStyle] = useState<'wave' | 'bars' | 'dual'>('dual');
   const [rtaSpeed, setRtaSpeed] = useState<'fast' | 'med' | 'slow'>('med');
   const [showProblems, setShowProblems] = useState<boolean>(true);
   const [showBandsOverlay, setShowBandsOverlay] = useState<boolean>(true);
+  const [showSplitGhost, setShowSplitGhost] = useState<boolean>(true);
   const [spotFreqHz, setSpotFreqHz] = useState<number>(1000);
   const [rtaHoldOn, setRtaHoldOn] = useState<boolean>(true);
   const [showBottomRta, setShowBottomRta] = useState<boolean>(true);
   const [bottomRightMode, setBottomRightMode] = useState<'ch15' | 'geq31'>('geq31');
   const [selected15Idx, setSelected15Idx] = useState<number>(8);
+  const [hudBandQ, setHudBandQ] = useState<number>(1.0);
 
   const homeLevelLRef = useRef<HTMLDivElement | null>(null);
   const homeLevelRRef = useRef<HTMLDivElement | null>(null);
@@ -151,11 +164,13 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     rtaSpeed,
     showProblems,
     showBandsOverlay,
+    showSplitGhost,
     spotFreqHz,
     rtaHoldOn,
     showBottomRta,
     bottomRightMode,
     selected15Idx,
+    hudBandQ,
   });
   propsRef.current = {
     proQBands,
@@ -170,11 +185,13 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     rtaSpeed,
     showProblems,
     showBandsOverlay,
+    showSplitGhost,
     spotFreqHz,
     rtaHoldOn,
     showBottomRta,
     bottomRightMode,
     selected15Idx,
+    hudBandQ,
   };
 
   const drawIrPhase = (ctx: CanvasRenderingContext2D, cw: number, ch: number) => {
@@ -405,12 +422,13 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     }
 
     const bg = ctx.createLinearGradient(0, 0, 0, ch);
-    bg.addColorStop(0, '#091119');
-    bg.addColorStop(1, '#060a10');
+    bg.addColorStop(0, '#070c16');
+    bg.addColorStop(0.55, '#050a14');
+    bg.addColorStop(1, '#04070e');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, cw, ch);
 
-    const padL = 34;
+    const padL = 28;
     const padR = 8;
     const padT = 13;
     const padB = 13;
@@ -418,58 +436,74 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     const plotH = ch - padT - padB;
     const minDb = -90;
     const maxDb = 6;
+    const eqZeroY = padT + plotH * 0.5;
+    const eqHalfSpan = plotH * 0.44;
+    const yFromEqDb = (db: number) => eqZeroY - (Math.max(-18, Math.min(18, db)) / 18) * eqHalfSpan;
 
     const xFromFreq = (f: number) =>
       padL + ((Math.log10(Math.max(20, Math.min(24000, f))) - Math.log10(20)) / Math.log10(24000 / 20)) * plotW;
     const yFromDb = (db: number) =>
       padT + ((maxDb - Math.max(minDb, Math.min(maxDb, db))) / (maxDb - minDb)) * plotH;
 
-    // Horizontal dBFS grid
-    [0, -15, -30, -45, -60, -75].forEach((db) => {
-      const y = yFromDb(db);
-      ctx.strokeStyle = db === -30 ? 'rgba(148,163,184,0.22)' : 'rgba(148,163,184,0.08)';
+    // Subtle vertical rainbow glow curtains behind active 15-band nodes (Image 1 aesthetic)
+    const glowGains = propsRef.current.selectedChannel.eq15Gains || [];
+    for (let gi = 0; gi < CH_15_EQ_FREQS.length; gi++) {
+      const col = CH_15_NODE_COLORS[gi % CH_15_NODE_COLORS.length];
+      const gx = xFromFreq(CH_15_EQ_FREQS[gi]);
+      const gAbs = Math.abs(glowGains[gi] ?? 0);
+      const alpha = gi === propsRef.current.selected15Idx ? 0.14 : Math.min(0.11, 0.025 + gAbs * 0.008);
+      const rg = ctx.createRadialGradient(gx, eqZeroY, 4, gx, eqZeroY, Math.max(36, plotW * 0.07));
+      rg.addColorStop(0, `${col}${Math.round(alpha * 255).toString(16).padStart(2, '0')}`);
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(padL, padT, plotW, plotH);
+    }
+
+    // Horizontal EQ dB grid (+18 .. -18 matching Image 1)
+    [18, 12, 6, 0, -6, -12, -18].forEach((db) => {
+      const y = yFromEqDb(db);
+      ctx.strokeStyle = db === 0 ? 'rgba(248,250,252,0.28)' : 'rgba(148,163,184,0.09)';
+      ctx.lineWidth = db === 0 ? 1.2 : 1;
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(cw - padR, y);
       ctx.stroke();
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '600 6.5px monospace';
-      ctx.fillText(`${db}`, 4, y + 2);
+      ctx.fillStyle = db === 0 ? '#e2e8f0' : '#94a3b8';
+      ctx.font = '700 6.5px monospace';
+      ctx.fillText(db > 0 ? `+${db}` : `${db}`, 3, y + 2);
     });
 
-    // Zone labels across top
+    // Vertical log frequency grid & labels across top
+    [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].forEach((f) => {
+      const x = xFromFreq(f);
+      ctx.strokeStyle = 'rgba(148,163,184,0.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, ch - padB);
+      ctx.stroke();
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '700 6.5px monospace';
+      const lbl = f >= 1000 ? `${f / 1000}k` : String(f);
+      ctx.fillText(lbl, Math.min(cw - 18, Math.max(padL, x - 5)), 9);
+    });
+
+    // Frequency band label footer
     const zones: [string, number, number][] = [
-      ['SUB-BASS', 20, 50],
-      ['BASS', 50, 250],
-      ['LOW MIDS', 250, 500],
-      ['MIDS', 500, 2000],
-      ['PRESENCE', 2000, 5000],
-      ['HIGHS', 5000, 24000],
+      ['SUB', 20, 60],
+      ['BASS', 60, 250],
+      ['LOW MID', 250, 600],
+      ['MID', 600, 2200],
+      ['PRESENCE', 2200, 6000],
+      ['AIR', 6000, 20000],
     ];
-    zones.forEach(([lbl, f1, f2], zi) => {
+    zones.forEach(([lbl, f1, f2]) => {
       const x1 = xFromFreq(f1);
       const x2 = xFromFreq(f2);
-      if (zi > 0) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(148,163,184,0.12)';
-        ctx.setLineDash([2, 3]);
-        ctx.beginPath();
-        ctx.moveTo(x1, padT);
-        ctx.lineTo(x1, ch - padB);
-        ctx.stroke();
-        ctx.restore();
-      }
-      ctx.fillStyle = 'rgba(148,163,184,0.72)';
-      ctx.font = '700 6px monospace';
+      ctx.fillStyle = 'rgba(148,163,184,0.52)';
+      ctx.font = '700 5.5px monospace';
       const tw = ctx.measureText(lbl).width;
-      if (x2 - x1 > tw + 6) ctx.fillText(lbl, (x1 + x2) / 2 - tw / 2, 8.5);
-    });
-
-    [20, 50, 100, 250, 500, 1000, 2000, 5000, 10000, 24000].forEach((f) => {
-      const x = xFromFreq(f);
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '600 6.5px monospace';
-      ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), Math.min(cw - 18, x - 5), ch - 2.5);
+      if (x2 - x1 > tw + 6) ctx.fillText(lbl, (x1 + x2) / 2 - tw / 2, ch - 3);
     });
 
     const N_RTA = 96;
@@ -623,73 +657,220 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       ctx.restore();
     }
 
-    // 3) Real Active EQ Response Overlay (ONLY drawn when EQ/GEQ is actually non-flat; zero static line)
+    // 3) Image-1 Rainbow Split EQ Curves + Numbered Circular Nodes + Amber "A" Split Nodes + White Composite Sum Curve
     if (showEqCurve) {
-      const hasActiveChEq =
-        selCh.eqOn &&
-        (selCh.hpfOn ||
-          selCh.lpfOn ||
-          Object.values(selCh.eqBands).some((b) => Math.abs(b.gain) > 0.1) ||
-          (selCh.eq15Gains || []).some((g) => Math.abs(g) > 0.1) ||
-          (selCh.fbeNotches || []).some((n) => n.active));
-      const hasActiveGeq = gActive && gBands.some((g) => Math.abs(g) > 0.1);
+      const chGains =
+        Array.isArray(selCh.eq15Gains) && selCh.eq15Gains.length === 15
+          ? selCh.eq15Gains
+          : new Array(15).fill(0);
+      const selNodeIdx = propsRef.current.selected15Idx;
+      const showGhost = propsRef.current.showSplitGhost;
+      const activeNotches = (selCh.fbeNotches || []).filter((n) => n.active);
 
-      if (srcMode === 'ch' ? hasActiveChEq : hasActiveGeq || hasActiveChEq) {
-        ctx.save();
-        ctx.beginPath();
-        for (let px = 0; px <= plotW; px += 4) {
-          const f = 20 * Math.pow(24000 / 20, px / plotW);
-          let eqDb = 0;
-          if (srcMode === 'ch') {
-            eqDb = evalCombinedChannelEqDb(f, {
-              eqOn: selCh.eqOn,
-              eqModel: selCh.eqModel,
-              eqBands: selCh.eqBands,
-              eq15Gains: selCh.eq15Gains,
-              freqs15: CH_15_EQ_FREQS,
-              hpfOn: selCh.hpfOn,
-              hpfFreq: selCh.hpfFreq,
-              lpfOn: selCh.lpfOn,
-              lpfFreq: selCh.lpfFreq,
-              fbeNotches: selCh.fbeNotches,
-              licenseActivated: true,
-            }).totalDb;
-          } else if (hasActiveGeq) {
-            const pos = (Math.log10(Math.max(20, Math.min(20000, f))) / 3) * 30;
-            const i0 = Math.max(0, Math.min(30, Math.floor(pos)));
-            const i1 = Math.max(0, Math.min(30, Math.ceil(pos)));
-            const frac = pos - i0;
-            eqDb = (gBands[i0] || 0) * (1 - frac) + (gBands[i1] || 0) * frac;
-          } else {
-            eqDb = evalCombinedChannelEqDb(f, {
-              eqOn: selCh.eqOn,
-              eqModel: selCh.eqModel,
-              eqBands: selCh.eqBands,
-              eq15Gains: selCh.eq15Gains,
-              freqs15: CH_15_EQ_FREQS,
-              hpfOn: selCh.hpfOn,
-              hpfFreq: selCh.hpfFreq,
-              lpfOn: selCh.lpfOn,
-              lpfFreq: selCh.lpfFreq,
-              fbeNotches: selCh.fbeNotches,
-              licenseActivated: true,
-            }).totalDb;
+      // 3a) Individual glowing colored bell curves for non-flat bands (or active selected band)
+      const qWidth = Math.max(0.18, Math.min(1.6, 0.9 / Math.max(0.5, propsRef.current.hudBandQ)));
+      for (let bi = 0; bi < 15; bi++) {
+        const gVal = chGains[bi] ?? 0;
+        const col = CH_15_NODE_COLORS[bi % CH_15_NODE_COLORS.length];
+        const f0 = CH_15_EQ_FREQS[bi];
+        if (Math.abs(gVal) > 0.1 || bi === selNodeIdx) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(padL, eqZeroY);
+          for (let px = 0; px <= plotW; px += 4) {
+            const f = 20 * Math.pow(24000 / 20, px / plotW);
+            const oct = Math.log2(f / f0);
+            const val = gVal * Math.exp(-(oct * oct) / (2 * qWidth * qWidth));
+            ctx.lineTo(padL + px, yFromEqDb(val));
           }
-          const y = padT + plotH * 0.45 - (Math.max(-18, Math.min(18, eqDb)) / 18) * (plotH * 0.36);
-          if (px === 0) ctx.moveTo(padL + px, y);
-          else ctx.lineTo(padL + px, y);
+          ctx.lineTo(padL + plotW, eqZeroY);
+          ctx.closePath();
+          ctx.fillStyle = `${col}${bi === selNodeIdx ? '30' : '1d'}`;
+          ctx.fill();
+
+          ctx.beginPath();
+          for (let px = 0; px <= plotW; px += 4) {
+            const f = 20 * Math.pow(24000 / 20, px / plotW);
+            const oct = Math.log2(f / f0);
+            const val = gVal * Math.exp(-(oct * oct) / (2 * qWidth * qWidth));
+            const y = yFromEqDb(val);
+            if (px === 0) ctx.moveTo(padL + px, y);
+            else ctx.lineTo(padL + px, y);
+          }
+          ctx.strokeStyle = col;
+          ctx.lineWidth = bi === selNodeIdx ? 1.8 : 1.15;
+          ctx.stroke();
+
+          // Split Attack dashed orange curve (Image 1 signature style)
+          if (showGhost && Math.abs(gVal) > 1.2) {
+            const atkVal = gVal * 1.32;
+            ctx.beginPath();
+            for (let px = 0; px <= plotW; px += 4) {
+              const f = 20 * Math.pow(24000 / 20, px / plotW);
+              const oct = Math.log2(f / f0);
+              const y = yFromEqDb(atkVal * Math.exp(-(oct * oct) / (2 * qWidth * 0.72 * (qWidth * 0.72))));
+              if (px === 0) ctx.moveTo(padL + px, y);
+              else ctx.lineTo(padL + px, y);
+            }
+            ctx.strokeStyle = 'rgba(251, 146, 60, 0.78)';
+            ctx.lineWidth = 1.1;
+            ctx.setLineDash([4, 3]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          ctx.restore();
         }
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([4, 2]);
-        ctx.stroke();
-        ctx.restore();
       }
 
-      // 3b) Interactive Master Room EQ (6-band Pro-Q overlay & draggable nodes when ROOM EQ is active)
+      // 3b) Sharp Glowing Feedback Notch Spikes (for captured howling frequencies on selected CH)
+      activeNotches.forEach((n) => {
+        const nx = xFromFreq(n.freq);
+        const ny = yFromEqDb(Math.max(-18, n.gain));
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(nx - 14, eqZeroY);
+        ctx.quadraticCurveTo(nx - 4, eqZeroY, nx, Math.min(ch - padB - 2, ny + 4));
+        ctx.quadraticCurveTo(nx + 4, eqZeroY, nx + 14, eqZeroY);
+        ctx.strokeStyle = n.source === 'vocal' ? '#34d399' : '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.shadowColor = n.source === 'vocal' ? '#10b981' : '#0ea5e9';
+        ctx.shadowBlur = 10;
+        ctx.stroke();
+
+        // Vertical laser indicator
+        ctx.beginPath();
+        ctx.moveTo(nx, padT);
+        ctx.lineTo(nx, ch - padB);
+        ctx.strokeStyle = n.source === 'vocal' ? 'rgba(52,211,153,0.4)' : 'rgba(244,63,94,0.45)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 2]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Badge label with Hz + cut dB
+        const tag = `${formatHzCompact(n.freq)} ${n.gain.toFixed(0)}dB`;
+        ctx.font = '800 6.5px monospace';
+        const tw = ctx.measureText(tag).width + 6;
+        const bx = Math.min(cw - padR - tw, Math.max(padL, nx - tw / 2));
+        const by = Math.min(ch - padB - 13, Math.max(padT + 2, ny - 13));
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = n.source === 'vocal' ? 'rgba(6, 78, 59, 0.92)' : 'rgba(136, 19, 55, 0.92)';
+        ctx.strokeStyle = n.source === 'vocal' ? '#34d399' : '#fb7185';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, tw, 11, 2.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.fillText(tag, bx + 3, by + 8);
+        ctx.restore();
+      });
+
+      // 3c) Crisp glowing white Composite EQ Curve (combined channel EQ + HPF/LPF + FBE notches)
+      ctx.save();
+      ctx.beginPath();
+      for (let px = 0; px <= plotW; px += 3) {
+        const f = 20 * Math.pow(24000 / 20, px / plotW);
+        let eqDb = 0;
+        if (srcMode === 'ch' || !gActive) {
+          eqDb = evalCombinedChannelEqDb(f, {
+            eqOn: selCh.eqOn,
+            eqModel: selCh.eqModel,
+            eqBands: selCh.eqBands,
+            eq15Gains: chGains,
+            freqs15: CH_15_EQ_FREQS,
+            hpfOn: selCh.hpfOn,
+            hpfFreq: selCh.hpfFreq,
+            lpfOn: selCh.lpfOn,
+            lpfFreq: selCh.lpfFreq,
+            fbeNotches: selCh.fbeNotches,
+            licenseActivated: true,
+          }).totalDb;
+        } else {
+          const pos = (Math.log10(Math.max(20, Math.min(20000, f))) / 3) * 30;
+          const i0 = Math.max(0, Math.min(30, Math.floor(pos)));
+          const i1 = Math.max(0, Math.min(30, Math.ceil(pos)));
+          const frac = pos - i0;
+          eqDb = (gBands[i0] || 0) * (1 - frac) + (gBands[i1] || 0) * frac;
+        }
+        const y = yFromEqDb(eqDb);
+        if (px === 0) ctx.moveTo(padL + px, y);
+        else ctx.lineTo(padL + px, y);
+      }
+      ctx.strokeStyle = selCh.eqOn ? 'rgba(248, 250, 252, 0.94)' : 'rgba(148, 163, 184, 0.5)';
+      ctx.lineWidth = 2;
+      ctx.shadowColor = 'rgba(255, 255, 255, 0.35)';
+      ctx.shadowBlur = selCh.eqOn ? 6 : 0;
+      ctx.stroke();
+      ctx.restore();
+
+      // 3d) Numbered Glowing Circular Band Nodes (1..15) + Amber "A" Split Ghost Nodes (Image 1!)
+      for (let bi = 0; bi < 15; bi++) {
+        const gVal = chGains[bi] ?? 0;
+        const bx = xFromFreq(CH_15_EQ_FREQS[bi]);
+        const by = yFromEqDb(gVal);
+        const col = CH_15_NODE_COLORS[bi % CH_15_NODE_COLORS.length];
+        const isSel = bi === selNodeIdx;
+
+        // Connected amber Split Attack ghost node (e.g. "2A", "4A", "7A") when band is boosted/cut
+        if (showGhost && Math.abs(gVal) > 1.2) {
+          const ay = yFromEqDb(Math.max(-17, Math.min(17, gVal * 1.32)));
+          ctx.save();
+          ctx.strokeStyle = 'rgba(251, 146, 60, 0.72)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 2]);
+          ctx.beginPath();
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx + 7, ay);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.arc(bx + 7, ay, 6.2, 0, Math.PI * 2);
+          ctx.fillStyle = '#d97706';
+          ctx.fill();
+          ctx.strokeStyle = '#fde68a';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = '#fff';
+          ctx.font = '800 5.5px monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`${bi + 1}A`, bx + 7, ay + 0.5);
+          ctx.restore();
+        }
+
+        ctx.save();
+        if (isSel) {
+          ctx.beginPath();
+          ctx.arc(bx, by, 10.5, 0, Math.PI * 2);
+          ctx.fillStyle = `${col}44`;
+          ctx.fill();
+        }
+        ctx.beginPath();
+        ctx.arc(bx, by, isSel ? 7.6 : 6.4, 0, Math.PI * 2);
+        ctx.fillStyle = isSel ? col : '#0b1120';
+        ctx.shadowColor = col;
+        ctx.shadowBlur = isSel ? 12 : 4;
+        ctx.fill();
+        ctx.strokeStyle = isSel ? '#ffffff' : col;
+        ctx.lineWidth = isSel ? 1.8 : 1.5;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        ctx.fillStyle = isSel ? '#050810' : '#f8fafc';
+        ctx.font = '800 6.2px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(bi + 1), bx, by + 0.5);
+        ctx.restore();
+      }
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+
+      // 3e) Interactive Master Room EQ (6-band Pro-Q overlay when ROOM EQ is active)
       if (rEqActive && pqBands.length > 0) {
-        const zeroY = padT + plotH * 0.45;
-        const eqScale = (plotH * 0.36) / 15;
+        const zeroY = eqZeroY;
+        const eqScale = eqHalfSpan / 18;
         ctx.save();
         ctx.beginPath();
         for (let px = 0; px <= plotW; px += 4) {
@@ -711,14 +892,8 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
           const dbDraw = b.type === 'hpf' ? 0 : Math.max(-15, Math.min(15, b.gain));
           const by = zeroY - dbDraw * eqScale;
           const isSel = idx === pqSelIdx;
-          if (isSel) {
-            ctx.beginPath();
-            ctx.arc(bx, by, 7.5, 0, Math.PI * 2);
-            ctx.fillStyle = b.fill || 'rgba(245, 158, 11, 0.28)';
-            ctx.fill();
-          }
           ctx.beginPath();
-          ctx.arc(bx, by, isSel ? 4.4 : 3.4, 0, Math.PI * 2);
+          ctx.arc(bx, by, isSel ? 4.8 : 3.4, 0, Math.PI * 2);
           ctx.fillStyle = b.color || '#f59e0b';
           ctx.fill();
           ctx.strokeStyle = isSel ? '#ffffff' : '#0f172a';
@@ -1220,11 +1395,13 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     rtaSpeed,
     showProblems,
     showBandsOverlay,
+    showSplitGhost,
     spotFreqHz,
     rtaHoldOn,
     showBottomRta,
     bottomRightMode,
     selected15Idx,
+    hudBandQ,
   ]);
 
   useEffect(() => {
@@ -1327,7 +1504,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     const cvs = proqCanvasRef.current;
     if (!cvs) return;
     const rect = cvs.getBoundingClientRect();
-    const padL = 34;
+    const padL = 28;
     const padR = 8;
     const padT = 13;
     const padB = 13;
@@ -1336,6 +1513,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     const px = Math.max(0, Math.min(plotW, e.clientX - rect.left - padL));
     const py = Math.max(0, Math.min(plotH, e.clientY - rect.top - padT));
     const freq = Math.max(20, Math.min(20000, 20 * Math.pow(24000 / 20, px / plotW)));
+    const srcModeForDrag = rtaSource;
     let targetBandIdx = dragProQBandIdxRef.current ?? selectedProQIdx;
     if (isDown) {
       dragProQRef.current = true;
@@ -1365,14 +1543,20 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       onSelectGeqBand(geqIdx);
       if (roomEqActive && proQBands[targetBandIdx]) {
         const band = proQBands[targetBandIdx];
-        const zeroY = plotH * 0.45;
-        const eqScale = (plotH * 0.36) / 15;
+        const zeroY = plotH * 0.5;
+        const eqScale = (plotH * 0.44) / 18;
         const gainRaw = (zeroY - py) / eqScale;
         const gain = Math.max(-15, Math.min(15, Math.round(gainRaw * 2) / 2));
         onUpdateProQBand(targetBandIdx, {
           freq: Math.round(freq),
           ...(band.type !== 'hpf' ? { gain } : {}),
         });
+      } else if (srcModeForDrag === 'ch' && showBandsOverlay) {
+        const zeroY = plotH * 0.5;
+        const eqScale = (plotH * 0.44) / 18;
+        const gainRaw = (zeroY - py) / eqScale;
+        const gain = Math.max(-15, Math.min(15, Math.round(gainRaw * 2) / 2));
+        onUpdateCh15Band(selectedChannel.id, band15Idx, gain);
       }
     }
   };
@@ -1692,6 +1876,188 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Image-1 Style Floating Brushed-Metal EQ / KEY / AUTO-FBE Inspector HUD Bar */}
+          {(() => {
+            const activeFreq = CH_15_EQ_FREQS[selected15Idx] || 1000;
+            const activeNote = freqToMusicalNote(activeFreq);
+            const activeNotches = (selectedChannel.fbeNotches || []).filter((n) => n.active);
+            return (
+              <div className="mt-1 shrink-0 rounded-md border border-slate-600/75 bg-gradient-to-b from-[#1f2633] via-[#131822] to-[#0c1018] shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_4px_12px_rgba(0,0,0,0.6)] px-2 py-1 flex flex-wrap items-center justify-between gap-2">
+                {/* Left: EQ Power + Band Stepper + Musical KEY */}
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <button
+                    type="button"
+                    aria-pressed={selectedChannel.eqOn}
+                    onClick={() => onUpdateChannel?.(selectedChannel.id, { eqOn: !selectedChannel.eqOn })}
+                    title="Bật/Tắt EQ kênh đang chọn"
+                    className={`w-6 h-6 rounded-full border flex items-center justify-center text-[9px] font-extrabold cursor-pointer ${
+                      selectedChannel.eqOn
+                        ? 'bg-rose-600 border-rose-300 text-white shadow-[0_0_8px_rgba(244,63,94,0.6)]'
+                        : 'bg-slate-800 border-slate-600 text-slate-400'
+                    }`}
+                  >
+                    ⏻
+                  </button>
+                  <div className="flex items-center gap-0.5 rounded border border-slate-700 bg-[#0b1019] px-1 py-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelected15Idx((i) => Math.max(0, i - 1))}
+                      className="text-slate-300 hover:text-white px-0.5 text-[9px] font-bold cursor-pointer"
+                    >
+                      ‹
+                    </button>
+                    <span className="text-[8px] font-extrabold text-white px-1 whitespace-nowrap">
+                      Band {selected15Idx + 1}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelected15Idx((i) => Math.min(14, i + 1))}
+                      className="text-slate-300 hover:text-white px-0.5 text-[9px] font-bold cursor-pointer"
+                    >
+                      ›
+                    </button>
+                  </div>
+                  <div
+                    className="flex items-center gap-1 rounded border border-amber-500/60 bg-amber-950/40 px-1.5 py-0.5"
+                    title="Nốt nhạc tương ứng với tần số Band đang chọn"
+                  >
+                    <span className="text-[6.5px] font-extrabold text-amber-400/80">KEY</span>
+                    <span className="text-[8px] font-mono-tech font-extrabold text-amber-200 whitespace-nowrap">
+                      {activeNote}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    aria-pressed={showSplitGhost}
+                    onClick={() => setShowSplitGhost((v) => !v)}
+                    title="Hiện/Ẩn đường cong động Split Attack (A)"
+                    className={`px-1.5 py-0.5 rounded border text-[6.5px] font-extrabold cursor-pointer whitespace-nowrap ${
+                      showSplitGhost
+                        ? 'bg-orange-500/25 border-orange-400/80 text-orange-200'
+                        : 'bg-[#0b1019] border-slate-700 text-slate-400'
+                    }`}
+                  >
+                    SPLIT {showSplitGhost ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
+                {/* Center: FREQ · GAIN · Q Readouts & Sliders */}
+                <div className="flex items-center gap-2.5 text-[7.5px] font-mono-tech">
+                  <div className="flex flex-col leading-none items-center">
+                    <span className="text-[6px] font-bold text-slate-400">FREQ</span>
+                    <span className="text-sky-300 font-extrabold whitespace-nowrap">
+                      {formatHzCompact(activeFreq)}Hz
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex flex-col leading-none items-center min-w-[40px]">
+                      <span className="text-[6px] font-bold text-slate-400">GAIN</span>
+                      <span className="text-amber-200 font-extrabold">
+                        {cur15Gain >= 0 ? '+' : ''}
+                        {cur15Gain.toFixed(1)}dB
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="EQ Band Gain"
+                      min={-15}
+                      max={15}
+                      step={0.5}
+                      value={cur15Gain}
+                      onChange={(e) => onUpdateCh15Band(selectedChannel.id, selected15Idx, Number(e.target.value))}
+                      className="w-16 h-1.5 accent-amber-400 cursor-pointer"
+                    />
+                  </div>
+                  <div className="hidden md:flex items-center gap-1">
+                    <div className="flex flex-col leading-none items-center min-w-[28px]">
+                      <span className="text-[6px] font-bold text-slate-400">Q</span>
+                      <span className="text-purple-300 font-extrabold">{hudBandQ.toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="EQ Display Q"
+                      min={0.5}
+                      max={4.0}
+                      step={0.1}
+                      value={hudBandQ}
+                      onChange={(e) => setHudBandQ(Number(e.target.value))}
+                      className="w-12 h-1.5 accent-purple-400 cursor-pointer"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onResetCh15Flat(selectedChannel.id)}
+                    className="hw-btn px-1.5 py-0.5 rounded text-[6.5px] font-extrabold text-slate-300"
+                    title="Đưa EQ 15-Band của kênh về phẳng 0 dB"
+                  >
+                    FLAT
+                  </button>
+                </div>
+
+                {/* Right: Selected CH Feedback Frequency Capture (Bắt Hú) */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    aria-pressed={Boolean(selectedChannel.fbeActive)}
+                    onClick={() => onToggleChannelFbe?.(selectedChannel.id)}
+                    title={`Tự động dò & cắt tần số hú cho ${selectedChannel.code}`}
+                    className={`px-2 py-1 rounded border text-[7.5px] font-extrabold cursor-pointer whitespace-nowrap transition-all ${
+                      selectedChannel.fbeActive
+                        ? 'bg-gradient-to-b from-orange-500 to-amber-600 border-amber-200 text-white shadow-[0_0_12px_rgba(245,158,11,0.55)]'
+                        : 'bg-[#1a1410] border-orange-500/60 text-orange-300 hover:bg-orange-950/60'
+                    }`}
+                  >
+                    {selectedChannel.fbeActive ? '● ĐANG BẮT HÚ ' : 'BẮT HÚ '}
+                    {selectedChannel.code}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onScanFbeChannel?.(selectedChannel.id, 'fbe')}
+                    title="Quét đỉnh cộng hưởng lớn nhất & cắt Notch ngay lập tức"
+                    className="px-2 py-1 rounded border border-cyan-400/70 bg-cyan-950/60 hover:bg-cyan-900/70 text-cyan-200 text-[7px] font-extrabold cursor-pointer whitespace-nowrap"
+                  >
+                    QUÉT & CẮT
+                  </button>
+                  {activeNotches.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onClearFbeNotches?.(selectedChannel.id)}
+                      className="px-1.5 py-1 rounded border border-rose-500/60 bg-rose-950/50 hover:bg-rose-900/60 text-rose-200 text-[7px] font-extrabold cursor-pointer whitespace-nowrap"
+                    >
+                      XÓA ({activeNotches.length})
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Compact active FBE notch chips when feedback notches are captured for selected CH */}
+          {Array.isArray(selectedChannel.fbeNotches) && selectedChannel.fbeNotches.some((n) => n.active) && (
+            <div className="mt-0.5 flex items-center gap-1 overflow-x-auto no-scrollbar px-0.5 shrink-0">
+              <span className="text-[6.5px] font-extrabold text-rose-300 whitespace-nowrap shrink-0">
+                NOTCH {selectedChannel.code}:
+              </span>
+              {selectedChannel.fbeNotches.map((n, idx) => {
+                if (!n.active) return null;
+                return (
+                  <button
+                    key={`${n.freq}-${idx}`}
+                    type="button"
+                    onClick={() => onToggleFbeNotch?.(selectedChannel.id, idx)}
+                    title="Nhấn để tắt/bật lại notch này"
+                    className="px-1.5 py-0.2 rounded border border-rose-500/50 bg-rose-950/60 text-rose-200 text-[6.5px] font-mono-tech font-bold whitespace-nowrap shrink-0 cursor-pointer hover:border-white"
+                  >
+                    {formatHzCompact(n.freq)}Hz {n.gain.toFixed(1)}dB ×
+                  </button>
+                );
+              })}
+              {lastFbeEvent && (
+                <span className="text-[6.5px] text-slate-400 truncate ml-auto">{lastFbeEvent}</span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Bottom Split Row: Panel 2 (15-Band Input CH EQ) + Panel 3 (31-Band Master GEQ / 15-Node) */}

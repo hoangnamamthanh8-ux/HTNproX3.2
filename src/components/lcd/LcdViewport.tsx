@@ -758,6 +758,11 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             roomEqActive={props.roomEqActive}
             onToggleRoomEq={props.onToggleRoomEq}
             onSelectGeqBand={(idx) => props.onUpdateGeq((p) => ({ ...p, selectedBand: idx }))}
+            onToggleChannelFbe={props.onToggleChannelFbe}
+            onScanFbeChannel={props.onScanFbeChannel}
+            onClearFbeNotches={props.onClearFbeNotches}
+            onToggleFbeNotch={props.onToggleFbeNotch}
+            lastFbeEvent={props.lastFbeEvent}
             registerTick={props.registerTick}
           />
         )}

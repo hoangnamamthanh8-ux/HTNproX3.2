@@ -24,6 +24,7 @@ interface FaderStripProps {
   onToggleLink: (chId: number) => void;
   onFaderChange: (chId: number, pct: number) => void;
   onRegisterMeterRef: (chId: number, handles: StripMeterHandles | null) => void;
+  onOpenPopup?: (chId: number) => void;
 }
 
 export const FaderStrip: React.FC<FaderStripProps> = React.memo(
@@ -38,12 +39,14 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
     onToggleLink,
     onFaderChange,
     onRegisterMeterRef,
+    onOpenPopup,
   }) => {
     const trackRef = useRef<HTMLDivElement | null>(null);
     const telRef = useRef<HTMLDivElement | null>(null);
     const railRef = useRef<HTMLDivElement | null>(null);
     const slotRef = useRef<HTMLDivElement | null>(null);
     const draggingRef = useRef<{ lastY: number; val: number } | null>(null);
+    const lastTapMsRef = useRef<number>(0);
 
     useEffect(() => {
       onRegisterMeterRef(ch.id, {
@@ -143,6 +146,27 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
         id={`fader-strip-${ch.id}`}
         data-testid={`fader-strip-${ch.id}`}
         className={stripCls}
+        onDoubleClick={(e) => {
+          const target = e.target as HTMLElement;
+          if (target.closest('button[id^="btn-mute-"], button[id^="btn-solo-"], button[id^="btn-link-"]')) {
+            return;
+          }
+          onSelect(ch.id);
+          onOpenPopup?.(ch.id);
+        }}
+        onPointerUp={(e) => {
+          if (e.pointerType !== 'touch') return;
+          const target = e.target as HTMLElement;
+          if (target.closest('button, .fader-track')) return;
+          const now = Date.now();
+          if (now - lastTapMsRef.current < 320) {
+            lastTapMsRef.current = 0;
+            onSelect(ch.id);
+            onOpenPopup?.(ch.id);
+          } else {
+            lastTapMsRef.current = now;
+          }
+        }}
       >
         <button
           type="button"
@@ -311,7 +335,15 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
                   Math.max(0, Math.min(100, valPct + (e.deltaY < 0 ? step : -step))),
                 );
               }}
-              onDoubleClick={() => onFaderChange(ch.id, isSof ? 0 : 82)}
+              onDoubleClick={(e) => {
+                if (onOpenPopup) {
+                  e.stopPropagation();
+                  onSelect(ch.id);
+                  onOpenPopup(ch.id);
+                } else {
+                  onFaderChange(ch.id, isSof ? 0 : 82);
+                }
+              }}
               onKeyDown={(e) => {
                 const step = e.shiftKey ? 0.5 : 2.5;
                 if (e.key === 'ArrowUp') {

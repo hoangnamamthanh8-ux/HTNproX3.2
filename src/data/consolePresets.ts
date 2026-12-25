@@ -1,6 +1,8 @@
 import {
   AutoFxModePreset,
   BankLayerId,
+  DriveRackState,
+  DriveWayId,
   FxProcMode,
   FxRackState,
   FxRouteMode,
@@ -1578,3 +1580,69 @@ export function normalizeLcdThemeId(raw: string | null | undefined): LcdThemeId 
   return 'obsidian';
 }
 
+export const DRIVE_WAY_IDS: DriveWayId[] = ['sub', 'mid', 'high'];
+
+export const DRIVE_CROSSOVER_HZ = {
+  subMid: 90,
+  midHigh: 2500,
+} as const;
+
+export const DRIVE_WAY_COLORS: Record<DriveWayId, string> = {
+  sub: '#ff4038',
+  mid: '#2ee66b',
+  high: '#00cfff',
+};
+
+export function createInitialDriveRackState(): DriveRackState {
+  return {
+    sub: {
+      id: 'sub',
+      label: 'SUB',
+      shortRange: '<90Hz',
+      faderPct: 82,
+      mute: false,
+      solo: false,
+      polarity: false,
+    },
+    mid: {
+      id: 'mid',
+      label: 'MID',
+      shortRange: '90-2.5k',
+      faderPct: 82,
+      mute: false,
+      solo: false,
+      polarity: false,
+    },
+    high: {
+      id: 'high',
+      label: 'HIGH',
+      shortRange: '>2.5k',
+      faderPct: 82,
+      mute: false,
+      solo: false,
+      polarity: false,
+    },
+  };
+}
+
+export function hydrateDriveRackState(
+  raw: Partial<Record<DriveWayId, Partial<DriveRackState[DriveWayId]>>> | null | undefined,
+): DriveRackState {
+  const base = createInitialDriveRackState();
+  if (!raw || typeof raw !== 'object') return base;
+  for (const id of DRIVE_WAY_IDS) {
+    const src = raw[id];
+    if (!src || typeof src !== 'object') continue;
+    const faderVal = typeof src.faderPct === 'number' && Number.isFinite(src.faderPct)
+      ? Math.max(0, Math.min(100, src.faderPct))
+      : base[id].faderPct;
+    base[id] = {
+      ...base[id],
+      faderPct: faderVal,
+      mute: typeof src.mute === 'boolean' ? src.mute : base[id].mute,
+      solo: typeof src.solo === 'boolean' ? src.solo : base[id].solo,
+      polarity: typeof src.polarity === 'boolean' ? src.polarity : base[id].polarity,
+    };
+  }
+  return base;
+}

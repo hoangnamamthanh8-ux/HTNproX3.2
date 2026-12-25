@@ -1,8 +1,215 @@
-import React, { useMemo } from 'react';
-import { BANK_LAYERS, SOF_LABELS } from '../data/consolePresets';
-import { BankLayerId, MixerChannel } from '../types/mixer';
-import { getActiveBankLayout, getLinkPartner } from '../utils/dspMath';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { BANK_LAYERS, DRIVE_WAY_IDS, SOF_LABELS } from '../data/consolePresets';
+import { BankLayerId, DriveRackState, DriveWayId, DriveWayState, MixerChannel } from '../types/mixer';
+import { faderToDbLabel, getActiveBankLayout, getLinkPartner } from '../utils/dspMath';
 import { FaderStrip, StripMeterHandles } from './FaderStrip';
+
+export interface DriveMeterHandles {
+  rail: HTMLDivElement | null;
+  slot: HTMLDivElement | null;
+}
+
+interface DriveFaderStripProps {
+  way: DriveWayState;
+  index: number;
+  onFaderChange: (wayId: DriveWayId, pct: number) => void;
+  onToggleMute: (wayId: DriveWayId) => void;
+  onToggleSolo: (wayId: DriveWayId) => void;
+  onTogglePolarity: (wayId: DriveWayId) => void;
+  onOpenDriveRack?: () => void;
+  onRegisterDriveMeterRef: (wayId: DriveWayId, handles: DriveMeterHandles | null) => void;
+}
+
+const DriveFaderStrip: React.FC<DriveFaderStripProps> = React.memo(({
+  way,
+  index,
+  onFaderChange,
+  onToggleMute,
+  onToggleSolo,
+  onTogglePolarity,
+  onOpenDriveRack,
+  onRegisterDriveMeterRef,
+}) => {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const railRef = useRef<HTMLDivElement | null>(null);
+  const slotRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef<{ lastY: number; val: number } | null>(null);
+
+  useEffect(() => {
+    onRegisterDriveMeterRef(way.id, {
+      rail: railRef.current,
+      slot: slotRef.current,
+    });
+    return () => {
+      onRegisterDriveMeterRef(way.id, null);
+    };
+  }, [way.id, onRegisterDriveMeterRef]);
+
+  const pctFromClientY = (clientY: number) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect || !rect.height) return way.faderPct;
+    const pct = 100 - ((clientY - rect.top) / rect.height) * 100;
+    return Math.max(0, Math.min(100, pct));
+  };
+
+  const dbTextClass =
+    way.id === 'sub'
+      ? 'text-rose-300'
+      : way.id === 'mid'
+        ? 'text-emerald-300'
+        : 'text-sky-300';
+
+  return (
+    <div
+      id={`drive-strip-${way.id}`}
+      data-testid={`drive-strip-${way.id}`}
+      className={`drive-strip-card is-${way.id}`}
+    >
+      <button
+        type="button"
+        onClick={onOpenDriveRack}
+        title={`DRV${index + 1} ${way.label} (${way.shortRange}) — mở Matrix/Drive DSP`}
+        className={`drive-strip-badge is-${way.id}`}
+      >
+        <div className="text-[5.5px] font-mono-tech font-extrabold opacity-85 leading-none">
+          DRV{index + 1}
+        </div>
+        <div className="text-[8.5px] font-extrabold tracking-tight leading-tight">
+          {way.label}
+        </div>
+        <div className="text-[5.5px] font-mono-tech font-bold opacity-90 leading-none">
+          {way.shortRange}
+        </div>
+      </button>
+
+      <div className="w-full flex items-center gap-0.5">
+        <button
+          type="button"
+          onClick={() => onToggleSolo(way.id)}
+          aria-pressed={way.solo}
+          aria-label={`Solo Drive ${way.label}`}
+          title={`Solo dải ${way.label}`}
+          className={`strip-solo-key ${way.solo ? 'is-active' : ''}`}
+        >
+          S
+        </button>
+        <button
+          type="button"
+          onClick={() => onTogglePolarity(way.id)}
+          aria-pressed={way.polarity}
+          aria-label={`Đảo pha Drive ${way.label}`}
+          title={way.polarity ? `Đảo pha 180° (${way.label})` : `Pha thuận 0° (${way.label})`}
+          className={`drive-pol-btn ${way.polarity ? 'is-active' : ''}`}
+        >
+          Ø
+        </button>
+      </div>
+
+      <button
+        type="button"
+        id={`btn-drive-mute-${way.id}`}
+        onClick={() => onToggleMute(way.id)}
+        aria-pressed={way.mute}
+        aria-label={`Mute Drive ${way.label}`}
+        className={`strip-mute-key ${way.mute ? 'is-active' : ''}`}
+      >
+        MUTE
+      </button>
+
+      <div className="fader-db-row">
+        <span className={dbTextClass}>{faderToDbLabel(way.faderPct)}</span>
+      </div>
+
+      <div className="fader-stage">
+        <div className="flex items-center justify-center gap-1 h-full">
+          <div
+            ref={trackRef}
+            role="slider"
+            tabIndex={0}
+            aria-label={`Fader Drive ${way.label}`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(way.faderPct)}
+            className="fader-track"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              const next = e.shiftKey ? way.faderPct : pctFromClientY(e.clientY);
+              draggingRef.current = { lastY: e.clientY, val: next };
+              if (!e.shiftKey) onFaderChange(way.id, next);
+            }}
+            onPointerMove={(e) => {
+              if (!draggingRef.current) return;
+              if (e.shiftKey) {
+                const rect = trackRef.current?.getBoundingClientRect();
+                const h = rect?.height || 140;
+                const dy = draggingRef.current.lastY - e.clientY;
+                draggingRef.current.lastY = e.clientY;
+                const next = Math.max(0, Math.min(100, draggingRef.current.val + (dy / h) * 25));
+                draggingRef.current.val = next;
+                onFaderChange(way.id, next);
+              } else {
+                const next = pctFromClientY(e.clientY);
+                draggingRef.current.lastY = e.clientY;
+                draggingRef.current.val = next;
+                onFaderChange(way.id, next);
+              }
+            }}
+            onPointerUp={(e) => {
+              if (draggingRef.current) {
+                draggingRef.current = null;
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
+              }
+            }}
+            onWheel={(e) => {
+              e.preventDefault();
+              const step = e.shiftKey ? 0.5 : 2.5;
+              onFaderChange(
+                way.id,
+                Math.max(0, Math.min(100, way.faderPct + (e.deltaY < 0 ? step : -step))),
+              );
+            }}
+            onDoubleClick={() => onFaderChange(way.id, 82)}
+            onKeyDown={(e) => {
+              const step = e.shiftKey ? 0.5 : 2.5;
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                onFaderChange(way.id, Math.min(100, way.faderPct + step));
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                onFaderChange(way.id, Math.max(0, way.faderPct - step));
+              } else if (e.key === 'Home') {
+                e.preventDefault();
+                onFaderChange(way.id, 82);
+              }
+            }}
+          >
+            <div ref={railRef} className="fader-rail-led" style={{ height: '4%' }} />
+            <div className="fader-tick" style={{ bottom: '92%' }} />
+            <div className="fader-tick" style={{ bottom: '87%' }} />
+            <div className="fader-tick is-zero" style={{ bottom: '82%' }} />
+            <div className="fader-tick" style={{ bottom: '66%' }} />
+            <div className="fader-tick" style={{ bottom: '50%' }} />
+            <div className="fader-tick" style={{ bottom: '32%' }} />
+            <div className="fader-tick" style={{ bottom: '14%' }} />
+            <div
+              className={`fader-cap drive-cap-${way.id}`}
+              style={{ bottom: `${way.faderPct}%` }}
+            />
+          </div>
+          <div className="fader-slot-meter" title={`Mức tín hiệu ${way.label}`}>
+            <div ref={slotRef} className="fader-slot-meter-fill" style={{ height: '4%' }} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
+DriveFaderStrip.displayName = 'DriveFaderStrip';
 
 interface MasterDockProps {
   channels: MixerChannel[];
@@ -13,6 +220,7 @@ interface MasterDockProps {
   savedSceneSlots?: number[];
   sceneNames?: Record<number, string>;
   muteGroups: boolean[];
+  driveRack: DriveRackState;
   onSelectBankLayer: (layer: BankLayerId) => void;
   onSelectChannel: (chId: number) => void;
   onToggleMute: (chId: number) => void;
@@ -21,12 +229,19 @@ interface MasterDockProps {
   onClearSolo?: () => void;
   onToggleLink: (chId: number) => void;
   onFaderChange: (chId: number, pct: number) => void;
+  onDriveFaderChange: (wayId: DriveWayId, pct: number) => void;
+  onDriveToggleMute: (wayId: DriveWayId) => void;
+  onDriveToggleSolo: (wayId: DriveWayId) => void;
+  onDriveTogglePolarity: (wayId: DriveWayId) => void;
+  onOpenDriveRack?: () => void;
+  onRegisterDriveMeterRef: (wayId: DriveWayId, handles: DriveMeterHandles | null) => void;
   onToggleSof: (idx: number) => void;
   onExitSof: () => void;
   onSaveCurrentScene: () => void;
   onLoadScene: (slot: number) => void;
   onToggleMuteGroup: (idx: number) => void;
   onRegisterMeterRef: (chId: number, handles: StripMeterHandles | null) => void;
+  onOpenChannelPopup?: (chId: number) => void;
 }
 
 export const MasterDock: React.FC<MasterDockProps> = React.memo(({
@@ -38,6 +253,7 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
   savedSceneSlots = [],
   sceneNames = {},
   muteGroups,
+  driveRack,
   onSelectBankLayer,
   onSelectChannel,
   onToggleMute,
@@ -46,12 +262,19 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
   onClearSolo,
   onToggleLink,
   onFaderChange,
+  onDriveFaderChange,
+  onDriveToggleMute,
+  onDriveToggleSolo,
+  onDriveTogglePolarity,
+  onOpenDriveRack,
+  onRegisterDriveMeterRef,
   onToggleSof,
   onExitSof,
   onSaveCurrentScene,
   onLoadScene,
   onToggleMuteGroup,
   onRegisterMeterRef,
+  onOpenChannelPopup,
 }) => {
   const bank = useMemo(
     () => getActiveBankLayout(channels, activeBankLayer),
@@ -88,6 +311,7 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
       onToggleLink={onToggleLink}
       onFaderChange={onFaderChange}
       onRegisterMeterRef={onRegisterMeterRef}
+      onOpenPopup={onOpenChannelPopup}
     />
   );
 
@@ -161,9 +385,9 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
         </div>
       </div>
 
-      {/* Main Fader Chassis + Pinned Master / Scenes / Mute Groups */}
+      {/* Main Fader Chassis + Pinned Master / 3-Way Drive / Scenes / Mute Groups */}
       <div className="flex-1 min-h-[250px] flex gap-1.5 overflow-x-auto">
-        <div className="fader-bay-unified flex-1 min-w-[960px] flex gap-0 items-stretch overflow-hidden">
+        <div className="fader-bay-unified flex-1 min-w-[824px] flex gap-0 items-stretch overflow-hidden">
           <div
             className={`flex gap-0 overflow-hidden ${is12Fx ? 'flex-[6]' : 'flex-[4]'}`}
           >
@@ -179,13 +403,44 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
           </div>
         </div>
 
-        {/* Pinned Master + Assign SOF + Scenes + Mute Groups */}
+        {/* Pinned Master + 3-Way Drive Faders + Assign SOF + Scenes + Mute Groups */}
         <div
           id="master-utility-dock"
-          className="master-dock-unified w-[184px] shrink-0 flex items-stretch overflow-hidden"
+          className="master-dock-unified w-[346px] shrink-0 flex items-stretch overflow-hidden"
         >
-          <div id="cluster-master" className="w-[72px] shrink-0 flex">
+          <div id="cluster-master" className="w-[70px] shrink-0 flex">
             {renderStrip(masterChannel)}
+          </div>
+
+          <div
+            id="cluster-drive-rack"
+            className="drive-rack-dock w-[164px] shrink-0"
+            aria-label="Drive 3-Way Faders"
+          >
+            <button
+              type="button"
+              onClick={onOpenDriveRack}
+              title="Mở trang Matrix / Drive DSP"
+              className="drive-rack-header"
+            >
+              <span className="text-amber-300">DRIVE 3-WAY</span>
+              <span className="text-slate-400">DSP</span>
+            </button>
+            <div className="flex-1 min-h-0 flex gap-[2px] items-stretch">
+              {DRIVE_WAY_IDS.map((wayId, idx) => (
+                <DriveFaderStrip
+                  key={wayId}
+                  way={driveRack[wayId]}
+                  index={idx}
+                  onFaderChange={onDriveFaderChange}
+                  onToggleMute={onDriveToggleMute}
+                  onToggleSolo={onDriveToggleSolo}
+                  onTogglePolarity={onDriveTogglePolarity}
+                  onOpenDriveRack={onOpenDriveRack}
+                  onRegisterDriveMeterRef={onRegisterDriveMeterRef}
+                />
+              ))}
+            </div>
           </div>
 
           <div className="master-dock-side flex-1 flex flex-col justify-between gap-1">

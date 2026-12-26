@@ -23,6 +23,7 @@ import {
   serializeInOutPatchState,
 } from '../../utils/dspMath';
 import { MeterTickPayload } from './MetersHomeView';
+import { SignalFlowLinkDiagram } from './SignalFlowLinkDiagram';
 
 interface InOutPatchbayViewProps {
   channels?: MixerChannel[];
@@ -39,6 +40,7 @@ interface InOutPatchbayViewProps {
     busId: MatrixBusId,
     updater: (bus: MatrixOutputBus) => Partial<MatrixOutputBus>,
   ) => void;
+  onOpenEffectsSlot?: (slotId: 1 | 2 | 3 | 4) => void;
   registerTick?: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
@@ -198,6 +200,7 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
   onSelectChannel,
   onUpdateChannel,
   onUpdateMatrixBus,
+  onOpenEffectsSlot,
   registerTick,
 }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -237,6 +240,8 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
   ).current;
 
   const [viewMode, setViewMode] = useState<'patchbay' | 'ports'>(initialPatch.viewMode);
+  const [showLinkFlow, setShowLinkFlow] = useState<boolean>(true);
+  const signalFlowTickRef = useRef<((info: MeterTickPayload) => void) | null>(null);
   const [activeInputs, setActiveInputs] = useState<Set<string>>(() => new Set(initialPatch.activeInputs));
   const [activeOutputs, setActiveOutputs] = useState<Set<string>>(() => new Set(initialPatch.activeOutputs));
   const [selectedNodeId, setSelectedNodeId] = useState<string>('r13');
@@ -825,6 +830,9 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
         idleSettledRef.current = true;
         drawLiveWaveforms();
       }
+      if (signalFlowTickRef.current) {
+        signalFlowTickRef.current(info);
+      }
     });
     return () => registerTick(null);
   }, [registerTick, matrixMr32]);
@@ -1039,6 +1047,22 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
   const selectableChannels = channels.filter(
     (c) => c.kind === 'input' || c.kind === 'fx' || c.kind === 'grp' || c.kind === 'aux' || c.isMaster,
   );
+
+  if (showLinkFlow) {
+    return (
+      <SignalFlowLinkDiagram
+        channels={channels}
+        selectedChId={selectedChId}
+        matrixMr32={matrixMr32}
+        onSelectChannel={onSelectChannel}
+        onOpenEffectsSlot={onOpenEffectsSlot}
+        onSwitchToClassicPatchbay={() => setShowLinkFlow(false)}
+        onRegisterLiveTick={(cb) => {
+          signalFlowTickRef.current = cb;
+        }}
+      />
+    );
+  }
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-1">

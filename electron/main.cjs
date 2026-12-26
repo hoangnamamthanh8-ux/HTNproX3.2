@@ -15,6 +15,10 @@ if (process.platform === 'win32') {
 }
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('enable-features', 'WebAudioAllowAutoplay');
+// Smooth GPU fallback & lower memory pressure on older Windows/macOS machines
+if ((os.cpus() || []).length <= 4 || os.totalmem() <= 5 * 1024 * 1024 * 1024) {
+  app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512');
+}
 
 let udpSocket = null;
 function getUdpSocket() {
@@ -268,12 +272,36 @@ if (!gotLock) {
       }
     });
 
-    ipcMain.handle('app:getSystemInfo', () => ({
-      platform: process.platform,
-      arch: process.arch,
-      release: os.release(),
-      electronVersion: process.versions.electron || '',
-    }));
+    ipcMain.handle('app:requestMicPermission', async () => {
+      if (process.platform === 'darwin' && systemPreferences && systemPreferences.askForMediaAccess) {
+        try {
+          let status = systemPreferences.getMediaAccessStatus('microphone');
+          if (status !== 'granted') {
+            const granted = await systemPreferences.askForMediaAccess('microphone');
+            status = granted ? 'granted' : systemPreferences.getMediaAccessStatus('microphone');
+          }
+          return { granted: status === 'granted', status, platform: process.platform };
+        } catch (err) {
+          return { granted: false, status: 'error', platform: process.platform, error: String(err) };
+        }
+      }
+      // Windows/Linux: Electron session permission handlers auto-approve media/audioCapture
+      return { granted: true, status: 'granted', platform: process.platform };
+    });
+
+    ipcMain.handle('app:getSystemInfo', () => {
+      const cpuCores = Math.max(1, (os.cpus() || []).length);
+      const totalMemGb = Math.max(1, Math.round(os.totalmem() / (1024 * 1024 * 1024)));
+      return {
+        platform: process.platform,
+        arch: process.arch,
+        release: os.release(),
+        electronVersion: process.versions.electron || '',
+        cpuCores,
+        totalMemGb,
+        isLowSpec: cpuCores <= 4 || totalMemGb <= 4,
+      };
+    });
 
     createAppMenu();
     await ensureMacAudioPermissions();

@@ -13,16 +13,35 @@ select {
   -webkit-user-select: text;
 }
 
+:root {
+  --app-bg: #07090e;
+  --app-chassis-top: #0d1017;
+  --app-chassis-mid: #090b10;
+  --app-chassis-bot: #06080c;
+  --app-module-top: #121620;
+  --app-module-bot: #0d1018;
+  --app-strip-top: #1b1e25;
+  --app-strip-mid: #161920;
+  --app-strip-bot: #0e1015;
+  --app-bay-bg: #0a0c10;
+  --app-border: #202838;
+  --app-accent: #38bdf8;
+  --app-text: #e2e8f0;
+  --app-muted: #94a3b8;
+  --app-popup-bg: #0d1220;
+  --app-popup-border: rgba(56, 189, 248, 0.45);
+}
+
 :focus-visible {
-  outline: 2px solid #38bdf8;
+  outline: 2px solid var(--app-accent);
   outline-offset: 1px;
 }
 
 body {
   margin: 0;
   padding: 0;
-  background-color: #07090e;
-  color: #e2e8f0;
+  background-color: var(--app-bg);
+  color: var(--app-text);
   font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
   overflow-x: hidden;
   min-height: 100vh;
@@ -49,15 +68,15 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Matte Obsidian Studio Hardware Chassis */
+/* Global Theme-Aware Hardware Chassis */
 .mixer-chassis {
-  background: linear-gradient(180deg, #0d1017 0%, #090b10 55%, #06080c 100%);
+  background: linear-gradient(180deg, var(--app-chassis-top) 0%, var(--app-chassis-mid) 55%, var(--app-chassis-bot) 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .mixer-module {
-  background: linear-gradient(180deg, #121620 0%, #0d1018 100%);
-  border: 1px solid #202838;
+  background: linear-gradient(180deg, var(--app-module-top) 0%, var(--app-module-bot) 100%);
+  border: 1px solid var(--app-border);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 2px 6px rgba(0, 0, 0, 0.45);
   border-radius: 6px;
 }
@@ -1389,4 +1408,223 @@ body.eco-mode .mixer-module {
 }
 #console-lcd-shell[data-lcd-theme="custom"][data-lcd-is-light="1"] .lcd-status-strip .bg-rose-600 {
   color: #ffffff;
+}
+
+/* =====================================================================
+ * WHOLE-APPLICATION MULTI-COLOR THEME ENGINE (10 Pro Presets + Custom)
+ * ===================================================================== */
+html[data-app-theme="navy"] {
+  --app-bg: #040d1c;
+  --app-chassis-top: #091830;
+  --app-chassis-mid: #061224;
+  --app-chassis-bot: #040b18;
+  --app-module-top: #0c2140;
+  --app-module-bot: #08172e;
+  --app-strip-top: #102542;
+  --app-strip-mid: #0c1d36;
+  --app-strip-bot: #071324;
+  --app-bay-bg: #051021;
+  --app-border: #25508a;
+  --app-accent: #60a5fa;
+  --app-popup-bg: #0b1c36;
+  --app-popup-border: rgba(96, 165, 250, 0.55);
+}
+
+html[data-app-theme="slate"] {
+  --app-bg: #141c28;
+  --app-chassis-top: #232f42;
+  --app-chassis-mid: #1a2433;
+  --app-chassis-bot: #131b26;
+  --app-module-top: #263449;
+  --app-module-bot: #1d2838;
+  --app-strip-top: #2b3a50;
+  --app-strip-mid: #222f42;
+  --app-strip-bot: #192231;
+  --app-bay-bg: #151e2b;
+  --app-border: #556c8f;
+  --app-accent: #93c5fd;
+  --app-popup-bg: #1f2b3d;
+  --app-popup-border: rgba(148, 163, 184, 0.6);
+}
+
+html[data-app-theme="amber"] {
+  --app-bg: #120c04;
+  --app-chassis-top: #221708;
+  --app-chassis-mid: #181006;
+  --app-chassis-bot: #0f0a03;
+  --app-module-top: #281b0a;
+  --app-module-bot: #1c1307;
+  --app-strip-top: #2d1f0d;
+  --app-strip-mid: #221709;
+  --app-strip-bot: #150e05;
+  --app-bay-bg: #100b04;
+  --app-border: #7a5219;
+  --app-accent: #f59e0b;
+  --app-popup-bg: #1f1507;
+  --app-popup-border: rgba(245, 158, 11, 0.55);
+}
+
+html[data-app-theme="emerald"] {
+  --app-bg: #04110c;
+  --app-chassis-top: #092118;
+  --app-chassis-mid: #061811;
+  --app-chassis-bot: #04100b;
+  --app-module-top: #0c291e;
+  --app-module-bot: #081e15;
+  --app-strip-top: #0f2f23;
+  --app-strip-mid: #0a2319;
+  --app-strip-bot: #061711;
+  --app-bay-bg: #04120c;
+  --app-border: #206b4f;
+  --app-accent: #34d399;
+  --app-popup-bg: #082017;
+  --app-popup-border: rgba(52, 211, 153, 0.55);
+}
+
+html[data-app-theme="crimson"] {
+  --app-bg: #12060a;
+  --app-chassis-top: #240d15;
+  --app-chassis-mid: #19090f;
+  --app-chassis-bot: #100509;
+  --app-module-top: #2b1019;
+  --app-module-bot: #1e0b12;
+  --app-strip-top: #31121d;
+  --app-strip-mid: #240d15;
+  --app-strip-bot: #17080d;
+  --app-bay-bg: #11060a;
+  --app-border: #7f2940;
+  --app-accent: #f43f5e;
+  --app-popup-bg: #220b13;
+  --app-popup-border: rgba(244, 63, 94, 0.55);
+}
+
+html[data-app-theme="violet"] {
+  --app-bg: #0d0719;
+  --app-chassis-top: #1c1033;
+  --app-chassis-mid: #140b24;
+  --app-chassis-bot: #0c0617;
+  --app-module-top: #22133d;
+  --app-module-bot: #170d2b;
+  --app-strip-top: #261645;
+  --app-strip-mid: #1b1033;
+  --app-strip-bot: #120a21;
+  --app-bay-bg: #0e071a;
+  --app-border: #5c3899;
+  --app-accent: #a855f7;
+  --app-popup-bg: #1a0f30;
+  --app-popup-border: rgba(168, 85, 247, 0.55);
+}
+
+html[data-app-theme="cyan"] {
+  --app-bg: #031118;
+  --app-chassis-top: #07222e;
+  --app-chassis-mid: #051821;
+  --app-chassis-bot: #031017;
+  --app-module-top: #092938;
+  --app-module-bot: #061e29;
+  --app-strip-top: #0c3142;
+  --app-strip-mid: #082330;
+  --app-strip-bot: #051721;
+  --app-bay-bg: #04131a;
+  --app-border: #176d87;
+  --app-accent: #06b6d4;
+  --app-popup-bg: #07212e;
+  --app-popup-border: rgba(6, 182, 212, 0.55);
+}
+
+html[data-app-theme="rosegold"] {
+  --app-bg: #140d0f;
+  --app-chassis-top: #26181c;
+  --app-chassis-mid: #1b1114;
+  --app-chassis-bot: #110b0d;
+  --app-module-top: #2e1d22;
+  --app-module-bot: #211518;
+  --app-strip-top: #342127;
+  --app-strip-mid: #26181c;
+  --app-strip-bot: #1a1013;
+  --app-bay-bg: #130c0e;
+  --app-border: #8a5648;
+  --app-accent: #fb923c;
+  --app-popup-bg: #24161a;
+  --app-popup-border: rgba(251, 146, 60, 0.55);
+}
+
+html[data-app-theme="daylight"] {
+  --app-bg: #cbd5e1;
+  --app-chassis-top: #e2e8f0;
+  --app-chassis-mid: #d3dce7;
+  --app-chassis-bot: #c5d0de;
+  --app-module-top: #f1f5f9;
+  --app-module-bot: #e2e8f0;
+  --app-strip-top: #f8fafc;
+  --app-strip-mid: #e8eef5;
+  --app-strip-bot: #dce4ee;
+  --app-bay-bg: #cbd5e1;
+  --app-border: #64748b;
+  --app-accent: #0284c7;
+  --app-text: #0f172a;
+  --app-muted: #334155;
+  --app-popup-bg: #f8fafc;
+  --app-popup-border: #475569;
+}
+
+/* Global bindings so every hardware bay & popup follows the chosen theme */
+.fader-bay-unified,
+#master-utility-dock.master-dock-unified {
+  background: var(--app-bay-bg) !important;
+  border-color: var(--app-border) !important;
+}
+
+.ch-strip-card:not(.is-master),
+.master-dock-side,
+#cluster-drive-rack.drive-rack-dock,
+.drive-strip-card {
+  background: linear-gradient(180deg, var(--app-strip-top) 0%, var(--app-strip-mid) 40%, var(--app-strip-bot) 41%, var(--app-bay-bg) 100%);
+  border-color: color-mix(in srgb, var(--app-border) 55%, transparent);
+}
+
+.ch-strip-card.is-selected {
+  box-shadow: inset 0 1px 0 var(--app-accent), inset 0 0 0 1px color-mix(in srgb, var(--app-accent) 40%, transparent);
+}
+
+.app-popup-surface {
+  background: linear-gradient(180deg, var(--app-popup-bg) 0%, var(--app-bg) 100%) !important;
+  border-color: var(--app-popup-border) !important;
+}
+
+html[data-app-theme="daylight"] .ch-strip-card:not(.is-master) .strip-select-key:not(.is-active),
+html[data-app-theme="daylight"] .drive-pol-btn:not(.is-active),
+html[data-app-theme="daylight"] .drive-rack-header,
+html[data-app-theme="daylight"] .strip-eqdy-bar {
+  background: #e2e8f0;
+  color: #0f172a;
+  border-color: #94a3b8;
+}
+
+html[data-app-theme="daylight"] .fader-db-row,
+html[data-app-theme="daylight"] .fader-scale-nums {
+  color: #334155;
+}
+
+html[data-app-theme="daylight"] .app-popup-surface,
+html[data-app-theme="daylight"] .app-popup-surface .text-slate-200,
+html[data-app-theme="daylight"] .app-popup-surface .text-slate-300,
+html[data-app-theme="daylight"] .app-popup-surface .text-white {
+  color: #0f172a;
+}
+
+html[data-app-theme="daylight"] .hw-btn:not(.active-green):not(.active-yellow):not(.active-orange):not(.active-red):not(.active-blue):not(.active-purple) {
+  background: linear-gradient(180deg, #f8fafc 0%, #dce4ee 100%);
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--app-bay-bg);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--app-border);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--app-accent);
 }

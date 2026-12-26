@@ -243,7 +243,10 @@ export class MixerAudioEngine {
   defaultOutGain: GainNode | null = null;
   defaultDestinationMuted = false;
   driveOutSum: GainNode | null = null;
+  driveSubFilter: BiquadFilterNode | null = null;
+  driveMidFilter: BiquadFilterNode | null = null;
   driveWayGains: Record<DriveWayId, GainNode | null> = { sub: null, mid: null, high: null };
+  driveWayDelays: Record<DriveWayId, DelayNode | null> = { sub: null, mid: null, high: null };
   driveAnalysers: Record<DriveWayId, AnalyserNode | null> = { sub: null, mid: null, high: null };
   private driveTimeBufs: Record<DriveWayId, Float32Array<ArrayBuffer>> = {
     sub: new Float32Array(new ArrayBuffer(256 * 4)),
@@ -517,6 +520,8 @@ export class MixerAudioEngine {
     midFilter.type = 'lowpass';
     midFilter.frequency.value = DRIVE_CROSSOVER_HZ.midHigh;
     midFilter.Q.value = -6.02;
+    this.driveSubFilter = subFilter;
+    this.driveMidFilter = midFilter;
 
     const midInvert = ctx.createGain();
     midInvert.gain.value = -1;
@@ -547,12 +552,16 @@ export class MixerAudioEngine {
     DRIVE_WAY_IDS.forEach((wayId) => {
       const g = ctx.createGain();
       g.gain.value = 1;
+      const dly = ctx.createDelay(0.1);
+      dly.delayTime.value = 0;
       const an = ctx.createAnalyser();
       an.fftSize = 256;
       an.smoothingTimeConstant = 0.72;
-      bandSources[wayId].connect(g);
+      bandSources[wayId].connect(dly);
+      dly.connect(g);
       g.connect(driveOutSum);
       g.connect(an);
+      this.driveWayDelays[wayId] = dly;
       this.driveWayGains[wayId] = g;
       this.driveAnalysers[wayId] = an;
     });
@@ -1611,13 +1620,23 @@ export class MixerAudioEngine {
     if (!this.ctx || !this.driveOutSum) return;
     const now = this.ctx.currentTime;
     const anySolo = DRIVE_WAY_IDS.some((id) => driveState[id]?.solo);
+    if (this.driveSubFilter && driveState.sub?.lpfHz) {
+      this.driveSubFilter.frequency.setTargetAtTime(Math.max(40, Math.min(2000, driveState.sub.lpfHz)), now, 0.02);
+    }
+    if (this.driveMidFilter && driveState.mid?.lpfHz) {
+      this.driveMidFilter.frequency.setTargetAtTime(Math.max(150, Math.min(16000, driveState.mid.lpfHz)), now, 0.02);
+    }
     DRIVE_WAY_IDS.forEach((id) => {
       const g = this.driveWayGains[id];
+      const dly = this.driveWayDelays[id];
       const way = driveState[id];
       if (!g || !way) return;
       const audible = !way.mute && (!anySolo || way.solo);
       const lin = audible ? faderPctToLinearGain(way.faderPct) * (way.polarity ? -1 : 1) : 0;
       g.gain.setTargetAtTime(lin, now, 0.015);
+      if (dly) {
+        dly.delayTime.setTargetAtTime(Math.max(0, Math.min(0.05, (way.delayMs ?? 0) / 1000)), now, 0.015);
+      }
     });
   }
 

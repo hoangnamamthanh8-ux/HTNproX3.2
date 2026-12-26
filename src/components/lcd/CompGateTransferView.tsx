@@ -7,6 +7,7 @@ import { MeterTickPayload } from './MetersHomeView';
 export interface CompGateTransferViewProps {
   channels: MixerChannel[];
   selectedChannel: MixerChannel;
+  compact?: boolean;
   onSelectChannel?: (chId: number) => void;
   onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
   onOpenLegacyGeq?: () => void;
@@ -100,6 +101,7 @@ function evalTransferDb(
 export const CompGateTransferView: React.FC<CompGateTransferViewProps> = ({
   channels,
   selectedChannel: ch,
+  compact = false,
   onSelectChannel,
   onUpdateChannel,
   onOpenLegacyGeq,
@@ -555,13 +557,17 @@ export const CompGateTransferView: React.FC<CompGateTransferViewProps> = ({
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-1.5 bg-[#0a0c12] rounded-lg border border-[#232836] p-2 overflow-hidden">
+    <div
+      className={`flex-1 min-h-0 flex flex-col bg-[#0a0c12] rounded-lg border border-[#232836] overflow-hidden ${
+        compact ? 'gap-1 p-1' : 'gap-1.5 p-2'
+      }`}
+    >
       {/* Main Image-2 Hero Layout: INPUT Meter | Transfer Curve + RTA | OUTPUT Meter */}
-      <div className="flex-1 min-h-0 flex items-stretch gap-2.5">
+      <div className={`flex-1 min-h-0 flex items-stretch ${compact ? 'gap-1.5' : 'gap-2.5'}`}>
         {/* LEFT: INPUT Vertical dBFS Meter */}
-        <div className="w-[46px] shrink-0 flex flex-col items-center gap-1">
-          <span className="text-[7.5px] font-extrabold tracking-[0.14em] text-slate-400">INPUT</span>
-          <div className="relative flex-1 w-7 rounded-md bg-[#06070a] border border-slate-700/80 overflow-hidden shadow-inner">
+        <div className={`${compact ? 'w-[30px]' : 'w-[46px]'} shrink-0 flex flex-col items-center gap-0.5`}>
+          <span className={`${compact ? 'text-[5.5px]' : 'text-[7.5px]'} font-extrabold tracking-[0.12em] text-slate-400`}>INPUT</span>
+          <div className={`relative flex-1 ${compact ? 'w-4' : 'w-7'} rounded-md bg-[#06070a] border border-slate-700/80 overflow-hidden shadow-inner`}>
             <div
               ref={inBarRef}
               className="absolute left-0 right-0 bottom-0 transition-[height] duration-75"
@@ -580,29 +586,32 @@ export const CompGateTransferView: React.FC<CompGateTransferViewProps> = ({
             />
           </div>
           <div className="flex flex-col items-center leading-tight">
-            <span ref={inDbTextRef} className="text-[10.5px] font-mono-tech font-extrabold text-amber-300 tabular-nums">
+            <span
+              ref={inDbTextRef}
+              className={`${compact ? 'text-[7.5px]' : 'text-[10.5px]'} font-mono-tech font-extrabold text-amber-300 tabular-nums`}
+            >
               -33.1
             </span>
-            <span className="text-[6.5px] font-mono-tech text-slate-500">dBFS</span>
+            <span className={`${compact ? 'text-[5px]' : 'text-[6.5px]'} font-mono-tech text-slate-500`}>dBFS</span>
           </div>
         </div>
 
         {/* CENTER: Header + Transfer Curve Canvas */}
-        <div className="flex-1 min-w-0 flex flex-col gap-1">
-          <div className="flex flex-wrap items-center justify-between gap-1.5 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="flex items-end gap-[2px] h-4 shrink-0" aria-hidden="true">
-                <span className="w-[2.5px] h-2 rounded bg-purple-400" />
-                <span className="w-[2.5px] h-4 rounded bg-indigo-400" />
-                <span className="w-[2.5px] h-2.5 rounded bg-sky-400" />
-                <span className="w-[2.5px] h-3.5 rounded bg-cyan-400" />
+        <div className={`flex-1 min-w-0 min-h-0 flex flex-col ${compact ? 'gap-0.5' : 'gap-1'}`}>
+          <div className="flex flex-wrap items-center justify-between gap-1 shrink-0">
+            <div className={`flex items-center min-w-0 ${compact ? 'gap-1' : 'gap-2'}`}>
+              <div className={`flex items-end gap-[1.5px] shrink-0 ${compact ? 'h-3' : 'h-4'}`} aria-hidden="true">
+                <span className="w-[2px] h-1.5 rounded bg-purple-400" />
+                <span className={`w-[2px] rounded bg-indigo-400 ${compact ? 'h-3' : 'h-4'}`} />
+                <span className="w-[2px] h-2 rounded bg-sky-400" />
+                <span className={`w-[2px] rounded bg-cyan-400 ${compact ? 'h-2.5' : 'h-3.5'}`} />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-extrabold tracking-[0.08em] text-slate-100 whitespace-nowrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className={`${compact ? 'text-[7.5px]' : 'text-[11px]'} font-extrabold tracking-[0.06em] text-slate-100 whitespace-nowrap`}>
                     TRANSFER CURVE + RTA
                   </span>
-                  {onSelectChannel && (
+                  {!compact && onSelectChannel && (
                     <select
                       aria-label="Chọn kênh Comp/Gate"
                       value={ch.id}
@@ -617,12 +626,12 @@ export const CompGateTransferView: React.FC<CompGateTransferViewProps> = ({
                     </select>
                   )}
                   {dragHint && (
-                    <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/50 text-[7px] font-mono-tech font-bold text-sky-200">
+                    <span className="px-1 py-0.5 rounded bg-sky-500/20 border border-sky-400/50 text-[6px] font-mono-tech font-bold text-sky-200">
                       {dragHint}
                     </span>
                   )}
                 </div>
-                <div className="text-[8px] font-mono-tech text-slate-400 tabular-nums">
+                <div className={`${compact ? 'text-[6.2px]' : 'text-[8px]'} font-mono-tech text-slate-400 tabular-nums leading-tight`}>
                   GR Gate <span ref={grGateRef} className="font-bold text-cyan-300">-0.0</span>
                   {' · '}Comp <span ref={grCompRef} className="font-bold text-purple-300">-0.0</span>
                   {' · '}Lim <span ref={grLimRef} className="font-bold text-amber-300">0.0</span> dB
@@ -630,16 +639,18 @@ export const CompGateTransferView: React.FC<CompGateTransferViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <div
                 ref={gateBadgeRef}
-                className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[7.5px] font-extrabold tracking-wide"
+                className={`flex items-center gap-1 rounded-full border font-extrabold tracking-wide ${
+                  compact ? 'px-1.5 py-[1px] text-[5.8px]' : 'px-2.5 py-0.5 text-[7.5px]'
+                }`}
                 style={{
                   background: 'rgba(16,185,129,0.16)',
                   borderColor: 'rgba(16,185,129,0.45)',
                 }}
               >
-                <span ref={gateDotRef} className="w-2 h-2 rounded-full bg-emerald-400" />
+                <span ref={gateDotRef} className={`${compact ? 'w-1.5 h-1.5' : 'w-2 h-2'} rounded-full bg-emerald-400`} />
                 <span ref={gateTxtRef} className="text-emerald-300">GATE OPEN</span>
               </div>
               {onOpenLegacyGeq && (
@@ -655,7 +666,7 @@ export const CompGateTransferView: React.FC<CompGateTransferViewProps> = ({
           </div>
 
           {/* Canvas */}
-          <div className="flex-1 min-h-[150px] relative rounded-xl overflow-hidden border border-slate-700/70 bg-[#08090e]">
+          <div className={`flex-1 relative rounded-lg overflow-hidden border border-slate-700/70 bg-[#08090e] ${compact ? 'min-h-[70px]' : 'min-h-[150px]'}`}>
             <canvas
               ref={canvasRef}
               onPointerDown={(e) => handlePointer(e, 'down')}
@@ -668,9 +679,9 @@ export const CompGateTransferView: React.FC<CompGateTransferViewProps> = ({
         </div>
 
         {/* RIGHT: OUTPUT Vertical dBFS Meter */}
-        <div className="w-[46px] shrink-0 flex flex-col items-center gap-1">
-          <span className="text-[7.5px] font-extrabold tracking-[0.14em] text-slate-400">OUTPUT</span>
-          <div className="relative flex-1 w-7 rounded-md bg-[#06070a] border border-slate-700/80 overflow-hidden shadow-inner">
+        <div className={`${compact ? 'w-[30px]' : 'w-[46px]'} shrink-0 flex flex-col items-center gap-0.5`}>
+          <span className={`${compact ? 'text-[5.5px]' : 'text-[7.5px]'} font-extrabold tracking-[0.12em] text-slate-400`}>OUTPUT</span>
+          <div className={`relative flex-1 ${compact ? 'w-4' : 'w-7'} rounded-md bg-[#06070a] border border-slate-700/80 overflow-hidden shadow-inner`}>
             <div
               ref={outBarRef}
               className="absolute left-0 right-0 bottom-0 transition-[height] duration-75"
@@ -687,34 +698,37 @@ export const CompGateTransferView: React.FC<CompGateTransferViewProps> = ({
             />
           </div>
           <div className="flex flex-col items-center leading-tight">
-            <span ref={outDbTextRef} className="text-[10.5px] font-mono-tech font-extrabold text-orange-300 tabular-nums">
+            <span
+              ref={outDbTextRef}
+              className={`${compact ? 'text-[7.5px]' : 'text-[10.5px]'} font-mono-tech font-extrabold text-orange-300 tabular-nums`}
+            >
               -30.0
             </span>
-            <span className="text-[6.5px] font-mono-tech text-slate-500">dBFS</span>
+            <span className={`${compact ? 'text-[5px]' : 'text-[6.5px]'} font-mono-tech text-slate-500`}>dBFS</span>
           </div>
         </div>
       </div>
 
       {/* Compact Real-Time Gate / Compressor / Limiter Controls */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 shrink-0">
+      <div className={`grid shrink-0 ${compact ? 'grid-cols-3 gap-1' : 'grid-cols-1 sm:grid-cols-3 gap-1.5'}`}>
         {/* GATE Card */}
-        <div className="rounded-md bg-[#10131c] border border-cyan-500/30 px-2 py-1.5 flex flex-col gap-1">
+        <div className={`rounded bg-[#10131c] border border-cyan-500/30 flex flex-col ${compact ? 'px-1.5 py-0.5 gap-0.5' : 'px-2 py-1.5 gap-1'}`}>
           <div className="flex items-center justify-between">
-            <span className="text-[8px] font-extrabold text-cyan-300 tracking-wide">GATE</span>
+            <span className={`${compact ? 'text-[6.5px]' : 'text-[8px]'} font-extrabold text-cyan-300 tracking-wide`}>GATE</span>
             <button
               type="button"
               onClick={() => onUpdateChannel?.(ch.id, { gateOn: !ch.gateOn })}
-              className={`px-2 py-0.5 rounded text-[6.5px] font-extrabold border ${
+              className={`${compact ? 'px-1 py-0 text-[5.5px]' : 'px-2 py-0.5 text-[6.5px]'} rounded font-extrabold border ${
                 ch.gateOn
                   ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
                   : 'bg-slate-900 border-slate-700 text-slate-400'
               }`}
             >
-              {ch.gateOn ? 'ON' : 'BYPASS'}
+              {ch.gateOn ? 'ON' : 'BYP'}
             </button>
           </div>
-          <div className="flex items-center gap-2 text-[7px] font-mono-tech text-slate-300">
-            <span className="w-7 text-cyan-200">THR</span>
+          <div className={`flex items-center gap-1 ${compact ? 'text-[5.8px]' : 'text-[7px]'} font-mono-tech text-slate-300`}>
+            <span className={`${compact ? 'w-5' : 'w-7'} text-cyan-200`}>THR</span>
             <input
               type="range"
               min={-60}
@@ -722,58 +736,62 @@ export const CompGateTransferView: React.FC<CompGateTransferViewProps> = ({
               step={1}
               value={gateThr}
               onChange={(e) => onUpdateChannel?.(ch.id, { gateOn: true, gateThr: Number(e.target.value) })}
-              className="flex-1 h-1 accent-cyan-400 cursor-pointer"
+              className="flex-1 min-w-0 h-1 accent-cyan-400 cursor-pointer"
             />
-            <span className="w-10 text-right font-bold tabular-nums">{gateThr} dB</span>
+            <span className={`${compact ? 'w-6' : 'w-10'} text-right font-bold tabular-nums`}>{gateThr}</span>
           </div>
-          <div className="flex items-center gap-2 text-[7px] font-mono-tech text-slate-300">
-            <span className="w-7 text-cyan-200">HOLD</span>
-            <input
-              type="range"
-              min={0}
-              max={500}
-              step={10}
-              value={Math.round(ch.heater?.gateHold ?? 80)}
-              onChange={(e) => updateHeater({ gateHold: Number(e.target.value) })}
-              className="flex-1 h-1 accent-cyan-400 cursor-pointer"
-            />
-            <span className="w-10 text-right font-bold tabular-nums">{Math.round(ch.heater?.gateHold ?? 80)}ms</span>
-          </div>
+          {!compact && (
+            <div className="flex items-center gap-2 text-[7px] font-mono-tech text-slate-300">
+              <span className="w-7 text-cyan-200">HOLD</span>
+              <input
+                type="range"
+                min={0}
+                max={500}
+                step={10}
+                value={Math.round(ch.heater?.gateHold ?? 80)}
+                onChange={(e) => updateHeater({ gateHold: Number(e.target.value) })}
+                className="flex-1 h-1 accent-cyan-400 cursor-pointer"
+              />
+              <span className="w-10 text-right font-bold tabular-nums">{Math.round(ch.heater?.gateHold ?? 80)}ms</span>
+            </div>
+          )}
         </div>
 
         {/* COMPRESSOR Card */}
-        <div className="rounded-md bg-[#10131c] border border-purple-500/35 px-2 py-1.5 flex flex-col gap-1">
+        <div className={`rounded bg-[#10131c] border border-purple-500/35 flex flex-col ${compact ? 'px-1.5 py-0.5 gap-0.5' : 'px-2 py-1.5 gap-1'}`}>
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[8px] font-extrabold text-purple-300 tracking-wide">
-              COMP · {compRatio}:1
+            <span className={`${compact ? 'text-[6.5px]' : 'text-[8px]'} font-extrabold text-purple-300 tracking-wide truncate`}>
+              COMP {compRatio}:1
             </span>
-            <div className="flex items-center gap-1">
-              <select
-                aria-label="Kiểu Compressor"
-                value={ch.heater?.compModel ?? 'VCA Punch'}
-                onChange={(e) => updateHeater({ compModel: e.target.value as MixerChannel['heater']['compModel'] })}
-                className="bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-[6px] font-bold text-purple-200"
-              >
-                <option value="VCA Punch">VCA</option>
-                <option value="Opto 2A">OPTO</option>
-                <option value="FET 76">FET</option>
-                <option value="Diode Bridge">DIODE</option>
-              </select>
+            <div className="flex items-center gap-0.5">
+              {!compact && (
+                <select
+                  aria-label="Kiểu Compressor"
+                  value={ch.heater?.compModel ?? 'VCA Punch'}
+                  onChange={(e) => updateHeater({ compModel: e.target.value as MixerChannel['heater']['compModel'] })}
+                  className="bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-[6px] font-bold text-purple-200"
+                >
+                  <option value="VCA Punch">VCA</option>
+                  <option value="Opto 2A">OPTO</option>
+                  <option value="FET 76">FET</option>
+                  <option value="Diode Bridge">DIODE</option>
+                </select>
+              )}
               <button
                 type="button"
                 onClick={() => onUpdateChannel?.(ch.id, { compOn: !ch.compOn })}
-                className={`px-2 py-0.5 rounded text-[6.5px] font-extrabold border ${
+                className={`${compact ? 'px-1 py-0 text-[5.5px]' : 'px-2 py-0.5 text-[6.5px]'} rounded font-extrabold border ${
                   ch.compOn
                     ? 'bg-purple-500/25 border-purple-400 text-purple-200'
                     : 'bg-slate-900 border-slate-700 text-slate-400'
                 }`}
               >
-                {ch.compOn ? 'ON' : 'BYPASS'}
+                {ch.compOn ? 'ON' : 'BYP'}
               </button>
             </div>
           </div>
-          <div className="flex items-center gap-2 text-[7px] font-mono-tech text-slate-300">
-            <span className="w-7 text-purple-200">THR</span>
+          <div className={`flex items-center gap-1 ${compact ? 'text-[5.8px]' : 'text-[7px]'} font-mono-tech text-slate-300`}>
+            <span className={`${compact ? 'w-5' : 'w-7'} text-purple-200`}>THR</span>
             <input
               type="range"
               min={-48}
@@ -781,45 +799,47 @@ export const CompGateTransferView: React.FC<CompGateTransferViewProps> = ({
               step={1}
               value={compThr}
               onChange={(e) => onUpdateChannel?.(ch.id, { compOn: true, compThr: Number(e.target.value) })}
-              className="flex-1 h-1 accent-purple-400 cursor-pointer"
+              className="flex-1 min-w-0 h-1 accent-purple-400 cursor-pointer"
             />
-            <span className="w-10 text-right font-bold tabular-nums">{compThr} dB</span>
+            <span className={`${compact ? 'w-6' : 'w-10'} text-right font-bold tabular-nums`}>{compThr}</span>
           </div>
-          <div className="flex items-center gap-2 text-[7px] font-mono-tech text-slate-300">
-            <span className="w-7 text-purple-200">AMT</span>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={1}
-              value={compPct}
-              onChange={(e) => updateHeater({ compPct: Number(e.target.value) })}
-              className="flex-1 h-1 accent-purple-400 cursor-pointer"
-            />
-            <span className="w-10 text-right font-bold tabular-nums">{compPct}%</span>
-          </div>
+          {!compact && (
+            <div className="flex items-center gap-2 text-[7px] font-mono-tech text-slate-300">
+              <span className="w-7 text-purple-200">AMT</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={compPct}
+                onChange={(e) => updateHeater({ compPct: Number(e.target.value) })}
+                className="flex-1 h-1 accent-purple-400 cursor-pointer"
+              />
+              <span className="w-10 text-right font-bold tabular-nums">{compPct}%</span>
+            </div>
+          )}
         </div>
 
         {/* LIMITER / CEILING Card */}
-        <div className="rounded-md bg-[#10131c] border border-orange-500/35 px-2 py-1.5 flex flex-col gap-1">
+        <div className={`rounded bg-[#10131c] border border-orange-500/35 flex flex-col ${compact ? 'px-1.5 py-0.5 gap-0.5' : 'px-2 py-1.5 gap-1'}`}>
           <div className="flex items-center justify-between">
-            <span className="text-[8px] font-extrabold text-orange-300 tracking-wide">
-              LIMIT / CEIL {ceilingDb.toFixed(1)}
+            <span className={`${compact ? 'text-[6.5px]' : 'text-[8px]'} font-extrabold text-orange-300 tracking-wide truncate`}>
+              {compact ? `LIM ${ceilingDb.toFixed(1)}` : `LIMIT / CEIL ${ceilingDb.toFixed(1)}`}
             </span>
             <button
               type="button"
               onClick={() => updateHeater({ limiter: !limOn, stages: { ...ch.heater.stages, clipper: !limOn } })}
-              className={`px-2 py-0.5 rounded text-[6.5px] font-extrabold border ${
+              className={`${compact ? 'px-1 py-0 text-[5.5px]' : 'px-2 py-0.5 text-[6.5px]'} rounded font-extrabold border ${
                 limOn
                   ? 'bg-orange-500/25 border-orange-400 text-orange-200'
                   : 'bg-slate-900 border-slate-700 text-slate-400'
               }`}
             >
-              {limOn ? 'ON' : 'BYPASS'}
+              {limOn ? 'ON' : 'BYP'}
             </button>
           </div>
-          <div className="flex items-center gap-2 text-[7px] font-mono-tech text-slate-300">
-            <span className="w-7 text-orange-200">LIM</span>
+          <div className={`flex items-center gap-1 ${compact ? 'text-[5.8px]' : 'text-[7px]'} font-mono-tech text-slate-300`}>
+            <span className={`${compact ? 'w-5' : 'w-7'} text-orange-200`}>LIM</span>
             <input
               type="range"
               min={-24}
@@ -827,25 +847,27 @@ export const CompGateTransferView: React.FC<CompGateTransferViewProps> = ({
               step={0.5}
               value={limThr}
               onChange={(e) => updateHeater({ limiter: true, clipThr: Number(e.target.value) })}
-              className="flex-1 h-1 accent-orange-400 cursor-pointer"
+              className="flex-1 min-w-0 h-1 accent-orange-400 cursor-pointer"
             />
-            <span className="w-10 text-right font-bold tabular-nums">{limThr.toFixed(1)} dB</span>
+            <span className={`${compact ? 'w-6' : 'w-10'} text-right font-bold tabular-nums`}>{limThr.toFixed(1)}</span>
           </div>
-          <div className="flex items-center gap-2 text-[7px] font-mono-tech text-slate-300">
-            <span className="w-7 text-orange-200">GAIN</span>
-            <input
-              type="range"
-              min={-6}
-              max={12}
-              step={0.5}
-              value={makeupDb}
-              onChange={(e) => updateHeater({ compOut: Number(e.target.value) })}
-              className="flex-1 h-1 accent-amber-400 cursor-pointer"
-            />
-            <span className="w-10 text-right font-bold tabular-nums">
-              {makeupDb >= 0 ? `+${makeupDb.toFixed(1)}` : makeupDb.toFixed(1)}
-            </span>
-          </div>
+          {!compact && (
+            <div className="flex items-center gap-2 text-[7px] font-mono-tech text-slate-300">
+              <span className="w-7 text-orange-200">GAIN</span>
+              <input
+                type="range"
+                min={-6}
+                max={12}
+                step={0.5}
+                value={makeupDb}
+                onChange={(e) => updateHeater({ compOut: Number(e.target.value) })}
+                className="flex-1 h-1 accent-amber-400 cursor-pointer"
+              />
+              <span className="w-10 text-right font-bold tabular-nums">
+                {makeupDb >= 0 ? `+${makeupDb.toFixed(1)}` : makeupDb.toFixed(1)}
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </div>

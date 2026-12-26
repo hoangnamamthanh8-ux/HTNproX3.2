@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   APP_LOGO_URL,
+  APP_THEME_PRESETS,
   AUTO_FX_9_MODES,
   HEATER_PRESETS_ORDER,
-  LCD_THEME_PRESETS,
 } from '../../data/consolePresets';
 import { computeLcdCustomPalette, normalizeHexColor, pushCustomSwatchColor } from '../../utils/dspMath';
 import {
+  AppThemeId,
   AutoFxModePreset,
   BankLayerId,
   ChannelStripPresetId,
@@ -47,7 +48,6 @@ import {
 import { AutoFbeView } from './AutoFbeView';
 import { ChEqView } from './ChEqView';
 import { EffectsView } from './EffectsView';
-import { EqRtaView } from './EqRtaView';
 import { HeaterDynView } from './HeaterDynView';
 import { InOutPatchbayView } from './InOutPatchbayView';
 import { MatrixMr32View } from './MatrixMr32View';
@@ -105,6 +105,8 @@ interface LcdViewportProps {
   hasCopiedChannel: boolean;
   onSelectLcdPage: (page: LcdPageId) => void;
   onToggleLcdExpanded: () => void;
+  appTheme?: AppThemeId;
+  onChangeAppTheme?: (theme: AppThemeId) => void;
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
   onSelectChannel: (chId: number) => void;
   onSelectProQBand: (idx: number) => void;
@@ -284,7 +286,6 @@ interface LcdViewportProps {
 
 const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
   { page: 'METERS', label: 'HOME' },
-  { page: 'ROUTING', label: 'COMP/GATE' },
   { page: 'SETUP', label: 'SETUP/IO' },
   { page: 'LIBRARY', label: 'HEATER DYN' },
   { page: 'EFFECTS', label: 'EFFECTS' },
@@ -299,9 +300,11 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
     setupSubTab,
     setupSubTabSignal,
     lcdExpanded,
+    appTheme = 'obsidian',
     lcdTheme = 'obsidian',
     lcdContrast = 'normal',
     lcdCustomBg = '#102033',
+    onChangeAppTheme,
     onChangeLcdTheme,
     onChangeLcdContrast,
     onChangeLcdCustomBg,
@@ -334,8 +337,8 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
   });
   const shellRef = useRef<HTMLDivElement | null>(null);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
-  const activeThemePreset =
-    LCD_THEME_PRESETS.find((t) => t.id === lcdTheme) || LCD_THEME_PRESETS[0];
+  const activeAppPreset =
+    APP_THEME_PRESETS.find((t) => t.id === appTheme) || APP_THEME_PRESETS[0];
   const customPalette = useMemo(() => computeLcdCustomPalette(lcdCustomBg), [lcdCustomBg]);
 
   useEffect(() => {
@@ -502,7 +505,22 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                 ↷
               </button>
             )}
-            {onChangeLcdTheme && (
+            <button
+              type="button"
+              onClick={props.onToggleEcoCpu}
+              aria-pressed={props.ecoCpuMode}
+              title={
+                props.ecoCpuMode
+                  ? 'ECO CPU đang bật (tối ưu máy cấu hình thấp, 15FPS)'
+                  : 'Đang chạy mượt 60FPS — bấm để tối ưu máy cấu hình thấp'
+              }
+              className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold cursor-pointer ${
+                props.ecoCpuMode ? 'active-green' : 'text-slate-300'
+              }`}
+            >
+              {props.ecoCpuMode ? 'ECO ON' : '60FPS'}
+            </button>
+            {(onChangeAppTheme || onChangeLcdTheme) && (
               <div ref={themeMenuRef} className="relative">
                 <button
                   type="button"
@@ -510,16 +528,21 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                   aria-expanded={themeMenuOpen}
                   aria-haspopup="menu"
                   data-testid="lcd-theme-btn"
-                  title="Chọn màu nền & độ tương phản màn hình chính"
+                  title="Chọn màu giao diện toàn bộ phần mềm"
                   className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold flex items-center gap-1 cursor-pointer ${
                     themeMenuOpen ? 'active-blue border-sky-400' : 'text-slate-200'
                   }`}
                 >
                   <span
-                    className={`w-2.5 h-2.5 rounded-full border shrink-0 ${
-                      lcdTheme === 'custom'
+                    style={
+                      appTheme === 'custom'
+                        ? undefined
+                        : { backgroundColor: activeAppPreset.swatchHex, borderColor: activeAppPreset.accentHex }
+                    }
+                    className={`w-2.5 h-2.5 rounded-full border-2 shrink-0 ${
+                      appTheme === 'custom'
                         ? 'border-white/70 bg-gradient-to-br from-sky-400 via-emerald-400 to-amber-400'
-                        : activeThemePreset.swatchClass
+                        : ''
                     }`}
                   />
                   <span>MÀU</span>
@@ -527,21 +550,21 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                 {themeMenuOpen && (
                   <div
                     role="menu"
-                    aria-label="Chọn màu màn hình chính"
+                    aria-label="Chọn màu toàn bộ phần mềm"
                     data-testid="lcd-theme-popover"
-                    className="lcd-theme-popover absolute right-0 top-full mt-1.5 z-50 w-[278px] rounded-md border border-slate-600/90 bg-[#0d1421] p-2 shadow-2xl text-slate-100"
+                    className="lcd-theme-popover app-popup-surface absolute right-0 top-full mt-1.5 z-50 w-[304px] rounded-md border border-slate-600/90 bg-[#0d1421] p-2.5 shadow-2xl text-slate-100"
                   >
                     <div className="flex items-center justify-between mb-1.5 pb-1 border-b border-slate-700/70">
                       <span className="text-[9px] font-extrabold tracking-wide uppercase">
-                        Màu Màn Hình Chính
+                        Màu Toàn Bộ Phần Mềm (10+ Giao Diện)
                       </span>
                       <span className="text-[8px] font-bold opacity-80">
-                        {lcdTheme === 'custom' ? `Tùy chỉnh ${customPalette.bg}` : activeThemePreset.shortLabel}
+                        {appTheme === 'custom' ? `Custom ${customPalette.bg}` : activeAppPreset.shortLabel}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-1.5 mb-2">
-                      {LCD_THEME_PRESETS.map((preset) => {
-                        const isActive = preset.id === lcdTheme;
+                      {APP_THEME_PRESETS.map((preset) => {
+                        const isActive = preset.id === appTheme;
                         return (
                           <button
                             key={preset.id}
@@ -550,25 +573,32 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                             aria-checked={isActive}
                             data-testid={`lcd-theme-opt-${preset.id}`}
                             onClick={() => {
-                              onChangeLcdTheme(preset.id);
+                              onChangeAppTheme?.(preset.id);
+                              if (preset.mappedLcdTheme === 'custom') {
+                                onChangeLcdCustomBg?.(preset.swatchHex);
+                                onChangeLcdTheme?.('custom');
+                              } else {
+                                onChangeLcdTheme?.(preset.mappedLcdTheme);
+                              }
                               setThemeMenuOpen(false);
                             }}
                             title={preset.desc}
-                            className={`flex items-start gap-1.5 p-1.5 rounded border text-left cursor-pointer transition-colors ${
+                            className={`flex items-center gap-1.5 px-1.5 py-1.5 rounded border text-left cursor-pointer transition-colors ${
                               isActive
                                 ? 'border-sky-400 bg-sky-500/20'
                                 : 'border-slate-700/80 hover:border-slate-500 bg-slate-900/40'
                             }`}
                           >
                             <span
-                              className={`w-4 h-4 rounded-sm border-2 shrink-0 mt-0.5 ${preset.swatchClass}`}
+                              style={{ backgroundColor: preset.swatchHex, borderColor: preset.accentHex }}
+                              className="w-4 h-4 rounded-sm border-2 shrink-0"
                             />
                             <span className="min-w-0 leading-tight">
-                              <span className="block text-[9px] font-extrabold truncate">
+                              <span className="block text-[8.5px] font-extrabold truncate">
                                 {preset.label}
                               </span>
-                              <span className="block text-[7px] opacity-75 leading-snug mt-0.5">
-                                {preset.isLight ? 'Ngoài trời nắng' : preset.shortLabel}
+                              <span className="block text-[6.5px] opacity-75 truncate">
+                                {preset.isLight ? 'Ngoài trời sáng' : preset.shortLabel}
                               </span>
                             </span>
                           </button>
@@ -579,7 +609,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                       <div className="pt-1.5 mt-1.5 border-t border-slate-700/70">
                         <div className="flex items-center justify-between mb-1">
                           <span className="text-[8px] font-bold opacity-80 uppercase">
-                            Màu nền tùy chỉnh
+                            Màu nền tùy chỉnh toàn app
                           </span>
                           <span className="text-[7px] opacity-75">
                             {customPalette.isLight ? 'Chữ tối tự động' : 'Chữ sáng tự động'}
@@ -588,19 +618,20 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                         <div className="flex items-center gap-1.5 mb-1.5">
                           <input
                             type="color"
-                            aria-label="Chọn màu nền màn hình chính"
+                            aria-label="Chọn màu nền phần mềm"
                             data-testid="lcd-custom-bg-picker"
                             value={customPalette.bg}
                             onChange={(e) => {
                               const next = normalizeHexColor(e.target.value, '#102033');
                               onChangeLcdCustomBg(next);
-                              onChangeLcdTheme('custom');
+                              onChangeLcdTheme?.('custom');
+                              onChangeAppTheme?.('custom');
                             }}
                             className="w-8 h-6 rounded border border-slate-500 bg-transparent cursor-pointer p-0 shrink-0"
                           />
                           <input
                             type="text"
-                            aria-label="Mã màu hex nền màn hình"
+                            aria-label="Mã màu hex nền"
                             data-testid="lcd-custom-bg-hex"
                             value={hexDraft}
                             onChange={(e) => {
@@ -609,7 +640,8 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                               if (/^#?[a-f\d]{6}$/i.test(val.trim())) {
                                 const norm = normalizeHexColor(val, '#102033');
                                 onChangeLcdCustomBg(norm);
-                                onChangeLcdTheme('custom');
+                                onChangeLcdTheme?.('custom');
+                                onChangeAppTheme?.('custom');
                               }
                             }}
                             onBlur={() => setHexDraft(customPalette.bg)}
@@ -620,9 +652,12 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                           <button
                             type="button"
                             data-testid="lcd-theme-opt-custom"
-                            onClick={() => onChangeLcdTheme('custom')}
+                            onClick={() => {
+                              onChangeLcdTheme?.('custom');
+                              onChangeAppTheme?.('custom');
+                            }}
                             className={`px-2 h-6 rounded border text-[7.5px] font-extrabold cursor-pointer ${
-                              lcdTheme === 'custom'
+                              appTheme === 'custom'
                                 ? 'border-sky-400 bg-sky-500/25 text-sky-300'
                                 : 'border-slate-600 hover:border-slate-400'
                             }`}
@@ -639,11 +674,12 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                               aria-label={`Chọn màu nền ${sw}`}
                               onClick={() => {
                                 onChangeLcdCustomBg(sw);
-                                onChangeLcdTheme('custom');
+                                onChangeLcdTheme?.('custom');
+                                onChangeAppTheme?.('custom');
                               }}
                               style={{ backgroundColor: sw }}
                               className={`h-4 rounded-sm border cursor-pointer ${
-                                lcdTheme === 'custom' && customPalette.bg === sw
+                                appTheme === 'custom' && customPalette.bg === sw
                                   ? 'border-amber-400 ring-1 ring-amber-400'
                                   : 'border-slate-500/80 hover:border-white'
                               }`}
@@ -663,7 +699,8 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                             type="button"
                             onClick={() => {
                               onChangeLcdCustomBg('#102033');
-                              onChangeLcdTheme('obsidian');
+                              onChangeLcdTheme?.('obsidian');
+                              onChangeAppTheme?.('obsidian');
                             }}
                             className="px-2 py-0.5 rounded border border-slate-600 text-[7px] font-bold opacity-85 cursor-pointer hover:border-slate-400"
                           >
@@ -727,7 +764,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
         </div>
 
         {/* Active LCD View */}
-        {activeLcdPage === 'METERS' && (
+        {(activeLcdPage === 'METERS' || activeLcdPage === 'ROUTING') && (
           <MetersHomeView
             channels={props.channels}
             proQBands={props.proQBands}
@@ -768,29 +805,6 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onResetEqFlat={props.onResetEqFlat}
             onUpdateBand={props.onUpdateEqBand}
             onOpenEqRta={props.onOpenEqRta}
-            registerTick={props.registerTick}
-          />
-        )}
-
-        {activeLcdPage === 'ROUTING' && (
-          <EqRtaView
-            channels={props.channels}
-            selectedChannel={selectedChannel}
-            geq={geq}
-            licenseActivated={props.licenseActivated}
-            licenseSerial={props.licenseSerial}
-            onOpenLicenseModal={props.onOpenLicenseModal}
-            onUpdateGeq={props.onUpdateGeq}
-            onApplyGeqPreset={props.onApplyGeqPreset}
-            onCopyAB={props.onCopyAB}
-            onAutoAlignSub={props.onAutoAlignSub}
-            onSelectChannel={props.onSelectChannel}
-            onUpdateCh15Band={props.onUpdateCh15Band}
-            onResetCh15Flat={props.onResetCh15Flat}
-            onUpdateChannel={props.onUpdateChannel}
-            onToggleChannelFbe={props.onToggleChannelFbe}
-            onToggleChannelVocalAssist={props.onToggleChannelVocalAssist}
-            onClearFbeNotches={props.onClearFbeNotches}
             registerTick={props.registerTick}
           />
         )}
@@ -971,6 +985,10 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onSelectChannel={props.onSelectChannel}
             onUpdateChannel={props.onUpdateChannel}
             onUpdateMatrixBus={props.onUpdateMatrixBus}
+            onOpenEffectsSlot={(slotId) => {
+              props.onSelectFxSlot(slotId);
+              onSelectLcdPage('EFFECTS');
+            }}
             registerTick={props.registerTick}
           />
         )}

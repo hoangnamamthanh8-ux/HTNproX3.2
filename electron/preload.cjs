@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('htnproxDesktop', {
   openWinSoundSettings: () => ipcRenderer.invoke('win:openSoundSettings'),
   openMacAudioMidiSetup: () => ipcRenderer.invoke('mac:openAudioMidiSetup'),
   saveFile: (payload) => ipcRenderer.invoke('dialog:saveFile', payload),
+  requestMicPermission: () => ipcRenderer.invoke('app:requestMicPermission'),
   getSystemInfo: () => ipcRenderer.invoke('app:getSystemInfo'),
   onOscRx: (cb) => {
     const handler = (_event, data) => cb(data);

@@ -12,6 +12,8 @@ import {
   InOutNodeDef,
   LcdThemeId,
   LcdThemePreset,
+  AppThemeId,
+  AppThemePreset,
   MatrixBusId,
   MatrixCrosspoint,
   MatrixMr32State,
@@ -1580,6 +1582,110 @@ export function normalizeLcdThemeId(raw: string | null | undefined): LcdThemeId 
   return 'obsidian';
 }
 
+export const APP_THEME_PRESETS: AppThemePreset[] = [
+  {
+    id: 'obsidian',
+    label: 'Obsidian Studio',
+    shortLabel: 'Tối',
+    desc: 'Đen sâu chuẩn phòng thu, dịu mắt ban đêm',
+    swatchHex: '#0a0e16',
+    accentHex: '#38bdf8',
+    mappedLcdTheme: 'obsidian',
+  },
+  {
+    id: 'navy',
+    label: 'Navy Console',
+    shortLabel: 'Xanh',
+    desc: 'Xanh hải quân sâu, tương phản cao',
+    swatchHex: '#081a33',
+    accentHex: '#60a5fa',
+    mappedLcdTheme: 'navy',
+  },
+  {
+    id: 'slate',
+    label: 'Slate Pro',
+    shortLabel: 'Xám',
+    desc: 'Xám xanh hiện đại, dễ đọc trong phòng đèn mờ',
+    swatchHex: '#1f2b3d',
+    accentHex: '#94a3b8',
+    mappedLcdTheme: 'slate',
+  },
+  {
+    id: 'amber',
+    label: 'Amber Vintage',
+    shortLabel: 'Hổ phách',
+    desc: 'Hổ phách ấm cổ điển giảm ánh sáng xanh khi chạy show đêm',
+    swatchHex: '#1f1507',
+    accentHex: '#f59e0b',
+    mappedLcdTheme: 'amber',
+  },
+  {
+    id: 'emerald',
+    label: 'Emerald Matrix',
+    shortLabel: 'Lá ngọc',
+    desc: 'Xanh ngọc dịu mắt khi vận hành liên tục nhiều giờ',
+    swatchHex: '#081f16',
+    accentHex: '#34d399',
+    mappedLcdTheme: 'emerald',
+  },
+  {
+    id: 'crimson',
+    label: 'Crimson Stage',
+    shortLabel: 'Đỏ show',
+    desc: 'Tông đỏ ruby mạnh mẽ cho sân khấu live & DJ',
+    swatchHex: '#1e0b11',
+    accentHex: '#f43f5e',
+    mappedLcdTheme: 'custom',
+  },
+  {
+    id: 'violet',
+    label: 'Violet Club',
+    shortLabel: 'Tím club',
+    desc: 'Tím neon hiện đại phong cách EDM / Bar / Club',
+    swatchHex: '#160d29',
+    accentHex: '#a855f7',
+    mappedLcdTheme: 'custom',
+  },
+  {
+    id: 'cyan',
+    label: 'Cyan Broadcast',
+    shortLabel: 'Ngọc lam',
+    desc: 'Xanh cyan sắc nét kiểu bàn trộn truyền hình',
+    swatchHex: '#061a24',
+    accentHex: '#06b6d4',
+    mappedLcdTheme: 'custom',
+  },
+  {
+    id: 'rosegold',
+    label: 'Rose Gold',
+    shortLabel: 'Vàng hồng',
+    desc: 'Nâu đen sang trọng điểm nhấn vàng hồng',
+    swatchHex: '#1c1215',
+    accentHex: '#fb923c',
+    mappedLcdTheme: 'custom',
+  },
+  {
+    id: 'daylight',
+    label: 'Titanium Sáng',
+    shortLabel: 'Sáng',
+    desc: 'Nền sáng chữ đậm rõ nét khi chạy show ngoài trời nắng',
+    swatchHex: '#e6ecf4',
+    accentHex: '#0284c7',
+    mappedLcdTheme: 'daylight',
+    isLight: true,
+  },
+];
+
+const VALID_APP_THEME_IDS = new Set<AppThemeId>(APP_THEME_PRESETS.map((t) => t.id));
+
+export function normalizeAppThemeId(raw: string | null | undefined): AppThemeId {
+  if (raw === 'custom') return 'custom';
+  if (raw && VALID_APP_THEME_IDS.has(raw as AppThemeId)) {
+    return raw as AppThemeId;
+  }
+  return 'obsidian';
+}
+
 export const DRIVE_WAY_IDS: DriveWayId[] = ['sub', 'mid', 'high'];
 
 export const DRIVE_CROSSOVER_HZ = {
@@ -1598,29 +1704,41 @@ export function createInitialDriveRackState(): DriveRackState {
     sub: {
       id: 'sub',
       label: 'SUB',
-      shortRange: '<90Hz',
+      shortRange: '35-237Hz',
       faderPct: 82,
       mute: false,
       solo: false,
       polarity: false,
+      hpfHz: 35,
+      lpfHz: 237,
+      delayMs: 0,
+      routeTarget: 'MAIN',
     },
     mid: {
       id: 'mid',
       label: 'MID',
-      shortRange: '90-2.5k',
+      shortRange: '237-1.1k',
       faderPct: 82,
       mute: false,
       solo: false,
       polarity: false,
+      hpfHz: 237,
+      lpfHz: 1120,
+      delayMs: 0.4,
+      routeTarget: 'MAIN',
     },
     high: {
       id: 'high',
       label: 'HIGH',
-      shortRange: '>2.5k',
+      shortRange: '1.1k-18k',
       faderPct: 82,
       mute: false,
       solo: false,
       polarity: false,
+      hpfHz: 1120,
+      lpfHz: 18000,
+      delayMs: 0,
+      routeTarget: 'MAIN',
     },
   };
 }
@@ -1642,6 +1760,11 @@ export function hydrateDriveRackState(
       mute: typeof src.mute === 'boolean' ? src.mute : base[id].mute,
       solo: typeof src.solo === 'boolean' ? src.solo : base[id].solo,
       polarity: typeof src.polarity === 'boolean' ? src.polarity : base[id].polarity,
+      shortRange: typeof src.shortRange === 'string' && src.shortRange ? src.shortRange : base[id].shortRange,
+      hpfHz: typeof src.hpfHz === 'number' && Number.isFinite(src.hpfHz) ? Math.max(20, Math.min(18000, src.hpfHz)) : base[id].hpfHz,
+      lpfHz: typeof src.lpfHz === 'number' && Number.isFinite(src.lpfHz) ? Math.max(40, Math.min(20000, src.lpfHz)) : base[id].lpfHz,
+      delayMs: typeof src.delayMs === 'number' && Number.isFinite(src.delayMs) ? Math.max(0, Math.min(50, src.delayMs)) : base[id].delayMs,
+      routeTarget: src.routeTarget ?? base[id].routeTarget,
     };
   }
   return base;

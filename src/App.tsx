@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
 import { midiController } from './audio/midiEngine';
 import { wifiOscClient } from './audio/oscClient';
+import { DriveCrossoverPopup } from './components/DriveCrossoverPopup';
 import { FaderChannelPopup } from './components/FaderChannelPopup';
+import { FxSlotPopup } from './components/FxSlotPopup';
+import { MasterDspPopup } from './components/MasterDspPopup';
 import { StripMeterHandles } from './components/FaderStrip';
 import { LeftConsoleDeck } from './components/LeftConsoleDeck';
 import { DriveMeterHandles, MasterDock } from './components/MasterDock';
@@ -23,9 +26,12 @@ import {
   createInitialProQBands,
   createInitialXtecState,
   hydrateDriveRackState,
+  normalizeAppThemeId,
   normalizeLcdThemeId,
+  APP_THEME_PRESETS,
 } from './data/consolePresets';
 import {
+  AppThemeId,
   BankLayerId,
   ChannelStripPresetId,
   DriveRackState,
@@ -84,7 +90,16 @@ declare global {
         textContent?: string;
         filters?: { name: string; extensions: string[] }[];
       }) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>;
-      getSystemInfo?: () => Promise<{ platform: string; arch: string; release: string; electronVersion: string }>;
+      requestMicPermission?: () => Promise<{ granted: boolean; status: string; platform: string; error?: string }>;
+      getSystemInfo?: () => Promise<{
+        platform: string;
+        arch: string;
+        release: string;
+        electronVersion: string;
+        cpuCores?: number;
+        totalMemGb?: number;
+        isLowSpec?: boolean;
+      }>;
     };
   }
 }
@@ -98,6 +113,7 @@ import {
   buildVocalChainPatch,
   clearChannelFbeAndRestoreEq15,
   computeDelayMsFromBpm,
+  computeLcdCustomPalette,
   computeSubAlignCorrelation,
   decodeOscMessage,
   encodeOscMessage,
@@ -133,6 +149,7 @@ const ECO_KEY = 'htnprox_eco_cpu_v1';
 const LICENSE_KEY = 'htnprox_offline_license_v1';
 const MIDI_BINDINGS_KEY = 'htnprox_midi_bindings_v1';
 const SCENE_NAMES_KEY = 'htnprox_scene_names_v1';
+const APP_THEME_KEY = 'htnprox_app_theme_v1';
 const LCD_THEME_KEY = 'htnprox_lcd_theme_v1';
 const LCD_CONTRAST_KEY = 'htnprox_lcd_contrast_v1';
 const LCD_CUSTOM_BG_KEY = 'htnprox_lcd_custom_bg_v1';
@@ -149,7 +166,6 @@ interface ConsoleUndoSnapshot {
 const LCD_PAGE_CYCLE: LcdPageId[] = [
   'METERS',
   'HOME',
-  'ROUTING',
   'SETUP',
   'LIBRARY',
   'EFFECTS',
@@ -342,9 +358,21 @@ export default function App() {
   });
   const [ecoCpuMode, setEcoCpuMode] = useState<boolean>(() => {
     try {
-      return localStorage.getItem(ECO_KEY) === '1';
+      const saved = localStorage.getItem(ECO_KEY);
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+      const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 8 : 8;
+      const mem = typeof navigator !== 'undefined' ? (navigator as { deviceMemory?: number }).deviceMemory || 8 : 8;
+      return cores <= 4 || mem <= 4;
     } catch {
       return false;
+    }
+  });
+  const [appTheme, setAppTheme] = useState<AppThemeId>(() => {
+    try {
+      return normalizeAppThemeId(localStorage.getItem(APP_THEME_KEY));
+    } catch {
+      return 'obsidian';
     }
   });
   const [lcdTheme, setLcdTheme] = useState<LcdThemeId>(() => {
@@ -380,6 +408,10 @@ export default function App() {
   const lastUndoPushMsRef = useRef<number>(0);
   const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
   const [popupChId, setPopupChId] = useState<number | null>(null);
+  const [fxPopupSlotId, setFxPopupSlotId] = useState<FxSlotId | null>(null);
+  const [drivePopupWayId, setDrivePopupWayId] = useState<DriveWayId | null>(null);
+  const [masterDspPopupOpen, setMasterDspPopupOpen] = useState<boolean>(false);
+  const masterDspTickRef = useRef<((info: MeterTickPayload) => void) | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const [audioDevices, setAudioDevices] = useState<ScannedAudioDevice[]>([]);
@@ -640,6 +672,56 @@ export default function App() {
       // ignore
     }
   }, [ecoCpuMode]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute('data-app-theme', appTheme);
+    const preset = APP_THEME_PRESETS.find((t) => t.id === appTheme);
+    if (appTheme === 'custom' || (preset && preset.mappedLcdTheme === 'custom')) {
+      const baseHex = appTheme === 'custom' ? lcdCustomBg : preset!.swatchHex;
+      const pal = computeLcdCustomPalette(baseHex);
+      root.style.setProperty('--app-bg', pal.subBg);
+      root.style.setProperty('--app-chassis-top', pal.surface);
+      root.style.setProperty('--app-chassis-mid', pal.bg);
+      root.style.setProperty('--app-chassis-bot', pal.subBg);
+      root.style.setProperty('--app-module-top', pal.panel);
+      root.style.setProperty('--app-module-bot', pal.subBg);
+      root.style.setProperty('--app-strip-top', pal.surface);
+      root.style.setProperty('--app-strip-mid', pal.panel);
+      root.style.setProperty('--app-strip-bot', pal.subBg);
+      root.style.setProperty('--app-bay-bg', pal.subBg);
+      root.style.setProperty('--app-border', pal.border);
+      root.style.setProperty('--app-accent', preset?.accentHex || pal.accent);
+      root.style.setProperty('--app-text', pal.ink);
+      root.style.setProperty('--app-muted', pal.muted);
+      root.style.setProperty('--app-popup-bg', pal.panel);
+      root.style.setProperty('--app-popup-border', pal.border);
+    } else {
+      [
+        '--app-bg',
+        '--app-chassis-top',
+        '--app-chassis-mid',
+        '--app-chassis-bot',
+        '--app-module-top',
+        '--app-module-bot',
+        '--app-strip-top',
+        '--app-strip-mid',
+        '--app-strip-bot',
+        '--app-bay-bg',
+        '--app-border',
+        '--app-accent',
+        '--app-text',
+        '--app-muted',
+        '--app-popup-bg',
+        '--app-popup-border',
+      ].forEach((k) => root.style.removeProperty(k));
+    }
+    try {
+      localStorage.setItem(APP_THEME_KEY, appTheme);
+    } catch {
+      // ignore
+    }
+  }, [appTheme, lcdCustomBg]);
 
   useEffect(() => {
     try {
@@ -912,10 +994,16 @@ export default function App() {
         lcdClipBadgeRef.current.dataset.clip = clipped ? '1' : '0';
       }
 
-      const mtxTel = s.activeLcdPage === 'MATRIX' ? audioEngine.getMatrixTelemetry() : undefined;
-      const fxInLevels = s.activeLcdPage === 'EFFECTS' ? audioEngine.getFxInputLevels() : undefined;
+      const mtxTel =
+        s.activeLcdPage === 'MATRIX' || s.activeLcdPage === 'MUTEG'
+          ? audioEngine.getMatrixTelemetry()
+          : undefined;
+      const fxInLevels =
+        s.activeLcdPage === 'EFFECTS' || s.activeLcdPage === 'MUTEG'
+          ? audioEngine.getFxInputLevels()
+          : undefined;
 
-      lcdTickCbRef.current?.({
+      const tickPayload: MeterTickPayload = {
         tpDb: `${tpDbNum.toFixed(1)} dBTP`,
         lufsStr: lufsNum.toFixed(1),
         isClip: tpDbNum > -0.3,
@@ -932,7 +1020,9 @@ export default function App() {
         mtxLevels: mtxTel?.levels,
         mtxGrs: mtxTel?.grs,
         fxInLevels,
-      });
+      };
+      lcdTickCbRef.current?.(tickPayload);
+      masterDspTickRef.current?.(tickPayload);
     };
 
     rafId = requestAnimationFrame(loop);
@@ -2250,6 +2340,68 @@ export default function App() {
     };
   }, [autoHotplug, pushPacketLog, routeDeviceStreamToChannel, scanAudioDevices, selectedAudioDeviceId, showToast, usbActiveLabel, usbAudioActive]);
 
+  // Automatic Cross-Platform Microphone Permission & Low-Spec Detection on Launch (Win / Mac / Web)
+  useEffect(() => {
+    let cancelled = false;
+    const bootstrapSystem = async () => {
+      // 1. Electron desktop: query hardware profile & auto-enable ECO if low-spec (when user hasn't explicitly chosen)
+      if (window.htnproxDesktop?.getSystemInfo) {
+        try {
+          const info = await window.htnproxDesktop.getSystemInfo();
+          if (!cancelled && info?.isLowSpec && localStorage.getItem(ECO_KEY) === null) {
+            setEcoCpuMode(true);
+            pushPacketLog('RX', 'ECO', `Tự động tối ưu ECO CPU (${info.cpuCores ?? '?'} nhân / ${info.totalMemGb ?? '?'}GB RAM)`);
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      // 2. Request OS-level mic permission automatically (macOS TCC / Windows Media Session)
+      if (window.htnproxDesktop?.requestMicPermission) {
+        try {
+          const perm = await window.htnproxDesktop.requestMicPermission();
+          if (!cancelled && perm?.granted) {
+            pushPacketLog('RX', 'MIC', `Đã nhận quyền Micro tự động (${perm.platform})`);
+            void scanAudioDevices({ silent: true });
+            return;
+          }
+        } catch {
+          // fall through to browser permission check
+        }
+      }
+
+      // 3. Browser / Electron Web Audio silent mic permission check + probe
+      try {
+        if (navigator.permissions?.query) {
+          const status = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+          if (status.state === 'granted' && !cancelled) {
+            void scanAudioDevices({ silent: true });
+            return;
+          }
+        }
+        if (navigator.mediaDevices?.getUserMedia && !cancelled) {
+          const probe = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+          });
+          probe.getTracks().forEach((t) => t.stop());
+          if (!cancelled) {
+            void scanAudioDevices({ silent: true });
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          void scanAudioDevices({ silent: true });
+        }
+      }
+    };
+    const timer = setTimeout(() => void bootstrapSystem(), 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [pushPacketLog, scanAudioDevices]);
+
   const handleToggleMultiInput = useCallback(
     async (deviceId: string, label: string, chId: number, enabled: boolean) => {
       if (!enabled) {
@@ -2808,7 +2960,6 @@ export default function App() {
   useEffect(() => {
     const fKeyPages: LcdPageId[] = [
       'METERS',
-      'ROUTING',
       'SETUP',
       'LIBRARY',
       'EFFECTS',
@@ -3172,7 +3323,7 @@ export default function App() {
             }
           }}
           onOpenViewEq={() => setActiveLcdPage('HOME')}
-          onOpenEqRta={() => setActiveLcdPage('ROUTING')}
+          onOpenEqRta={() => setActiveLcdPage('METERS')}
           onSetUnitySelected={handleResetSelectedUnity}
           onToggleSoloSelected={() =>
             updateChannelWithLink(selectedChId, (c) => ({ solo: !c.solo }))
@@ -3220,7 +3371,7 @@ export default function App() {
               return next;
             })
           }
-          onOpenEqRta={() => setActiveLcdPage('ROUTING')}
+          onOpenEqRta={() => setActiveLcdPage('METERS')}
           sceneNames={sceneNames}
           onRenameScene={handleRenameScene}
           onDeleteScene={handleDeleteScene}
@@ -3253,6 +3404,8 @@ export default function App() {
           hasCopiedChannel={Boolean(copiedChannel)}
           onSelectLcdPage={setActiveLcdPage}
           onToggleLcdExpanded={() => setLcdExpanded((v) => !v)}
+          appTheme={appTheme}
+          onChangeAppTheme={setAppTheme}
           lcdTheme={lcdTheme}
           lcdContrast={lcdContrast}
           lcdCustomBg={lcdCustomBg}
@@ -3642,7 +3795,7 @@ export default function App() {
           }}
           onOpenEqRtaForChannel={(chId) => {
             setSelectedChId(chId);
-            setActiveLcdPage('ROUTING');
+            setActiveLcdPage('METERS');
           }}
           onEnsureAudio={() => {
             ensureAudio();
@@ -3998,6 +4151,7 @@ export default function App() {
         onDriveToggleSolo={handleDriveToggleSolo}
         onDriveTogglePolarity={handleDriveTogglePolarity}
         onOpenDriveRack={() => setActiveLcdPage('MATRIX')}
+        onOpenDrivePopup={(wayId) => setDrivePopupWayId(wayId)}
         onRegisterDriveMeterRef={registerDriveMeterRef}
         onToggleSof={handleToggleSof}
         onExitSof={handleExitSof}
@@ -4007,9 +4161,86 @@ export default function App() {
         onRegisterMeterRef={registerMeterRef}
         onOpenChannelPopup={(chId) => {
           setSelectedChId(chId);
-          setPopupChId(chId);
+          const target = channels.find((c) => c.id === chId);
+          if (target?.isMaster) {
+            setMasterDspPopupOpen(true);
+          } else if (target?.kind === 'fx' && chId >= 33 && chId <= 36) {
+            setFxPopupSlotId((chId - 32) as FxSlotId);
+          } else {
+            setPopupChId(chId);
+          }
         }}
       />
+
+      {fxPopupSlotId !== null && (() => {
+        const fxCh = channels.find((c) => c.id === 32 + fxPopupSlotId);
+        const slot = fxRackState.slots[fxPopupSlotId];
+        if (!fxCh || !slot) return null;
+        return (
+          <FxSlotPopup
+            slotId={fxPopupSlotId}
+            slot={slot}
+            fxChannel={fxCh}
+            onClose={() => setFxPopupSlotId(null)}
+            onUpdateSlot={(sid, patch) => {
+              ensureAudio();
+              setFxRackState((p) => {
+                const cur = p.slots[sid];
+                const resolved = typeof patch === 'function' ? patch(cur) : patch;
+                return { ...p, slots: { ...p.slots, [sid]: { ...cur, ...resolved } } };
+              });
+            }}
+            onUpdateReturnFader={handleFaderChange}
+            onToggleReturnMute={handleToggleMute}
+            onOpenFullRack={(sid) => {
+              setFxRackState((p) => ({ ...p, activeSlot: sid }));
+              setActiveLcdPage('EFFECTS');
+            }}
+          />
+        );
+      })()}
+
+      {drivePopupWayId !== null && (
+        <DriveCrossoverPopup
+          driveRack={driveRackState}
+          initialWayId={drivePopupWayId}
+          onClose={() => setDrivePopupWayId(null)}
+          onUpdateDriveRack={(updater) => {
+            ensureAudio();
+            setDriveRackState((prev) => updater(prev));
+          }}
+        />
+      )}
+
+      {masterDspPopupOpen && (() => {
+        const masterCh = channels.find((c) => c.isMaster);
+        if (!masterCh) return null;
+        return (
+          <MasterDspPopup
+            masterChannel={masterCh}
+            channels={channels}
+            roomEqActive={roomEqActive}
+            onToggleRoomEq={() => setRoomEqActive((v) => !v)}
+            onUpdateMaster={(patch) => updateChannelWithLink(masterCh.id, () => patch)}
+            onResetMasterEqFlat={() =>
+              updateChannelWithLink(masterCh.id, (c) => ({
+                eqOn: true,
+                eqBands: {
+                  low: { ...c.eqBands.low, gain: 0 },
+                  lomid: { ...c.eqBands.lomid, gain: 0 },
+                  himid: { ...c.eqBands.himid, gain: 0 },
+                  high: { ...c.eqBands.high, gain: 0 },
+                },
+                eq15Gains: new Array(15).fill(0),
+              }))
+            }
+            onClose={() => setMasterDspPopupOpen(false)}
+            onRegisterLiveTick={(cb) => {
+              masterDspTickRef.current = cb;
+            }}
+          />
+        );
+      })()}
 
       {popupChId !== null && (() => {
         const popupCh = channels.find((c) => c.id === popupChId);

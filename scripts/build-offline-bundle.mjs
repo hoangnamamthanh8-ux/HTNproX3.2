@@ -107,11 +107,10 @@ const guideTxt = `HTNproX X32 Vintage Console 32CH — Gói Phần Mềm Chạy 
        • HTNproX X32-1.0.0-win7plus-x64-portable.exe (Chạy ngay 64-bit)
        • HTNproX X32-1.0.0-win7plus-ia32-setup.exe / portable.exe (32-bit Win 7)
 
-4. KÍCH HOẠT KEY OFFLINE (MỞ KHÓA EQ/RTA, EFFECTS & AUTO FBE):
-   - Khi mở phần mềm, bấm nút "🔒 NHẬP KEY OFFLINE" trên thanh tiêu đề LCD để xem Serial thiết bị (VD: HTNPRO-2026-XXXX).
-   - Chạy công cụ tạo key offline trên máy quản trị:
-       node HTNproX-X32-Source/scripts/keygen-offline.mjs HTNPRO-2026-XXXX
-   - Nhập mã HTN12-2026-XXXX-XXXX vào hộp thoại để mở khóa vĩnh viễn trên thiết bị đó.
+4. TỰ ĐỘNG NHẬN QUYỀN MICRO, TỐI ƯU MÁY CẤU HÌNH THẤP & GIAO DIỆN ĐA MÀU:
+   - Phần mềm tự động kiểm tra và cấp quyền Micro / Soundcard USB khi mở trên Windows và macOS.
+   - Máy cấu hình thấp (≤ 4 nhân CPU hoặc ≤ 4GB RAM) tự động kích hoạt chế độ ECO CPU (có thể bật/tắt nút ECO ON / 60FPS trên thanh trên cùng).
+   - Mở khóa sẵn 100% tính năng chuyên nghiệp (không cần key), hỗ trợ hơn 10 chủ đề màu toàn bộ phần mềm + chọn màu tùy chỉnh.
 `;
 
 const pyScript = `

@@ -10,6 +10,7 @@ import {
   freqToMusicalNote,
 } from '../../utils/dspMath';
 import { audioEngine } from '../../audio/audioEngine';
+import { CompGateTransferView } from './CompGateTransferView';
 
 export interface MeterTickPayload {
   tpDb: string;
@@ -73,11 +74,13 @@ const ROOM_SPOTS = [
 ] as const;
 
 export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
+  channels,
   proQBands,
   selectedProQIdx,
   selectedChannel,
   onSelectProQBand,
   onUpdateProQBand,
+  onSelectChannel,
   onUpdateCh15Band,
   onResetCh15Flat,
   onUpdateGeqBand,
@@ -107,6 +110,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const [bottomRightMode, setBottomRightMode] = useState<'ch15' | 'geq31'>('geq31');
   const [selected15Idx, setSelected15Idx] = useState<number>(8);
   const [hudBandQ, setHudBandQ] = useState<number>(1.0);
+  const compGateTickRef = useRef<((info: MeterTickPayload) => void) | null>(null);
 
   const homeLevelLRef = useRef<HTMLDivElement | null>(null);
   const homeLevelRRef = useRef<HTMLDivElement | null>(null);
@@ -1487,13 +1491,15 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
         drawProQ();
         if (propsRef.current.showBottomRta) {
           drawPanel2Eq15();
-          drawBottom15Or31Eq();
         }
       } else if (!idleSettledRef.current) {
         idleSettledRef.current = true;
         drawProQ();
         drawPanel2Eq15();
-        drawBottom15Or31Eq();
+      }
+
+      if (compGateTickRef.current) {
+        compGateTickRef.current(info);
       }
     });
     return () => registerTick(null);
@@ -2125,60 +2131,16 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
             />
           </div>
 
-          {/* PANEL 3: 15-BAND MASTER MATRIX EQ (Image 3 Bottom-Right) */}
-          <div className="studio-lcd-panel">
-            <div className="flex flex-wrap items-center justify-between gap-1 mb-0.5">
-              <div className="flex items-center gap-1 min-w-0">
-                <span className="text-[7.5px] font-extrabold text-teal-300 uppercase truncate">
-                  {bottomRightMode === 'ch15'
-                    ? 'PANEL 3: 15-BAND MASTER MATRIX EQ'
-                    : '31-BAND MASTER GEQ'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setBottomRightMode((m) => (m === 'ch15' ? 'geq31' : 'ch15'))}
-                  className="hw-btn px-1 py-0.5 rounded text-[6px] font-extrabold text-sky-300"
-                >
-                  {bottomRightMode === 'ch15' ? '31-GEQ' : '15-NODE'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowBottomRta((v) => !v)}
-                  aria-pressed={showBottomRta}
-                  className={`hw-btn px-1 py-0.5 rounded text-[6px] font-extrabold ${showBottomRta ? 'active-blue' : ''}`}
-                >
-                  RTA BG
-                </button>
-              </div>
-              <div className="flex items-center gap-1 text-[6.5px] font-mono-tech">
-                {bottomRightMode === 'ch15' ? (
-                  <>
-                    <span className="text-amber-300">
-                      N{selected15Idx + 1}:{formatHzCompact(CH_15_EQ_FREQS[selected15Idx])}({cur15Gain >= 0 ? '+' : ''}
-                      {cur15Gain.toFixed(1)})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onResetCh15Flat(selectedChannel.id)}
-                      className="hw-btn px-1 py-0.5 rounded text-[6px] font-extrabold text-rose-300"
-                    >
-                      FLAT
-                    </button>
-                  </>
-                ) : (
-                  <span className="text-slate-400">{geqActive ? 'ON' : 'BYPASS'}</span>
-                )}
-              </div>
-            </div>
-            <canvas
-              ref={bottom15CanvasRef}
-              data-testid="home-geq-canvas"
-              className="w-full flex-1 min-h-0 rounded border border-slate-800 cursor-crosshair"
-              onPointerDown={(e) => handleBottomPointer(e, true)}
-              onPointerMove={(e) => handleBottomPointer(e, false)}
-              onPointerUp={() => {
-                drag15IdxRef.current = null;
-                dragGeqRef.current = false;
+          {/* PANEL 3: COMP/GATE TRANSFER CURVE + RTA */}
+          <div className="studio-lcd-panel p-0.5 overflow-hidden flex flex-col min-h-0">
+            <CompGateTransferView
+              compact
+              channels={channels}
+              selectedChannel={selectedChannel}
+              onSelectChannel={onSelectChannel}
+              onUpdateChannel={onUpdateChannel}
+              registerTick={(cb) => {
+                compGateTickRef.current = cb;
               }}
             />
           </div>

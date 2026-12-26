@@ -40,6 +40,30 @@ export interface LcdThemePreset {
   isLight?: boolean;
 }
 
+export type AppThemeId =
+  | 'obsidian'
+  | 'navy'
+  | 'slate'
+  | 'amber'
+  | 'emerald'
+  | 'crimson'
+  | 'violet'
+  | 'cyan'
+  | 'rosegold'
+  | 'daylight'
+  | 'custom';
+
+export interface AppThemePreset {
+  id: AppThemeId;
+  label: string;
+  shortLabel: string;
+  desc: string;
+  swatchHex: string;
+  accentHex: string;
+  mappedLcdTheme: LcdThemeId;
+  isLight?: boolean;
+}
+
 export type StripIconKey =
   | 'auto'
   | 'drums'
@@ -628,6 +652,20 @@ export interface MatrixMr32State {
 
 export type DriveWayId = 'sub' | 'mid' | 'high';
 
+export type DriveRouteTarget =
+  | 'MAIN'
+  | 'AUX1'
+  | 'AUX2'
+  | 'AUX3'
+  | 'AUX4'
+  | 'AUX5'
+  | 'AUX6'
+  | 'MON1'
+  | 'MON2'
+  | 'MON3'
+  | 'MON4'
+  | 'MON5';
+
 export interface DriveWayState {
   id: DriveWayId;
   label: 'SUB' | 'MID' | 'HIGH';
@@ -636,6 +674,10 @@ export interface DriveWayState {
   mute: boolean;
   solo: boolean;
   polarity: boolean;
+  hpfHz?: number;
+  lpfHz?: number;
+  delayMs?: number;
+  routeTarget?: DriveRouteTarget;
 }
 
 export type DriveRackState = Record<DriveWayId, DriveWayState>;

@@ -17,6 +17,7 @@ interface DriveFaderStripProps {
   onToggleSolo: (wayId: DriveWayId) => void;
   onTogglePolarity: (wayId: DriveWayId) => void;
   onOpenDriveRack?: () => void;
+  onOpenDrivePopup?: (wayId: DriveWayId) => void;
   onRegisterDriveMeterRef: (wayId: DriveWayId, handles: DriveMeterHandles | null) => void;
 }
 
@@ -28,6 +29,7 @@ const DriveFaderStrip: React.FC<DriveFaderStripProps> = React.memo(({
   onToggleSolo,
   onTogglePolarity,
   onOpenDriveRack,
+  onOpenDrivePopup,
   onRegisterDriveMeterRef,
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -64,15 +66,22 @@ const DriveFaderStrip: React.FC<DriveFaderStripProps> = React.memo(({
       id={`drive-strip-${way.id}`}
       data-testid={`drive-strip-${way.id}`}
       className={`drive-strip-card is-${way.id}`}
+      onDoubleClick={(e) => {
+        const target = e.target as HTMLElement;
+        if (target.closest('.strip-solo-key') || target.closest('.strip-mute-key') || target.closest('.drive-pol-btn')) {
+          return;
+        }
+        onOpenDrivePopup?.(way.id);
+      }}
     >
       <button
         type="button"
-        onClick={onOpenDriveRack}
-        title={`DRV${index + 1} ${way.label} (${way.shortRange}) — mở Matrix/Drive DSP`}
+        onClick={() => (onOpenDrivePopup ? onOpenDrivePopup(way.id) : onOpenDriveRack?.())}
+        title={`DRV${index + 1} ${way.label} (${way.shortRange}) — nhấn đúp chỉnh cắt tần số & AUX/MON`}
         className={`drive-strip-badge is-${way.id}`}
       >
         <div className="text-[5.5px] font-mono-tech font-extrabold opacity-85 leading-none">
-          DRV{index + 1}
+          DRV{index + 1}{way.routeTarget && way.routeTarget !== 'MAIN' ? `→${way.routeTarget}` : ''}
         </div>
         <div className="text-[8.5px] font-extrabold tracking-tight leading-tight">
           {way.label}
@@ -173,7 +182,11 @@ const DriveFaderStrip: React.FC<DriveFaderStripProps> = React.memo(({
                 Math.max(0, Math.min(100, way.faderPct + (e.deltaY < 0 ? step : -step))),
               );
             }}
-            onDoubleClick={() => onFaderChange(way.id, 82)}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              if (onOpenDrivePopup) onOpenDrivePopup(way.id);
+              else onFaderChange(way.id, 82);
+            }}
             onKeyDown={(e) => {
               const step = e.shiftKey ? 0.5 : 2.5;
               if (e.key === 'ArrowUp') {
@@ -234,6 +247,7 @@ interface MasterDockProps {
   onDriveToggleSolo: (wayId: DriveWayId) => void;
   onDriveTogglePolarity: (wayId: DriveWayId) => void;
   onOpenDriveRack?: () => void;
+  onOpenDrivePopup?: (wayId: DriveWayId) => void;
   onRegisterDriveMeterRef: (wayId: DriveWayId, handles: DriveMeterHandles | null) => void;
   onToggleSof: (idx: number) => void;
   onExitSof: () => void;
@@ -267,6 +281,7 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
   onDriveToggleSolo,
   onDriveTogglePolarity,
   onOpenDriveRack,
+  onOpenDrivePopup,
   onRegisterDriveMeterRef,
   onToggleSof,
   onExitSof,
@@ -437,6 +452,7 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
                   onToggleSolo={onDriveToggleSolo}
                   onTogglePolarity={onDriveTogglePolarity}
                   onOpenDriveRack={onOpenDriveRack}
+                  onOpenDrivePopup={onOpenDrivePopup}
                   onRegisterDriveMeterRef={onRegisterDriveMeterRef}
                 />
               ))}

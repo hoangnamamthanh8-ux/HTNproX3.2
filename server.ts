@@ -54,9 +54,68 @@ async function startServer() {
     res.json({
       ok: true,
       oscUdpReady: true,
+      remoteSyncReady: true,
       localInterfaces,
       timestamp: new Date().toISOString(),
     });
+  });
+
+  // Live LAN / Wi-Fi Remote Control Sync (iPad / Phone companion)
+  type RemoteClient = { id: number; res: express.Response };
+  let remoteClients: RemoteClient[] = [];
+  let remoteClientSeq = 1;
+  let lastRemoteState: Record<string, unknown> = {
+    updatedAt: new Date().toISOString(),
+    channels: [],
+    masterFader: 75,
+    masterMute: false,
+    sceneSlot: 1,
+    appTheme: 'obsidian',
+  };
+
+  app.get('/api/remote/state', (_req, res) => {
+    res.json({
+      ok: true,
+      clients: remoteClients.length,
+      localInterfaces: getLocalIpv4Interfaces(),
+      state: lastRemoteState,
+    });
+  });
+
+  app.get('/api/remote/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+    const id = remoteClientSeq++;
+    remoteClients.push({ id, res });
+    res.write(`data: ${JSON.stringify({ type: 'snapshot', state: lastRemoteState })}\n\n`);
+    req.on('close', () => {
+      remoteClients = remoteClients.filter((c) => c.id !== id);
+    });
+  });
+
+  app.post('/api/remote/update', (req, res) => {
+    const body = req.body as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ ok: false, error: 'Payload điều khiển không hợp lệ.' });
+      return;
+    }
+    const patch = (body.state && typeof body.state === 'object' ? body.state : body) as Record<string, unknown>;
+    lastRemoteState = {
+      ...lastRemoteState,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    const msg = `data: ${JSON.stringify({ type: 'patch', patch, updatedAt: lastRemoteState.updatedAt })}\n\n`;
+    for (const client of remoteClients) {
+      try {
+        client.res.write(msg);
+      } catch {
+        // drop dead client on close
+      }
+    }
+    res.json({ ok: true, clients: remoteClients.length, updatedAt: lastRemoteState.updatedAt });
   });
 
   app.post('/api/osc/probe', async (req, res) => {

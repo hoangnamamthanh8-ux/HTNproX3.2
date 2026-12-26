@@ -174,6 +174,8 @@ interface LcdViewportProps {
   onScanFbeVocalBank: () => void;
   onClearFbeNotches: (chId: number) => void;
   onToggleFbeNotch: (chId: number, idx: number) => void;
+  onToggleLockFbeNotch?: (chId: number, idx: number) => void;
+  onUndoFbeNotch?: (chId: number) => void;
   onOpenEqRtaForChannel?: (chId: number) => void;
   onApplyRoomFxAndEq?: (payload: {
     modeId: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
@@ -957,6 +959,8 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onScanVocalBank={props.onScanFbeVocalBank}
             onClearNotches={props.onClearFbeNotches}
             onToggleNotch={props.onToggleFbeNotch}
+            onToggleLockNotch={props.onToggleLockFbeNotch}
+            onUndoNotch={props.onUndoFbeNotch}
             onOpenEqRtaForChannel={props.onOpenEqRtaForChannel}
             onUpdateChannel={props.onUpdateChannel}
             onApplyVocalEqPreset={props.onApplyVocalEqPreset}

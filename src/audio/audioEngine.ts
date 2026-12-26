@@ -1656,6 +1656,102 @@ export class MixerAudioEngine {
     return out;
   }
 
+  getMaxOutputChannels(): number {
+    if (!this.ctx) return 2;
+    return Math.max(2, this.ctx.destination.maxChannelCount || 2);
+  }
+
+  measureDrivePhaseAndDelay(
+    refWayId: DriveWayId = 'mid',
+    cmpWayId: DriveWayId = 'sub',
+  ): {
+    correlation: number;
+    delayMs: number;
+    distanceM: number;
+    invertSuggested: boolean;
+    hasSignal: boolean;
+    sampleRate: number;
+    maxOutChannels: number;
+  } {
+    const sampleRate = this.ctx?.sampleRate || 48000;
+    const maxOutChannels = this.getMaxOutputChannels();
+    const refAn = this.driveAnalysers[refWayId];
+    const cmpAn = this.driveAnalysers[cmpWayId];
+    if (!this.isAudioRunning || !this.ctx || !refAn || !cmpAn) {
+      return {
+        correlation: 1,
+        delayMs: 0,
+        distanceM: 0,
+        invertSuggested: false,
+        hasSignal: false,
+        sampleRate,
+        maxOutChannels,
+      };
+    }
+
+    const refBuf = this.driveTimeBufs[refWayId];
+    const cmpBuf = this.driveTimeBufs[cmpWayId];
+    refAn.getFloatTimeDomainData(refBuf);
+    cmpAn.getFloatTimeDomainData(cmpBuf);
+
+    let refEnergy = 0;
+    let cmpEnergy = 0;
+    const n = Math.min(refBuf.length, cmpBuf.length, 512);
+    for (let i = 0; i < n; i++) {
+      refEnergy += refBuf[i] * refBuf[i];
+      cmpEnergy += cmpBuf[i] * cmpBuf[i];
+    }
+    if (refEnergy < 1e-6 || cmpEnergy < 1e-6) {
+      return {
+        correlation: 0,
+        delayMs: 0,
+        distanceM: 0,
+        invertSuggested: false,
+        hasSignal: false,
+        sampleRate,
+        maxOutChannels,
+      };
+    }
+
+    const denom = Math.sqrt(refEnergy * cmpEnergy) || 1;
+    // Direct zero-lag correlation
+    let dot0 = 0;
+    for (let i = 0; i < n; i++) dot0 += refBuf[i] * cmpBuf[i];
+    const zeroLagCorr = Math.max(-1, Math.min(1, dot0 / denom));
+
+    // Coarse cross-correlation lag search (±12 ms window)
+    const maxLag = Math.min(220, Math.floor((0.012 * sampleRate) / 2));
+    let bestLag = 0;
+    let bestAbs = Math.abs(zeroLagCorr);
+    let bestVal = zeroLagCorr;
+    for (let lag = -maxLag; lag <= maxLag; lag += 2) {
+      let s = 0;
+      const start = Math.max(0, -lag);
+      const end = Math.min(n, n - lag);
+      for (let i = start; i < end; i++) {
+        s += refBuf[i] * cmpBuf[i + lag];
+      }
+      const c = s / denom;
+      if (Math.abs(c) > bestAbs) {
+        bestAbs = Math.abs(c);
+        bestVal = c;
+        bestLag = lag;
+      }
+    }
+
+    const delayMs = Number(Math.abs((bestLag / sampleRate) * 1000).toFixed(2));
+    const distanceM = Number((delayMs * 0.343).toFixed(2));
+    return {
+      correlation: Number(zeroLagCorr.toFixed(2)),
+      delayMs,
+      distanceM,
+      invertSuggested: bestVal < -0.25,
+      hasSignal: true,
+      sampleRate,
+      maxOutChannels,
+    };
+  }
+
   updateAllChannels(
     channels: MixerChannel[],
     ctxParams: {

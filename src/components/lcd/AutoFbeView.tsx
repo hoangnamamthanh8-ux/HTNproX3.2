@@ -41,6 +41,8 @@ interface AutoFbeViewProps {
   onScanVocalBank: () => void;
   onClearNotches: (chId: number) => void;
   onToggleNotch: (chId: number, idx: number) => void;
+  onToggleLockNotch?: (chId: number, idx: number) => void;
+  onUndoNotch?: (chId: number) => void;
   onOpenEqRtaForChannel?: (chId: number) => void;
   onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
   onApplyVocalEqPreset?: (chId: number, preset: 'clean' | 'warm' | 'bright' | 'antimud') => void;
@@ -88,6 +90,8 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
   onScanVocalBank,
   onClearNotches,
   onToggleNotch,
+  onToggleLockNotch,
+  onUndoNotch,
   onOpenEqRtaForChannel,
   onUpdateChannel,
   onApplyVocalEqPreset,
@@ -780,6 +784,16 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
           >
             Quét CH1–8
           </button>
+          {onUndoNotch && ch.fbeNotches.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onUndoNotch(ch.id)}
+              title="Hoàn tác điểm cắt chống hú mới nhất của kênh này"
+              className="hw-btn px-1.5 py-0.5 rounded text-[7.5px] font-bold text-cyan-300 whitespace-nowrap"
+            >
+              ↶ Gỡ mới
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onClearNotches(ch.id)}
@@ -1336,51 +1350,73 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
             <div className="w-full text-[6px] font-mono-tech text-slate-500">Q 0.71</div>
           </button>
 
-          {/* Notch Cut Filter Cards */}
+          {/* Notch Cut Filter Cards with Per-Notch Lock */}
           {Array.from({ length: 8 }, (_, idx) => {
             const n = ch.fbeNotches[idx];
             const isVox = n?.source === 'vocal';
+            const isLocked = Boolean(n?.locked);
             const bandHz =
               n?.band15Idx !== undefined && CH_15_EQ_FREQS[n.band15Idx]
                 ? formatHzCompact(CH_15_EQ_FREQS[n.band15Idx])
                 : null;
             return (
-              <button
+              <div
                 key={idx}
-                type="button"
-                disabled={!n}
-                onClick={() => n && onToggleNotch(ch.id, idx)}
-                className={`flex-1 min-w-[54px] rounded border p-1 flex flex-col items-center gap-0.5 text-center ${
+                className={`relative flex-1 min-w-[54px] rounded border p-1 flex flex-col items-center gap-0.5 text-center ${
                   n
                     ? n.active
-                      ? isVox
-                        ? 'bg-[#0e1b18] border-emerald-500/70'
-                        : 'bg-[#171216] border-amber-500/70'
+                      ? isLocked
+                        ? 'bg-[#1a180d] border-amber-400 ring-1 ring-amber-400/50'
+                        : isVox
+                          ? 'bg-[#0e1b18] border-emerald-500/70'
+                          : 'bg-[#171216] border-amber-500/70'
                       : 'bg-[#101318] border-slate-700 opacity-55'
                     : 'bg-[#0d1015] border-slate-800/70 opacity-40'
                 }`}
               >
-                <span className={`text-[7px] font-extrabold ${isVox ? 'text-emerald-300' : 'text-amber-300'}`}>
-                  {n ? (isVox ? `VOX ${idx + 1}` : `CUT ${idx + 1}`) : `CUT ${idx + 1}`}
-                </span>
-                <svg width="36" height="20" viewBox="0 0 36 20" aria-hidden="true">
-                  <path
-                    d={n ? 'M 2 5 L 13 5 Q 18 19 23 5 L 34 5' : 'M 2 10 L 34 10'}
-                    fill="none"
-                    stroke={n?.active ? (isVox ? '#34d399' : '#f59e0b') : '#475569'}
-                    strokeWidth="1.6"
-                  />
-                </svg>
-                <span className="text-[6px] font-mono-tech text-amber-200 leading-none">
-                  {n ? `${n.gain.toFixed(1)} dB` : 'EMPTY'}
-                </span>
-                <div className="w-full text-[6.5px] font-mono-tech font-bold text-white bg-black/50 rounded px-0.5">
-                  {n ? `${formatHzCompact(n.freq)}Hz` : '—'}
-                </div>
-                <div className="w-full text-[6px] font-mono-tech text-sky-300">
-                  {n ? (bandHz ? `EQ ${bandHz}` : `Q ${n.q.toFixed(1)}`) : '—'}
-                </div>
-              </button>
+                {n && onToggleLockNotch && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleLockNotch(ch.id, idx);
+                    }}
+                    title={isLocked ? 'Mở khóa điểm cắt này' : 'Khóa điểm cắt (giữ lại khi xả Notch)'}
+                    className={`absolute top-0.5 right-0.5 text-[7px] px-0.5 rounded leading-none cursor-pointer ${
+                      isLocked ? 'text-amber-300 bg-amber-950/80' : 'text-slate-500 hover:text-slate-200'
+                    }`}
+                  >
+                    {isLocked ? '🔒' : '🔓'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={!n}
+                  onClick={() => n && onToggleNotch(ch.id, idx)}
+                  className="w-full flex flex-col items-center gap-0.5 cursor-pointer disabled:cursor-default"
+                >
+                  <span className={`text-[7px] font-extrabold ${isVox ? 'text-emerald-300' : 'text-amber-300'}`}>
+                    {n ? (isVox ? `VOX ${idx + 1}` : `CUT ${idx + 1}`) : `CUT ${idx + 1}`}
+                  </span>
+                  <svg width="36" height="20" viewBox="0 0 36 20" aria-hidden="true">
+                    <path
+                      d={n ? 'M 2 5 L 13 5 Q 18 19 23 5 L 34 5' : 'M 2 10 L 34 10'}
+                      fill="none"
+                      stroke={n?.active ? (isVox ? '#34d399' : '#f59e0b') : '#475569'}
+                      strokeWidth="1.6"
+                    />
+                  </svg>
+                  <span className="text-[6px] font-mono-tech text-amber-200 leading-none">
+                    {n ? `${n.gain.toFixed(1)} dB` : 'EMPTY'}
+                  </span>
+                  <div className="w-full text-[6.5px] font-mono-tech font-bold text-white bg-black/50 rounded px-0.5">
+                    {n ? `${formatHzCompact(n.freq)}Hz` : '—'}
+                  </div>
+                  <div className="w-full text-[6px] font-mono-tech text-sky-300">
+                    {n ? (bandHz ? `EQ ${bandHz}` : `Q ${n.q.toFixed(1)}`) : '—'}
+                  </div>
+                </button>
+              </div>
             );
           })}
         </div>

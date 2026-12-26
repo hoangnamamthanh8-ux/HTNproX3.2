@@ -1903,10 +1903,35 @@ export default function App() {
         const parsed = JSON.parse(raw) as Partial<FullShowPayload> & { bpm?: number };
         recordUndoSnapshot();
         if (parsed.channels) {
-          setChannels((prev) => {
-            const hydrated = hydrateChannelList(prev, parsed.channels);
-            return applySceneWithScope(prev, hydrated, recallScope);
-          });
+          const startSnap = stateRef.current.channels;
+          const hydrated = hydrateChannelList(startSnap, parsed.channels);
+          const targetChannels = applySceneWithScope(startSnap, hydrated, recallScope);
+          if (stateRef.current.ecoCpuMode) {
+            setChannels(targetChannels);
+          } else {
+            // Smooth 420ms eased fader crossfade while switching non-fader params immediately
+            const targetFaders = new Map(targetChannels.map((c) => [c.id, c.fader]));
+            const startFaders = new Map(startSnap.map((c) => [c.id, c.fader]));
+            setChannels(
+              targetChannels.map((c) => ({ ...c, fader: startFaders.get(c.id) ?? c.fader })),
+            );
+            const t0 = performance.now();
+            const dur = 420;
+            const step = (now: number) => {
+              const p = Math.min(1, (now - t0) / dur);
+              const eased = 1 - Math.pow(1 - p, 3);
+              setChannels((prev) =>
+                prev.map((c) => {
+                  const s = startFaders.get(c.id);
+                  const e = targetFaders.get(c.id);
+                  if (s === undefined || e === undefined || Math.abs(e - s) < 0.05) return c;
+                  return { ...c, fader: p >= 1 ? e : s + (e - s) * eased };
+                }),
+              );
+              if (p < 1) requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          }
         }
         if (parsed.muteGroups) setMuteGroups(parsed.muteGroups);
         if (parsed.xtecState && recallScope.eq) {
@@ -3532,6 +3557,7 @@ export default function App() {
               recallScope,
               inOutPatch,
               displayPrefs: {
+                appTheme,
                 lcdTheme,
                 lcdContrast,
                 lcdCustomBg,
@@ -3605,7 +3631,10 @@ export default function App() {
                   setLcdTheme(nextPrefs.lcdTheme);
                   setLcdContrast(nextPrefs.lcdContrast);
                   setLcdCustomBg(nextPrefs.lcdCustomBg);
-                  restoredSections.push('Màu LCD');
+                  if (p.displayPrefs?.appTheme) {
+                    setAppTheme(normalizeAppThemeId(p.displayPrefs.appTheme));
+                  }
+                  restoredSections.push('Màu giao diện');
                 }
                 showToast(
                   restoredSections.length > 0
@@ -3781,10 +3810,23 @@ export default function App() {
           onClearFbeNotches={(chId) => {
             if (!requireLicense('Auto FBE')) return;
             recordUndoSnapshot();
+            let keptLocked = 0;
             setChannels((prev) =>
-              prev.map((c) => (c.id === chId ? { ...c, ...clearChannelFbeAndRestoreEq15(c) } : c)),
+              prev.map((c) => {
+                if (c.id !== chId) return c;
+                const locked = (c.fbeNotches || []).filter((n) => n.locked);
+                keptLocked = locked.length;
+                if (locked.length === 0) {
+                  return { ...c, ...clearChannelFbeAndRestoreEq15(c) };
+                }
+                return { ...c, fbeNotches: locked };
+              }),
             );
-            showToast(`Đã xả Notch & khôi phục EQ/RTA kênh ${chId}`);
+            showToast(
+              keptLocked > 0
+                ? `Đã xả notch mở (giữ lại ${keptLocked} notch đang khóa 🔒) kênh ${chId}`
+                : `Đã xả Notch & khôi phục EQ/RTA kênh ${chId}`,
+            );
           }}
           onToggleFbeNotch={(chId, idx) => {
             if (!requireLicense('Auto FBE')) return;
@@ -3792,6 +3834,29 @@ export default function App() {
             setChannels((prev) =>
               prev.map((c) => (c.id === chId ? { ...c, ...toggleChannelFbeNotch(c, idx) } : c)),
             );
+          }}
+          onToggleLockFbeNotch={(chId, idx) => {
+            recordUndoSnapshot();
+            setChannels((prev) =>
+              prev.map((c) => {
+                if (c.id !== chId) return c;
+                const next = (c.fbeNotches || []).map((n, i) =>
+                  i === idx ? { ...n, locked: !n.locked } : n,
+                );
+                return { ...c, fbeNotches: next };
+              }),
+            );
+          }}
+          onUndoFbeNotch={(chId) => {
+            recordUndoSnapshot();
+            setChannels((prev) =>
+              prev.map((c) => {
+                if (c.id !== chId || !c.fbeNotches || c.fbeNotches.length === 0) return c;
+                const next = c.fbeNotches.slice(0, -1);
+                return { ...c, fbeNotches: next };
+              }),
+            );
+            showToast(`Đã hoàn tác điểm cắt mới nhất kênh ${chId}`);
           }}
           onOpenEqRtaForChannel={(chId) => {
             setSelectedChId(chId);

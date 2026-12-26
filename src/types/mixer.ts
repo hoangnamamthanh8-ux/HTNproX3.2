@@ -94,6 +94,7 @@ export interface FbeNotch {
   band15Delta?: number;
   source?: 'fbe' | 'vocal';
   peakDb?: number;
+  locked?: boolean;
 }
 
 export interface HeaterStages {
@@ -573,6 +574,7 @@ export interface FullShowPayload {
     viewMode: 'patchbay' | 'ports';
   };
   displayPrefs?: {
+    appTheme?: AppThemeId;
     lcdTheme: LcdThemeId;
     lcdContrast: LcdContrastLevel;
     lcdCustomBg: string;
@@ -666,6 +668,13 @@ export type DriveRouteTarget =
   | 'MON4'
   | 'MON5';
 
+export type DriveHardwareOutPair =
+  | 'DEFAULT'
+  | 'OUT_1_2'
+  | 'OUT_3_4'
+  | 'OUT_5_6'
+  | 'OUT_7_8';
+
 export interface DriveWayState {
   id: DriveWayId;
   label: 'SUB' | 'MID' | 'HIGH';
@@ -678,6 +687,7 @@ export interface DriveWayState {
   lpfHz?: number;
   delayMs?: number;
   routeTarget?: DriveRouteTarget;
+  outputPair?: DriveHardwareOutPair;
 }
 
 export type DriveRackState = Record<DriveWayId, DriveWayState>;

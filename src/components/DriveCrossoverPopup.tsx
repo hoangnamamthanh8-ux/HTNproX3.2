@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { DriveRackState, DriveRouteTarget, DriveWayId } from '../types/mixer';
+import { audioEngine } from '../audio/audioEngine';
+import { DriveHardwareOutPair, DriveRackState, DriveRouteTarget, DriveWayId } from '../types/mixer';
 import { faderToDbLabel, formatHzCompact } from '../utils/dspMath';
 
 export interface DriveCrossoverPopupProps {
@@ -22,6 +23,14 @@ const ROUTE_TARGETS: { id: DriveRouteTarget; label: string }[] = [
   { id: 'MON3', label: 'MON 3' },
   { id: 'MON4', label: 'MON 4' },
   { id: 'MON5', label: 'MON 5' },
+];
+
+const HW_OUT_PAIRS: { id: DriveHardwareOutPair; label: string }[] = [
+  { id: 'DEFAULT', label: 'Auto L/R' },
+  { id: 'OUT_1_2', label: 'OUT 1–2' },
+  { id: 'OUT_3_4', label: 'OUT 3–4' },
+  { id: 'OUT_5_6', label: 'OUT 5–6' },
+  { id: 'OUT_7_8', label: 'OUT 7–8' },
 ];
 
 const WAY_COLORS: Record<DriveWayId, { stroke: string; fill: string; text: string; border: string; accent: string }> = {
@@ -58,8 +67,18 @@ export const DriveCrossoverPopup: React.FC<DriveCrossoverPopupProps> = ({
   const [selectedWay, setSelectedWay] = useState<DriveWayId>(initialWayId);
   const [hoverTarget, setHoverTarget] = useState<string | null>(null);
   const [activeHint, setActiveHint] = useState<string | null>(null);
+  const [phaseReadout, setPhaseReadout] = useState(() =>
+    audioEngine.measureDrivePhaseAndDelay('mid', 'sub'),
+  );
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<DragMode>(null);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setPhaseReadout(audioEngine.measureDrivePhaseAndDelay('mid', 'sub'));
+    }, 260);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     setSelectedWay(initialWayId);
@@ -466,17 +485,57 @@ export const DriveCrossoverPopup: React.FC<DriveCrossoverPopupProps> = ({
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={() =>
-                onUpdateDriveRack((prev) => ({
-                  sub: { ...prev.sub, delayMs: 0, polarity: false },
-                  mid: { ...prev.mid, delayMs: 0.4, polarity: false },
-                  high: { ...prev.high, delayMs: 0, polarity: false },
-                }))
-              }
+              onClick={() => {
+                const mSub = audioEngine.measureDrivePhaseAndDelay('mid', 'sub');
+                const mHigh = audioEngine.measureDrivePhaseAndDelay('mid', 'high');
+                setPhaseReadout(mSub);
+                if (mSub.hasSignal) {
+                  onUpdateDriveRack((prev) => ({
+                    sub: {
+                      ...prev.sub,
+                      delayMs: Number(Math.min(20, mSub.delayMs).toFixed(1)),
+                      polarity: mSub.invertSuggested,
+                    },
+                    mid: { ...prev.mid, delayMs: 0, polarity: false },
+                    high: {
+                      ...prev.high,
+                      delayMs: Number(Math.min(20, mHigh.hasSignal ? mHigh.delayMs : 0).toFixed(1)),
+                      polarity: mHigh.hasSignal ? mHigh.invertSuggested : false,
+                    },
+                  }));
+                  setActiveHint(
+                    `CÂN PHA: SUB ${mSub.delayMs.toFixed(1)}ms (${mSub.distanceM.toFixed(2)}m) ${
+                      mSub.invertSuggested ? 'Ø180°' : 'Ø0°'
+                    }`,
+                  );
+                } else {
+                  onUpdateDriveRack((prev) => ({
+                    sub: { ...prev.sub, delayMs: 0, polarity: false },
+                    mid: { ...prev.mid, delayMs: 0.4, polarity: false },
+                    high: { ...prev.high, delayMs: 0, polarity: false },
+                  }));
+                  setActiveHint('CÂN PHA CHUẨN: 0.0 / 0.4 / 0.0 ms');
+                }
+              }}
               className="hw-btn active-blue px-2.5 py-1 rounded-md text-[10px] font-extrabold cursor-pointer"
+              title="Đo tương quan pha & độ lệch thời gian thực tế giữa SUB / MID / HIGH"
             >
-              CÂN PHA
+              AUTO CÂN PHA
             </button>
+            <span
+              className={`px-1.5 py-0.5 rounded border text-[9px] font-mono-tech font-bold ${
+                !phaseReadout.hasSignal
+                  ? 'border-slate-700 bg-slate-900/70 text-slate-400'
+                  : phaseReadout.correlation >= 0.25
+                    ? 'border-emerald-500/60 bg-emerald-950/40 text-emerald-300'
+                    : 'border-amber-500/60 bg-amber-950/40 text-amber-300'
+              }`}
+              title="Độ tương quan pha & khoảng cách vật lý giữa SUB và MID"
+            >
+              {phaseReadout.hasSignal
+                ? `PHA ${phaseReadout.correlation >= 0 ? '+' : ''}${phaseReadout.correlation.toFixed(2)} · Δ${phaseReadout.delayMs.toFixed(1)}ms (${phaseReadout.distanceM.toFixed(2)}m)`
+                : `${phaseReadout.maxOutChannels}CH OUT · CHỜ TÍN HIỆU`}
+            </span>
             <button
               type="button"
               onClick={() => syncCrossover(35, 237, 1120, 18000)}
@@ -635,6 +694,24 @@ export const DriveCrossoverPopup: React.FC<DriveCrossoverPopupProps> = ({
                     {ROUTE_TARGETS.map((rt) => (
                       <option key={rt.id} value={rt.id}>
                         {rt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label={`Chọn cặp cổng vật lý cho ${w.label}`}
+                    value={w.outputPair ?? 'DEFAULT'}
+                    onChange={(e) =>
+                      onUpdateDriveRack((prev) => ({
+                        ...prev,
+                        [wayId]: { ...prev[wayId], outputPair: e.target.value as DriveHardwareOutPair },
+                      }))
+                    }
+                    className="bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-[8.5px] font-mono-tech font-bold text-sky-300"
+                    title="Gán cặp cổng vật lý trên Soundcard đa kênh (Windows/macOS)"
+                  >
+                    {HW_OUT_PAIRS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
                       </option>
                     ))}
                   </select>

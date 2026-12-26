@@ -1765,6 +1765,13 @@ export function hydrateDriveRackState(
       lpfHz: typeof src.lpfHz === 'number' && Number.isFinite(src.lpfHz) ? Math.max(40, Math.min(20000, src.lpfHz)) : base[id].lpfHz,
       delayMs: typeof src.delayMs === 'number' && Number.isFinite(src.delayMs) ? Math.max(0, Math.min(50, src.delayMs)) : base[id].delayMs,
       routeTarget: src.routeTarget ?? base[id].routeTarget,
+      outputPair:
+        src.outputPair === 'OUT_1_2' ||
+        src.outputPair === 'OUT_3_4' ||
+        src.outputPair === 'OUT_5_6' ||
+        src.outputPair === 'OUT_7_8'
+          ? src.outputPair
+          : 'DEFAULT',
     };
   }
   return base;

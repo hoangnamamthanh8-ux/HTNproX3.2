@@ -89,7 +89,7 @@ async function startServer() {
     res.flushHeaders?.();
     const id = remoteClientSeq++;
     remoteClients.push({ id, res });
-    res.write(`data: ${JSON.stringify({ type: 'snapshot', state: lastRemoteState })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'snapshot', state: lastRemoteState, clients: remoteClients.length })}\n\n`);
     req.on('close', () => {
       remoteClients = remoteClients.filter((c) => c.id !== id);
     });
@@ -107,7 +107,7 @@ async function startServer() {
       ...patch,
       updatedAt: new Date().toISOString(),
     };
-    const msg = `data: ${JSON.stringify({ type: 'patch', patch, updatedAt: lastRemoteState.updatedAt })}\n\n`;
+    const msg = `data: ${JSON.stringify({ type: 'patch', patch, clients: remoteClients.length, updatedAt: lastRemoteState.updatedAt })}\n\n`;
     for (const client of remoteClients) {
       try {
         client.res.write(msg);

@@ -263,6 +263,10 @@ interface LcdViewportProps {
   onApplyStripPreset: (presetId: ChannelStripPresetId) => void;
   onResetConsole: () => void;
   onToggleEcoCpu: () => void;
+  remoteSyncEnabled?: boolean;
+  remoteSyncStatus?: 'off' | 'connecting' | 'live' | 'error';
+  remoteClientCount?: number;
+  onOpenRemoteSyncModal?: () => void;
   onClearPacketLogs: () => void;
   activeFileName?: string | null;
   onStopAudioFile?: (chId: number) => void;
@@ -522,6 +526,33 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             >
               {props.ecoCpuMode ? 'ECO ON' : '60FPS'}
             </button>
+            {props.onOpenRemoteSyncModal && (
+              <button
+                type="button"
+                onClick={props.onOpenRemoteSyncModal}
+                title="Điều khiển từ xa qua Wi-Fi / LAN (iPad / Điện thoại)"
+                className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold cursor-pointer flex items-center gap-1 ${
+                  props.remoteSyncStatus === 'live'
+                    ? 'active-green'
+                    : props.remoteSyncEnabled
+                      ? 'active-blue'
+                      : 'text-slate-300'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    props.remoteSyncStatus === 'live'
+                      ? 'bg-emerald-300'
+                      : props.remoteSyncStatus === 'connecting'
+                        ? 'bg-amber-300 animate-pulse'
+                        : 'bg-slate-500'
+                  }`}
+                />
+                <span>
+                  WI-FI{props.remoteSyncStatus === 'live' && props.remoteClientCount ? ` (${props.remoteClientCount})` : ''}
+                </span>
+              </button>
+            )}
             {(onChangeAppTheme || onChangeLcdTheme) && (
               <div ref={themeMenuRef} className="relative">
                 <button

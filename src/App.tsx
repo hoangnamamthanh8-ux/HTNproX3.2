@@ -6,6 +6,13 @@ import { DriveCrossoverPopup } from './components/DriveCrossoverPopup';
 import { FaderChannelPopup } from './components/FaderChannelPopup';
 import { FxSlotPopup } from './components/FxSlotPopup';
 import { MasterDspPopup } from './components/MasterDspPopup';
+import { MobileRemoteView } from './components/MobileRemoteView';
+import {
+  LocalNetInterface,
+  RemoteSyncModal,
+  RemoteSyncRole,
+  RemoteSyncStatus,
+} from './components/RemoteSyncModal';
 import { StripMeterHandles } from './components/FaderStrip';
 import { LeftConsoleDeck } from './components/LeftConsoleDeck';
 import { DriveMeterHandles, MasterDock } from './components/MasterDock';
@@ -413,6 +420,26 @@ export default function App() {
   const [masterDspPopupOpen, setMasterDspPopupOpen] = useState<boolean>(false);
   const masterDspTickRef = useRef<((info: MeterTickPayload) => void) | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  // LAN / Wi-Fi Remote Control Sync (Host <-> iPad/Phone via /api/remote/*)
+  const initialIsRemoteParam =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('remote') === '1';
+  const [remoteModalOpen, setRemoteModalOpen] = useState<boolean>(false);
+  const [mobileRemoteOpen, setMobileRemoteOpen] = useState<boolean>(initialIsRemoteParam);
+  const [remoteSyncEnabled, setRemoteSyncEnabled] = useState<boolean>(initialIsRemoteParam);
+  const [remoteSyncRole, setRemoteSyncRole] = useState<RemoteSyncRole>(
+    initialIsRemoteParam ? 'remote' : 'host',
+  );
+  const [remoteSyncStatus, setRemoteSyncStatus] = useState<RemoteSyncStatus>('off');
+  const [remoteClientCount, setRemoteClientCount] = useState<number>(0);
+  const [remoteLastSyncAt, setRemoteLastSyncAt] = useState<string | null>(null);
+  const [remoteErrorText, setRemoteErrorText] = useState<string | null>(null);
+  const [remoteInterfaces, setRemoteInterfaces] = useState<LocalNetInterface[]>([]);
+  const remoteClientIdRef = useRef<string>(
+    `cli_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`,
+  );
+  const skipNextRemotePushRef = useRef<boolean>(false);
+  const remotePushTimerRef = useRef<number | null>(null);
 
   const [audioDevices, setAudioDevices] = useState<ScannedAudioDevice[]>([]);
   const [outputDevices, setOutputDevices] = useState<ScannedOutputDevice[]>([]);
@@ -3056,6 +3083,165 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeModal, lcdExpanded, handleSaveCurrentScene, handleLoadScene, handleToggleWavRecord, handleUndoConsole, handleRedoConsole, requireLicense, selectedChId, updateChannelWithLink]);
 
+  const refreshRemoteInfo = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/remote/state');
+      if (!resp.ok) throw new Error('Máy chủ chưa sẵn sàng');
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        clients?: number;
+        localInterfaces?: LocalNetInterface[];
+      };
+      if (Array.isArray(data.localInterfaces)) setRemoteInterfaces(data.localInterfaces);
+      if (typeof data.clients === 'number') setRemoteClientCount(data.clients);
+      setRemoteErrorText(null);
+    } catch {
+      setRemoteErrorText('Không kết nối được API đồng bộ Wi-Fi trên máy chủ nội bộ (chỉ hoạt động khi chạy qua server/Desktop).');
+    }
+  }, []);
+
+  // Connect EventSource stream when LAN remote sync is enabled
+  useEffect(() => {
+    if (!remoteSyncEnabled) {
+      setRemoteSyncStatus('off');
+      return;
+    }
+    setRemoteSyncStatus('connecting');
+    void refreshRemoteInfo();
+
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource('/api/remote/stream');
+    } catch {
+      setRemoteSyncStatus('error');
+      setRemoteErrorText('Trình duyệt không hỗ trợ EventSource.');
+      return;
+    }
+
+    const applyIncoming = (payload: Record<string, unknown>) => {
+      if (!payload || typeof payload !== 'object') return;
+      if (payload.originId === remoteClientIdRef.current) return;
+
+      skipNextRemotePushRef.current = true;
+      const incomingChannels = Array.isArray(payload.channels)
+        ? (payload.channels as Array<{ id: number; fader?: number; mute?: boolean; solo?: boolean; pan?: number }>)
+        : null;
+      if (incomingChannels && incomingChannels.length > 0) {
+        const patchMap = new Map(incomingChannels.map((item) => [item.id, item]));
+        setChannels((prev) =>
+          prev.map((ch) => {
+            const p = patchMap.get(ch.id);
+            if (!p) return ch;
+            return {
+              ...ch,
+              fader: typeof p.fader === 'number' ? Math.max(0, Math.min(100, p.fader)) : ch.fader,
+              mute: typeof p.mute === 'boolean' ? p.mute : ch.mute,
+              solo: typeof p.solo === 'boolean' ? p.solo : ch.solo,
+              pan: typeof p.pan === 'number' ? Math.max(-50, Math.min(50, p.pan)) : ch.pan,
+            };
+          }),
+        );
+      }
+      if (payload.driveRack && typeof payload.driveRack === 'object') {
+        setDriveRackState(hydrateDriveRackState(payload.driveRack as Partial<DriveRackState>));
+      }
+      if (typeof payload.sceneSlot === 'number' && payload.sceneSlot >= 1 && payload.sceneSlot <= 8) {
+        setCurrentSceneSlot(payload.sceneSlot);
+      }
+      if (typeof payload.appTheme === 'string') {
+        setAppTheme(normalizeAppThemeId(payload.appTheme));
+      }
+      setRemoteLastSyncAt(new Date().toLocaleTimeString('vi-VN'));
+    };
+
+    es.onopen = () => {
+      setRemoteSyncStatus('live');
+      setRemoteErrorText(null);
+      void refreshRemoteInfo();
+    };
+
+    es.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data) as {
+          type?: string;
+          clients?: number;
+          state?: Record<string, unknown>;
+          patch?: Record<string, unknown>;
+        };
+        if (typeof msg.clients === 'number') setRemoteClientCount(msg.clients);
+        if (msg.type === 'snapshot' && msg.state) {
+          if (remoteSyncRole === 'remote') applyIncoming(msg.state);
+        } else if (msg.type === 'patch' && msg.patch) {
+          applyIncoming(msg.patch);
+        }
+      } catch {
+        // ignore malformed frame
+      }
+    };
+
+    es.onerror = () => {
+      setRemoteSyncStatus('error');
+      setRemoteErrorText('Mất kết nối tạm thời tới luồng Wi-Fi — đang tự thử kết nối lại.');
+    };
+
+    return () => {
+      es?.close();
+    };
+  }, [remoteSyncEnabled, remoteSyncRole, refreshRemoteInfo]);
+
+  // Throttled broadcast of mixer state changes to connected LAN/Wi-Fi peers
+  useEffect(() => {
+    if (!remoteSyncEnabled) return;
+    if (skipNextRemotePushRef.current) {
+      skipNextRemotePushRef.current = false;
+      return;
+    }
+    if (remotePushTimerRef.current !== null) {
+      window.clearTimeout(remotePushTimerRef.current);
+    }
+    remotePushTimerRef.current = window.setTimeout(() => {
+      remotePushTimerRef.current = null;
+      const body = {
+        state: {
+          originId: remoteClientIdRef.current,
+          channels: channels
+            .filter((c) => c.kind === 'input' || c.kind === 'fx' || c.isMaster)
+            .map((c) => ({
+              id: c.id,
+              fader: Math.round(c.fader * 10) / 10,
+              mute: c.mute,
+              solo: c.solo,
+              pan: c.pan,
+            })),
+          masterFader: channels.find((c) => c.isMaster)?.fader ?? 75,
+          masterMute: channels.find((c) => c.isMaster)?.mute ?? false,
+          driveRack: driveRackState,
+          sceneSlot: currentSceneSlot,
+          appTheme,
+        },
+      };
+      fetch('/api/remote/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { clients?: number } | null) => {
+          if (d && typeof d.clients === 'number') setRemoteClientCount(d.clients);
+          setRemoteLastSyncAt(new Date().toLocaleTimeString('vi-VN'));
+        })
+        .catch(() => {
+          // ignore transient network drop
+        });
+    }, 80);
+    return () => {
+      if (remotePushTimerRef.current !== null) {
+        window.clearTimeout(remotePushTimerRef.current);
+        remotePushTimerRef.current = null;
+      }
+    };
+  }, [remoteSyncEnabled, channels, driveRackState, currentSceneSlot, appTheme]);
+
   const handleUpdateMatrixBus = useCallback(
     (busId: MatrixBusId, updater: (bus: MatrixOutputBus) => Partial<MatrixOutputBus>) => {
       recordUndoSnapshot();
@@ -3378,6 +3564,13 @@ export default function App() {
           setupSubTabSignal={setupSubTabSignal}
           lcdExpanded={lcdExpanded}
           clockText={clockText}
+          remoteSyncEnabled={remoteSyncEnabled}
+          remoteSyncStatus={remoteSyncStatus}
+          remoteClientCount={remoteClientCount}
+          onOpenRemoteSyncModal={() => {
+            setRemoteModalOpen(true);
+            void refreshRemoteInfo();
+          }}
           usbAudioActive={usbAudioActive}
           isRecordingWav={isRecordingWav}
           lcdPeakTextRef={lcdPeakTextRef}
@@ -4274,6 +4467,41 @@ export default function App() {
             ensureAudio();
             setDriveRackState((prev) => updater(prev));
           }}
+        />
+      )}
+
+      {remoteModalOpen && (
+        <RemoteSyncModal
+          enabled={remoteSyncEnabled}
+          role={remoteSyncRole}
+          status={remoteSyncStatus}
+          clientCount={remoteClientCount}
+          lastSyncAt={remoteLastSyncAt}
+          errorText={remoteErrorText}
+          localInterfaces={remoteInterfaces}
+          onToggleEnabled={() => setRemoteSyncEnabled((v) => !v)}
+          onChangeRole={(r) => setRemoteSyncRole(r)}
+          onRefreshInfo={() => void refreshRemoteInfo()}
+          onOpenMobileView={() => setMobileRemoteOpen(true)}
+          onClose={() => setRemoteModalOpen(false)}
+        />
+      )}
+
+      {mobileRemoteOpen && (
+        <MobileRemoteView
+          channels={channels}
+          driveRack={driveRackState}
+          activeScene={currentSceneSlot}
+          syncStatus={remoteSyncStatus}
+          clientCount={remoteClientCount}
+          onFaderChange={handleFaderChange}
+          onToggleMute={handleToggleMute}
+          onToggleSolo={handleToggleSolo}
+          onDriveFaderChange={handleDriveFaderChange}
+          onDriveToggleMute={handleDriveToggleMute}
+          onDriveTogglePolarity={handleDriveTogglePolarity}
+          onLoadScene={handleLoadScene}
+          onOpenFullConsole={() => setMobileRemoteOpen(false)}
         />
       )}
 

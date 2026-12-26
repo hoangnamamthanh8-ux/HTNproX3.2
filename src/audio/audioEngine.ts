@@ -248,6 +248,10 @@ export class MixerAudioEngine {
   driveWayGains: Record<DriveWayId, GainNode | null> = { sub: null, mid: null, high: null };
   driveWayDelays: Record<DriveWayId, DelayNode | null> = { sub: null, mid: null, high: null };
   driveAnalysers: Record<DriveWayId, AnalyserNode | null> = { sub: null, mid: null, high: null };
+  private driveOutMerger: ChannelMergerNode | null = null;
+  private driveSumSplitter: ChannelSplitterNode | null = null;
+  private driveWaySplitters: Record<DriveWayId, ChannelSplitterNode | null> = { sub: null, mid: null, high: null };
+  private driveRoutingSignature = '';
   private driveTimeBufs: Record<DriveWayId, Float32Array<ArrayBuffer>> = {
     sub: new Float32Array(new ArrayBuffer(256 * 4)),
     mid: new Float32Array(new ArrayBuffer(256 * 4)),
@@ -566,6 +570,7 @@ export class MixerAudioEngine {
       this.driveAnalysers[wayId] = an;
     });
 
+    this.driveRoutingSignature = 'stereo';
     driveOutSum.connect(this.defaultOutGain);
     this.defaultOutGain.connect(ctx.destination);
     if (this.lastDriveRackState) {
@@ -1615,11 +1620,198 @@ export class MixerAudioEngine {
     return out;
   }
 
+  private pairToStartIndex(pair?: string): number {
+    if (pair === 'OUT_1_2') return 0;
+    if (pair === 'OUT_3_4') return 2;
+    if (pair === 'OUT_5_6') return 4;
+    if (pair === 'OUT_7_8') return 6;
+    return -1;
+  }
+
+  private syncDriveDiscreteRouting(driveState: DriveRackState) {
+    if (!this.ctx || !this.driveOutSum || !this.defaultOutGain) return;
+    const ctx = this.ctx;
+    const maxOut = this.getMaxOutputChannels();
+
+    // Determine which ways can genuinely use discrete hardware output pairs
+    let maxNeededCh = 2;
+    const activePairMap: Record<DriveWayId, number> = { sub: -1, mid: -1, high: -1 };
+    DRIVE_WAY_IDS.forEach((id) => {
+      const start = this.pairToStartIndex(driveState[id]?.outputPair);
+      if (start >= 0 && start + 2 <= maxOut) {
+        activePairMap[id] = start;
+        if (start + 2 > maxNeededCh) maxNeededCh = start + 2;
+      }
+    });
+
+    const useDiscrete = maxNeededCh > 2 && maxOut >= 4;
+    const targetChCount = useDiscrete ? Math.min(maxOut, maxNeededCh) : 2;
+    const sig = useDiscrete
+      ? `discrete:${targetChCount}:${activePairMap.sub},${activePairMap.mid},${activePairMap.high}`
+      : 'stereo';
+
+    if (this.driveRoutingSignature === sig) return;
+    this.driveRoutingSignature = sig;
+
+    // Cleanly disconnect existing routing nodes before rewiring
+    try {
+      this.driveOutSum.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      this.defaultOutGain.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      this.driveSumSplitter?.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      this.driveOutMerger?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.driveSumSplitter = null;
+    this.driveOutMerger = null;
+
+    DRIVE_WAY_IDS.forEach((id) => {
+      const g = this.driveWayGains[id];
+      const an = this.driveAnalysers[id];
+      if (!g) return;
+      try {
+        g.disconnect();
+      } catch {
+        // ignore
+      }
+      if (an) {
+        try {
+          g.connect(an);
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        this.driveWaySplitters[id]?.disconnect();
+      } catch {
+        // ignore
+      }
+      this.driveWaySplitters[id] = null;
+    });
+
+    if (!useDiscrete) {
+      try {
+        ctx.destination.channelCountMode = 'max';
+        ctx.destination.channelInterpretation = 'speakers';
+        ctx.destination.channelCount = Math.min(2, maxOut);
+      } catch {
+        // ignore on restricted browsers
+      }
+      DRIVE_WAY_IDS.forEach((id) => {
+        this.driveWayGains[id]?.connect(this.driveOutSum!);
+      });
+      this.driveOutSum.connect(this.defaultOutGain);
+      this.defaultOutGain.connect(ctx.destination);
+      return;
+    }
+
+    // Explicit discrete multi-channel output graph
+    try {
+      ctx.destination.channelInterpretation = 'discrete';
+      ctx.destination.channelCountMode = 'explicit';
+      ctx.destination.channelCount = targetChCount;
+    } catch {
+      // Fallback to stereo if OS/driver refuses explicit channel count
+      this.driveRoutingSignature = 'stereo';
+      DRIVE_WAY_IDS.forEach((id) => {
+        this.driveWayGains[id]?.connect(this.driveOutSum!);
+      });
+      this.driveOutSum.connect(this.defaultOutGain);
+      this.defaultOutGain.connect(ctx.destination);
+      return;
+    }
+
+    const merger = ctx.createChannelMerger(targetChCount);
+    const sumSplitter = ctx.createChannelSplitter(2);
+    this.driveOutMerger = merger;
+    this.driveSumSplitter = sumSplitter;
+
+    this.driveOutSum.connect(this.defaultOutGain);
+    this.defaultOutGain.connect(sumSplitter);
+    sumSplitter.connect(merger, 0, 0);
+    sumSplitter.connect(merger, 1, 1);
+
+    DRIVE_WAY_IDS.forEach((id) => {
+      const g = this.driveWayGains[id];
+      if (!g) return;
+      const start = activePairMap[id];
+      if (start >= 2) {
+        const sp = ctx.createChannelSplitter(2);
+        this.driveWaySplitters[id] = sp;
+        g.connect(sp);
+        sp.connect(merger, 0, start);
+        sp.connect(merger, 1, start + 1);
+      } else {
+        g.connect(this.driveOutSum!);
+      }
+    });
+
+    merger.connect(ctx.destination);
+  }
+
+  getDriveRoutingStatus(driveState?: DriveRackState): {
+    mode: 'discrete' | 'stereo-sum';
+    maxOutChannels: number;
+    activeOutChannels: number;
+    ways: Record<DriveWayId, { activePairLabel: string; isDiscrete: boolean; isFallback: boolean }>;
+  } {
+    const state = driveState ?? this.lastDriveRackState;
+    const maxOut = this.getMaxOutputChannels();
+    const ways = {
+      sub: { activePairLabel: 'OUT 1–2', isDiscrete: false, isFallback: false },
+      mid: { activePairLabel: 'OUT 1–2', isDiscrete: false, isFallback: false },
+      high: { activePairLabel: 'OUT 1–2', isDiscrete: false, isFallback: false },
+    };
+    let discreteActive = false;
+    let activeOutChannels = 2;
+    if (state) {
+      DRIVE_WAY_IDS.forEach((id) => {
+        const req = state[id]?.outputPair ?? 'DEFAULT';
+        const start = this.pairToStartIndex(req);
+        if (start < 0) {
+          ways[id] = { activePairLabel: 'OUT 1–2', isDiscrete: false, isFallback: false };
+        } else if (start + 2 <= maxOut) {
+          ways[id] = {
+            activePairLabel: `CH ${start + 1}–${start + 2}`,
+            isDiscrete: start >= 2,
+            isFallback: false,
+          };
+          if (start >= 2) {
+            discreteActive = true;
+            activeOutChannels = Math.max(activeOutChannels, start + 2);
+          }
+        } else {
+          ways[id] = { activePairLabel: 'OUT 1–2', isDiscrete: false, isFallback: true };
+        }
+      });
+    }
+    return {
+      mode: discreteActive ? 'discrete' : 'stereo-sum',
+      maxOutChannels: maxOut,
+      activeOutChannels: discreteActive ? activeOutChannels : 2,
+      ways,
+    };
+  }
+
   updateDriveRack(driveState: DriveRackState) {
     this.lastDriveRackState = driveState;
     if (!this.ctx || !this.driveOutSum) return;
+    this.syncDriveDiscreteRouting(driveState);
     const now = this.ctx.currentTime;
     const anySolo = DRIVE_WAY_IDS.some((id) => driveState[id]?.solo);
+    const maxOut = this.getMaxOutputChannels();
     if (this.driveSubFilter && driveState.sub?.lpfHz) {
       this.driveSubFilter.frequency.setTargetAtTime(Math.max(40, Math.min(2000, driveState.sub.lpfHz)), now, 0.02);
     }
@@ -1631,8 +1823,11 @@ export class MixerAudioEngine {
       const dly = this.driveWayDelays[id];
       const way = driveState[id];
       if (!g || !way) return;
+      const start = this.pairToStartIndex(way.outputPair);
+      const isDiscreteOut = start >= 2 && start + 2 <= maxOut;
+      const masterMuteGate = isDiscreteOut && this.defaultDestinationMuted ? 0 : 1;
       const audible = !way.mute && (!anySolo || way.solo);
-      const lin = audible ? faderPctToLinearGain(way.faderPct) * (way.polarity ? -1 : 1) : 0;
+      const lin = audible ? faderPctToLinearGain(way.faderPct) * (way.polarity ? -1 : 1) * masterMuteGate : 0;
       g.gain.setTargetAtTime(lin, now, 0.015);
       if (dly) {
         dly.delayTime.setTargetAtTime(Math.max(0, Math.min(0.05, (way.delayMs ?? 0) / 1000)), now, 0.015);
@@ -2128,6 +2323,10 @@ export class MixerAudioEngine {
     this.masterLimiterGrDb = 0;
     this.defaultOutGain = null;
     this.driveOutSum = null;
+    this.driveOutMerger = null;
+    this.driveSumSplitter = null;
+    this.driveWaySplitters = { sub: null, mid: null, high: null };
+    this.driveRoutingSignature = '';
     this.driveWayGains = { sub: null, mid: null, high: null };
     this.driveAnalysers = { sub: null, mid: null, high: null };
     return { recreated: true, sampleRate: this.preferredSampleRate };

@@ -522,20 +522,29 @@ export const DriveCrossoverPopup: React.FC<DriveCrossoverPopupProps> = ({
             >
               AUTO CÂN PHA
             </button>
-            <span
-              className={`px-1.5 py-0.5 rounded border text-[9px] font-mono-tech font-bold ${
-                !phaseReadout.hasSignal
-                  ? 'border-slate-700 bg-slate-900/70 text-slate-400'
-                  : phaseReadout.correlation >= 0.25
-                    ? 'border-emerald-500/60 bg-emerald-950/40 text-emerald-300'
-                    : 'border-amber-500/60 bg-amber-950/40 text-amber-300'
-              }`}
-              title="Độ tương quan pha & khoảng cách vật lý giữa SUB và MID"
-            >
-              {phaseReadout.hasSignal
-                ? `PHA ${phaseReadout.correlation >= 0 ? '+' : ''}${phaseReadout.correlation.toFixed(2)} · Δ${phaseReadout.delayMs.toFixed(1)}ms (${phaseReadout.distanceM.toFixed(2)}m)`
-                : `${phaseReadout.maxOutChannels}CH OUT · CHỜ TÍN HIỆU`}
-            </span>
+            {(() => {
+              const routingStatus = audioEngine.getDriveRoutingStatus(driveRack);
+              return (
+                <span
+                  className={`px-1.5 py-0.5 rounded border text-[9px] font-mono-tech font-bold ${
+                    routingStatus.mode === 'discrete'
+                      ? 'border-emerald-500/70 bg-emerald-950/50 text-emerald-200'
+                      : !phaseReadout.hasSignal
+                        ? 'border-slate-700 bg-slate-900/70 text-slate-400'
+                        : phaseReadout.correlation >= 0.25
+                          ? 'border-emerald-500/60 bg-emerald-950/40 text-emerald-300'
+                          : 'border-amber-500/60 bg-amber-950/40 text-amber-300'
+                  }`}
+                  title="Độ tương quan pha & trạng thái tách cổng âm thanh đa kênh thực tế"
+                >
+                  {phaseReadout.hasSignal
+                    ? `PHA ${phaseReadout.correlation >= 0 ? '+' : ''}${phaseReadout.correlation.toFixed(2)} · Δ${phaseReadout.delayMs.toFixed(1)}ms`
+                    : routingStatus.mode === 'discrete'
+                      ? `TÁCH ${routingStatus.activeOutChannels}/${routingStatus.maxOutChannels}CH LIVE`
+                      : `${routingStatus.maxOutChannels}CH OUT · STEREO`}
+                </span>
+              );
+            })()}
             <button
               type="button"
               onClick={() => syncCrossover(35, 237, 1120, 18000)}
@@ -707,7 +716,7 @@ export const DriveCrossoverPopup: React.FC<DriveCrossoverPopupProps> = ({
                       }))
                     }
                     className="bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-[8.5px] font-mono-tech font-bold text-sky-300"
-                    title="Gán cặp cổng vật lý trên Soundcard đa kênh (Windows/macOS)"
+                    title="Tách cổng vật lý thật bằng ChannelMerger khi soundcard có 4–8 ngõ ra"
                   >
                     {HW_OUT_PAIRS.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -716,6 +725,28 @@ export const DriveCrossoverPopup: React.FC<DriveCrossoverPopupProps> = ({
                     ))}
                   </select>
                 </div>
+                {(() => {
+                  const st = audioEngine.getDriveRoutingStatus(driveRack).ways[wayId];
+                  return (
+                    <div className="flex items-center justify-between text-[8px] font-mono-tech px-0.5">
+                      <span
+                        className={
+                          st.isDiscrete
+                            ? 'text-emerald-300 font-bold'
+                            : st.isFallback
+                              ? 'text-amber-300'
+                              : 'text-slate-500'
+                        }
+                      >
+                        {st.isDiscrete
+                          ? `● TÁCH RIÊNG → ${st.activePairLabel}`
+                          : st.isFallback
+                            ? `⚠ Soundcard ${audioEngine.getMaxOutputChannels()}CH — gộp về ${st.activePairLabel}`
+                            : `→ Xuất stereo ${st.activePairLabel}`}
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}

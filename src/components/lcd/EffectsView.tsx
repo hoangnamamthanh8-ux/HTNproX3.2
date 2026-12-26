@@ -42,6 +42,7 @@ import {
   resolveX32PluginDef,
 } from '../../utils/dspMath';
 import { RotaryKnob } from '../Knob';
+import { IqReverb3DView } from './IqReverb3DView';
 import { MeterTickPayload } from './MetersHomeView';
 
 interface EffectsViewProps {
@@ -71,6 +72,7 @@ interface EffectsViewProps {
   onUpdateXtec: (updater: (prev: XtecState) => XtecState) => void;
   onUpdateXtecSide: (patch: Partial<XtecSideState>) => void;
   onResetCapturedMode?: (modeId: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9) => void;
+  onEnsureAudio?: () => void;
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
@@ -179,8 +181,10 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
   onUpdateXtec,
   onUpdateXtecSide,
   onResetCapturedMode,
+  onEnsureAudio,
   registerTick,
 }) => {
+  const [fxUiMode, setFxUiMode] = useState<'IQ_3D' | 'RACK'>('IQ_3D');
   const [drawerMode, setDrawerMode] = useState<'NONE' | 'NINE_MODES' | 'PLUGIN_RACK'>('NONE');
   const [pluginCatFilter, setPluginCatFilter] = useState<'ALL' | X32PluginCategory>('ALL');
   const [copiedFxSlot, setCopiedFxSlot] = useState<FxSlotClipboard | null>(null);
@@ -445,8 +449,34 @@ export const EffectsView: React.FC<EffectsViewProps> = ({
     [],
   );
 
+  if (fxUiMode === 'IQ_3D') {
+    const revSlotId: FxSlotId = activeSlot !== 'XTEC' && activeSlot <= 4 ? activeSlot : 1;
+    return (
+      <IqReverb3DView
+        fxRack={fxRack}
+        activeSlotId={revSlotId}
+        onSelectSlot={(sid) => onSelectSlot(sid)}
+        onUpdateSlot={onUpdateSlot}
+        onEnsureAudio={onEnsureAudio}
+        onSwitchToClassicRack={() => setFxUiMode('RACK')}
+      />
+    );
+  }
+
   return (
     <div className="relative flex-1 min-h-0 flex flex-col gap-1.5 overflow-y-auto pr-0.5">
+      <div className="flex items-center justify-between gap-2 px-1 shrink-0">
+        <span className="text-[8.5px] font-mono-tech font-bold text-slate-400">
+          X32 COMPACT FX RACK 1–8 • SEND / RETURN / INSERT
+        </span>
+        <button
+          type="button"
+          onClick={() => setFxUiMode('IQ_3D')}
+          className="px-2 py-0.5 rounded border border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35 text-[8.5px] font-extrabold cursor-pointer"
+        >
+          ✦ IQ REVERB 3D
+        </button>
+      </div>
       {/* Top 8-Slot X32 Compact FX Rack (FX1-FX4 Send/Ret + FX5-FX8 Insert) + XTEC Card */}
       <div className="grid grid-cols-5 gap-1 shrink-0">
         {([1, 2, 3, 4] as const).map(renderSlotCard)}

@@ -259,6 +259,14 @@ export class MixerAudioEngine {
   };
   private lastDriveRackState: DriveRackState | null = null;
   private duckIdleResetDone = true;
+  private customReverbIrActive = false;
+  private testGenNode: AudioNode | null = null;
+  private testGenGain: GainNode | null = null;
+  private testGenMode: 'off' | 'pink' | 'white' | 'sine' | 'sweep' = 'off';
+  private testGenTarget: 'MAIN' | 'SUB' | 'MID' | 'HIGH' = 'MAIN';
+  private testGenFreq = 1000;
+  private testGenLevelDb = -18;
+  private testGenSweepTimer: number | null = null;
 
   isRecordingWav = false;
   private wavProcessor: ScriptProcessorNode | null = null;
@@ -270,7 +278,8 @@ export class MixerAudioEngine {
       this.micStreams.size > 0 ||
         this.fileSources.size > 0 ||
         this.loopbackStream ||
-        this.usbAudioStream,
+        this.usbAudioStream ||
+        this.testGenMode !== 'off',
     );
   }
 
@@ -1835,6 +1844,212 @@ export class MixerAudioEngine {
     });
   }
 
+  stopTestSignal() {
+    if (this.testGenSweepTimer !== null) {
+      window.clearInterval(this.testGenSweepTimer);
+      this.testGenSweepTimer = null;
+    }
+    try {
+      if (this.testGenNode && 'stop' in this.testGenNode && typeof (this.testGenNode as OscillatorNode).stop === 'function') {
+        (this.testGenNode as OscillatorNode).stop();
+      }
+      this.testGenNode?.disconnect();
+      this.testGenGain?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.testGenNode = null;
+    this.testGenGain = null;
+    this.testGenMode = 'off';
+  }
+
+  startTestSignal(
+    mode: 'pink' | 'white' | 'sine' | 'sweep',
+    freqHz = 1000,
+    levelDb = -18,
+    target: 'MAIN' | 'SUB' | 'MID' | 'HIGH' = 'MAIN',
+  ) {
+    if (!this.ctx) return;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+    this.stopTestSignal();
+    const ctx = this.ctx;
+    const clampedFreq = Math.max(20, Math.min(18000, freqHz));
+    const clampedDb = Math.max(-48, Math.min(0, levelDb));
+    const lin = Math.pow(10, clampedDb / 20);
+    const outGain = ctx.createGain();
+    outGain.gain.value = lin;
+
+    let src: AudioNode;
+    if (mode === 'pink' || mode === 'white') {
+      const len = ctx.sampleRate * 4;
+      const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = buf.getChannelData(ch);
+        let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+        for (let i = 0; i < len; i++) {
+          const white = Math.random() * 2 - 1;
+          if (mode === 'white') {
+            data[i] = white * 0.45;
+          } else {
+            b0 = 0.99886 * b0 + white * 0.0555179;
+            b1 = 0.99332 * b1 + white * 0.0750759;
+            b2 = 0.96900 * b2 + white * 0.1538520;
+            b3 = 0.86650 * b3 + white * 0.3104856;
+            b4 = 0.55000 * b4 + white * 0.5329522;
+            b5 = -0.7616 * b5 - white * 0.0168980;
+            data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+            b6 = white * 0.115926;
+          }
+        }
+      }
+      const bSrc = ctx.createBufferSource();
+      bSrc.buffer = buf;
+      bSrc.loop = true;
+      bSrc.start();
+      src = bSrc;
+    } else {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = mode === 'sweep' ? 40 : clampedFreq;
+      osc.start();
+      if (mode === 'sweep') {
+        const startT = ctx.currentTime;
+        this.testGenSweepTimer = window.setInterval(() => {
+          if (!this.ctx || this.testGenMode !== 'sweep') return;
+          const phase = ((this.ctx.currentTime - startT) % 4.0) / 4.0;
+          const f = 35 * Math.pow(16000 / 35, phase);
+          osc.frequency.setTargetAtTime(f, this.ctx.currentTime, 0.02);
+        }, 45);
+      }
+      src = osc;
+    }
+
+    src.connect(outGain);
+    const wayDest =
+      target === 'SUB'
+        ? this.driveWayDelays.sub
+        : target === 'MID'
+          ? this.driveWayDelays.mid
+          : target === 'HIGH'
+            ? this.driveWayDelays.high
+            : this.masterBusGain;
+    if (wayDest) {
+      outGain.connect(wayDest);
+    } else if (this.defaultOutGain) {
+      outGain.connect(this.defaultOutGain);
+    }
+
+    this.testGenNode = src;
+    this.testGenGain = outGain;
+    this.testGenMode = mode;
+    this.testGenTarget = target;
+    this.testGenFreq = clampedFreq;
+    this.testGenLevelDb = clampedDb;
+  }
+
+  updateTestSignalParams(freqHz?: number, levelDb?: number) {
+    if (!this.ctx || this.testGenMode === 'off') return;
+    if (typeof levelDb === 'number' && this.testGenGain) {
+      this.testGenLevelDb = Math.max(-48, Math.min(0, levelDb));
+      this.testGenGain.gain.setTargetAtTime(Math.pow(10, this.testGenLevelDb / 20), this.ctx.currentTime, 0.02);
+    }
+    if (typeof freqHz === 'number' && this.testGenMode === 'sine' && this.testGenNode) {
+      this.testGenFreq = Math.max(20, Math.min(18000, freqHz));
+      (this.testGenNode as OscillatorNode).frequency?.setTargetAtTime(this.testGenFreq, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  getTestSignalStatus() {
+    return {
+      mode: this.testGenMode,
+      target: this.testGenTarget,
+      freqHz: this.testGenFreq,
+      levelDb: this.testGenLevelDb,
+    };
+  }
+
+  triggerReverbTestImpulse(kind: 'snare' | 'click' = 'snare') {
+    if (!this.ctx) return;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const dur = kind === 'click' ? 0.045 : 0.19;
+    const len = Math.max(64, Math.floor(ctx.sampleRate * dur));
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / ctx.sampleRate;
+      if (kind === 'click') {
+        data[i] = (i < 16 ? 0.9 : 0) * Math.exp(-t * 120) + (Math.random() * 2 - 1) * Math.exp(-t * 80) * 0.25;
+      } else {
+        const body = Math.sin(2 * Math.PI * (190 - 95 * (t / dur)) * t) * Math.exp(-t * 28) * 0.55;
+        const wire = (Math.random() * 2 - 1) * Math.exp(-t * 22) * 0.65;
+        data[i] = body + wire;
+      }
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const g = ctx.createGain();
+    g.gain.value = 0.68;
+    src.connect(g);
+    if (this.fxReverbPreDelay) {
+      g.connect(this.fxReverbPreDelay);
+    }
+    if (this.masterBusGain) {
+      const dry = ctx.createGain();
+      dry.gain.value = 0.35;
+      g.connect(dry);
+      dry.connect(this.masterBusGain);
+    }
+    src.start(now);
+  }
+
+  async loadCustomReverbIr(file: File): Promise<{
+    name: string;
+    lengthSec: number;
+    sampleRate: number;
+    envelope: number[];
+  } | null> {
+    if (!this.ctx || !this.fxReverbConvolver) return null;
+    try {
+      const arr = await file.arrayBuffer();
+      const decoded = await this.ctx.decodeAudioData(arr);
+      this.fxReverbConvolver.buffer = decoded;
+      this.customReverbIrActive = true;
+      const ch0 = decoded.getChannelData(0);
+      const bins = 48;
+      const step = Math.max(1, Math.floor(ch0.length / bins));
+      const env: number[] = [];
+      let maxVal = 0.0001;
+      for (let i = 0; i < bins; i++) {
+        let sumSq = 0;
+        const start = i * step;
+        const end = Math.min(ch0.length, start + step);
+        for (let j = start; j < end; j++) sumSq += ch0[j] * ch0[j];
+        const rms = Math.sqrt(sumSq / Math.max(1, end - start));
+        if (rms > maxVal) maxVal = rms;
+        env.push(rms);
+      }
+      return {
+        name: file.name.replace(/\.[^.]+$/, ''),
+        lengthSec: Number(decoded.duration.toFixed(2)),
+        sampleRate: decoded.sampleRate,
+        envelope: env.map((v) => Math.max(0.02, v / maxVal)),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  clearCustomReverbIr() {
+    this.customReverbIrActive = false;
+    this.fxReverbIrKey = '';
+  }
+
   getDriveWayLevels(): Record<DriveWayId, number> {
     const out: Record<DriveWayId, number> = { sub: 4, mid: 4, high: 4 };
     if (!this.isAudioRunning || !this.ctx) return out;
@@ -2101,7 +2316,7 @@ export class MixerAudioEngine {
         revASlot.engine.toLowerCase().includes('plate'),
       );
       const revKey = `${rev.seconds.toFixed(1)}_${rev.decayExp.toFixed(1)}`;
-      if (this.fxReverbIrKey !== revKey) {
+      if (!this.customReverbIrActive && this.fxReverbIrKey !== revKey) {
         this.fxReverbIrKey = revKey;
         const nextIr = this.createImpulseResponse(rev.seconds, rev.decayExp);
         if (nextIr) this.fxReverbConvolver.buffer = nextIr;

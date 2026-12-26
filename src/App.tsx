@@ -1,18 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
 import { midiController } from './audio/midiEngine';
 import { wifiOscClient } from './audio/oscClient';
-import { DriveCrossoverPopup } from './components/DriveCrossoverPopup';
-import { FaderChannelPopup } from './components/FaderChannelPopup';
-import { FxSlotPopup } from './components/FxSlotPopup';
-import { MasterDspPopup } from './components/MasterDspPopup';
-import { MobileRemoteView } from './components/MobileRemoteView';
-import {
+import type {
   LocalNetInterface,
-  RemoteSyncModal,
   RemoteSyncRole,
   RemoteSyncStatus,
 } from './components/RemoteSyncModal';
+const DriveCrossoverPopup = lazy(() =>
+  import('./components/DriveCrossoverPopup').then((m) => ({ default: m.DriveCrossoverPopup })),
+);
+const FaderChannelPopup = lazy(() =>
+  import('./components/FaderChannelPopup').then((m) => ({ default: m.FaderChannelPopup })),
+);
+const FxSlotPopup = lazy(() =>
+  import('./components/FxSlotPopup').then((m) => ({ default: m.FxSlotPopup })),
+);
+const MasterDspPopup = lazy(() =>
+  import('./components/MasterDspPopup').then((m) => ({ default: m.MasterDspPopup })),
+);
+const MobileRemoteView = lazy(() =>
+  import('./components/MobileRemoteView').then((m) => ({ default: m.MobileRemoteView })),
+);
+const RemoteSyncModal = lazy(() =>
+  import('./components/RemoteSyncModal').then((m) => ({ default: m.RemoteSyncModal })),
+);
 import { StripMeterHandles } from './components/FaderStrip';
 import { LeftConsoleDeck } from './components/LeftConsoleDeck';
 import { DriveMeterHandles, MasterDock } from './components/MasterDock';
@@ -4430,6 +4442,7 @@ export default function App() {
         }}
       />
 
+      <Suspense fallback={null}>
       {fxPopupSlotId !== null && (() => {
         const fxCh = channels.find((c) => c.id === 32 + fxPopupSlotId);
         const slot = fxRackState.slots[fxPopupSlotId];
@@ -4462,6 +4475,7 @@ export default function App() {
         <DriveCrossoverPopup
           driveRack={driveRackState}
           initialWayId={drivePopupWayId}
+          onEnsureAudio={ensureAudio}
           onClose={() => setDrivePopupWayId(null)}
           onUpdateDriveRack={(updater) => {
             ensureAudio();
@@ -4575,6 +4589,7 @@ export default function App() {
           />
         );
       })()}
+      </Suspense>
 
       <ConsoleModals
         activeModal={activeModal}

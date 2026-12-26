@@ -8,6 +8,7 @@ export interface DriveCrossoverPopupProps {
   initialWayId: DriveWayId;
   onClose: () => void;
   onUpdateDriveRack: (updater: (prev: DriveRackState) => DriveRackState) => void;
+  onEnsureAudio?: () => void;
 }
 
 const ROUTE_TARGETS: { id: DriveRouteTarget; label: string }[] = [
@@ -63,6 +64,7 @@ export const DriveCrossoverPopup: React.FC<DriveCrossoverPopupProps> = ({
   initialWayId,
   onClose,
   onUpdateDriveRack,
+  onEnsureAudio,
 }) => {
   const [selectedWay, setSelectedWay] = useState<DriveWayId>(initialWayId);
   const [hoverTarget, setHoverTarget] = useState<string | null>(null);
@@ -70,8 +72,24 @@ export const DriveCrossoverPopup: React.FC<DriveCrossoverPopupProps> = ({
   const [phaseReadout, setPhaseReadout] = useState(() =>
     audioEngine.measureDrivePhaseAndDelay('mid', 'sub'),
   );
+  const initialGen = audioEngine.getTestSignalStatus();
+  const [genMode, setGenMode] = useState<'off' | 'pink' | 'white' | 'sine' | 'sweep'>(initialGen.mode);
+  const [genTarget, setGenTarget] = useState<'MAIN' | 'SUB' | 'MID' | 'HIGH'>(initialGen.target);
+  const [genFreq, setGenFreq] = useState<number>(initialGen.freqHz);
+  const [genLevelDb, setGenLevelDb] = useState<number>(initialGen.levelDb);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<DragMode>(null);
+
+  const toggleTestGen = (mode: 'pink' | 'white' | 'sine' | 'sweep') => {
+    if (genMode === mode) {
+      audioEngine.stopTestSignal();
+      setGenMode('off');
+      return;
+    }
+    onEnsureAudio?.();
+    audioEngine.startTestSignal(mode, genFreq, genLevelDb, genTarget);
+    setGenMode(mode);
+  };
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -750,6 +768,102 @@ export const DriveCrossoverPopup: React.FC<DriveCrossoverPopupProps> = ({
               </div>
             );
           })}
+        </div>
+
+        {/* Built-in Speaker Test Signal Generator (Pink / White / Sine / Sweep) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-slate-800/90 bg-[#050810]">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[9px] font-extrabold tracking-wider text-slate-400 mr-1">
+              THỬ LOA:
+            </span>
+            {([
+              ['pink', 'PINK NOISE'],
+              ['white', 'WHITE'],
+              ['sine', 'SINE'],
+              ['sweep', 'SWEEP'],
+            ] as const).map(([m, label]) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => toggleTestGen(m)}
+                className={`px-2 py-1 rounded border text-[9px] font-extrabold cursor-pointer transition ${
+                  genMode === m
+                    ? 'bg-amber-500 border-amber-300 text-black shadow-[0_0_12px_rgba(245,158,11,0.45)]'
+                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                {genMode === m ? `● ${label}` : label}
+              </button>
+            ))}
+            {genMode !== 'off' && (
+              <button
+                type="button"
+                onClick={() => {
+                  audioEngine.stopTestSignal();
+                  setGenMode('off');
+                }}
+                className="px-2 py-1 rounded border border-rose-400 bg-rose-600 text-white text-[9px] font-extrabold cursor-pointer"
+              >
+                TẮT
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <select
+              aria-label="Chọn loa phát tín hiệu thử"
+              value={genTarget}
+              onChange={(e) => {
+                const next = e.target.value as 'MAIN' | 'SUB' | 'MID' | 'HIGH';
+                setGenTarget(next);
+                if (genMode !== 'off') {
+                  audioEngine.startTestSignal(genMode, genFreq, genLevelDb, next);
+                }
+              }}
+              className="bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[9px] font-mono-tech font-bold text-emerald-300"
+            >
+              <option value="MAIN">→ MAIN ALL</option>
+              <option value="SUB">→ CHỈ SUB</option>
+              <option value="MID">→ CHỈ MID</option>
+              <option value="HIGH">→ CHỈ HIGH</option>
+            </select>
+
+            {genMode === 'sine' && (
+              <label className="flex items-center gap-1 text-[9px] font-mono-tech text-sky-300">
+                <span>{genFreq >= 1000 ? `${(genFreq / 1000).toFixed(1)}kHz` : `${genFreq}Hz`}</span>
+                <input
+                  type="range"
+                  min={40}
+                  max={12000}
+                  step={10}
+                  value={genFreq}
+                  onChange={(e) => {
+                    const f = Number(e.target.value);
+                    setGenFreq(f);
+                    audioEngine.updateTestSignalParams(f, genLevelDb);
+                  }}
+                  className="w-20 h-1.5 accent-sky-400 cursor-pointer"
+                />
+              </label>
+            )}
+
+            <label className="flex items-center gap-1 text-[9px] font-mono-tech text-amber-300">
+              <span>{genLevelDb}dB</span>
+              <input
+                type="range"
+                min={-48}
+                max={-3}
+                step={1}
+                value={genLevelDb}
+                onChange={(e) => {
+                  const db = Number(e.target.value);
+                  setGenLevelDb(db);
+                  audioEngine.updateTestSignalParams(genFreq, db);
+                }}
+                className="w-20 h-1.5 accent-amber-400 cursor-pointer"
+              />
+            </label>
+          </div>
         </div>
       </div>
     </div>

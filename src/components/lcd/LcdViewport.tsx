@@ -961,6 +961,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onUpdateXtec={props.onUpdateXtec}
             onUpdateXtecSide={props.onUpdateXtecSide}
             onResetCapturedMode={props.onResetCapturedMode}
+            onEnsureAudio={props.onEnsureAudio}
             registerTick={props.registerTick}
           />
         )}

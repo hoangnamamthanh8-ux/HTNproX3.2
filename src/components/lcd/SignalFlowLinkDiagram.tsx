@@ -1,14 +1,17 @@
 import React, { useEffect, useRef } from 'react';
 import { MASTER_CH_ID } from '../../data/consolePresets';
-import { MatrixMr32State, MixerChannel } from '../../types/mixer';
+import { MatrixMr32State, MixerChannel, MultiOutputRoute, ScannedOutputDevice } from '../../types/mixer';
 import { MeterTickPayload } from './MetersHomeView';
 
 export interface SignalFlowLinkDiagramProps {
   channels: MixerChannel[];
   selectedChId?: number;
   matrixMr32?: MatrixMr32State;
+  outputDevices?: ScannedOutputDevice[];
+  multiOutputRoutes?: MultiOutputRoute[];
   onSelectChannel?: (chId: number) => void;
   onOpenEffectsSlot?: (slotId: 1 | 2 | 3 | 4) => void;
+  onOpenConnect?: () => void;
   onSwitchToClassicPatchbay?: () => void;
   onRegisterLiveTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
@@ -27,8 +30,11 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
   channels,
   selectedChId = 1,
   matrixMr32,
+  outputDevices = [],
+  multiOutputRoutes = [],
   onSelectChannel,
   onOpenEffectsSlot,
+  onOpenConnect,
   onSwitchToClassicPatchbay,
   onRegisterLiveTick,
 }) => {
@@ -50,33 +56,46 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
       const el = ledRefs.current.get(key);
       if (!el) return;
       const norm = muted ? 0 : Math.max(0, Math.min(1, sigPct / 100));
-      const bucket = muted ? -1 : Math.round(norm * 16);
-      if (lastBucket.get(key) === bucket) return;
-      lastBucket.set(key, bucket);
 
       if (muted || norm < 0.04) {
+        if (lastBucket.get(key) === -1) return;
+        lastBucket.set(key, -1);
         el.style.background = muted ? '#3b0712' : '#0b1220';
         el.style.borderColor = muted ? '#9f1239' : '#334155';
         el.style.boxShadow = 'none';
+        el.style.transform = 'scale(1)';
         el.style.opacity = muted ? '0.75' : '0.45';
+        const pBtn = el.closest('button') as HTMLElement | null;
+        if (pBtn) pBtn.style.boxShadow = '';
         return;
       }
 
-      const glow = Math.round(4 + norm * 12);
-      const alpha = (0.4 + norm * 0.6).toFixed(2);
+      const pulse = norm > 0.14 ? 0.5 + 0.5 * Math.sin(performance.now() / (norm > 0.55 ? 70 : 140)) : 0;
+      const flashNorm = Math.min(1, norm * (0.8 + pulse * 0.45));
+      const fBucket = Math.round(flashNorm * 16);
+      if (lastBucket.get(key) === fBucket) return;
+      lastBucket.set(key, fBucket);
+
+      const glow = Math.round(5 + flashNorm * 16);
+      const alpha = (0.45 + flashNorm * 0.55).toFixed(2);
       const palette = {
-        blue: ['#e0f2fe', '#38bdf8', `rgba(56,189,248,${alpha})`],
-        cyan: ['#ecfeff', '#22d3ee', `rgba(34,211,238,${alpha})`],
-        green: ['#dcfce7', '#22c55e', `rgba(34,197,94,${alpha})`],
-        purple: ['#f3e8ff', '#a855f7', `rgba(168,85,247,${alpha})`],
-        orange: ['#ffedd5', '#f97316', `rgba(249,115,22,${alpha})`],
-        red: ['#ffe4e6', '#fb7185', `rgba(244,63,94,${alpha})`],
+        blue: ['#e0f2fe', '#38bdf8', `rgba(56,189,248,${alpha})`, 'rgba(56,189,248,0.4)'],
+        cyan: ['#ecfeff', '#22d3ee', `rgba(34,211,238,${alpha})`, 'rgba(34,211,238,0.4)'],
+        green: ['#dcfce7', '#22c55e', `rgba(34,197,94,${alpha})`, 'rgba(34,197,94,0.4)'],
+        purple: ['#f3e8ff', '#a855f7', `rgba(168,85,247,${alpha})`, 'rgba(168,85,247,0.4)'],
+        orange: ['#ffedd5', '#f97316', `rgba(249,115,22,${alpha})`, 'rgba(249,115,22,0.42)'],
+        red: ['#ffe4e6', '#fb7185', `rgba(244,63,94,${alpha})`, 'rgba(244,63,94,0.45)'],
       }[color];
 
       el.style.opacity = '1';
-      el.style.background = `radial-gradient(circle at 38% 35%, ${palette[0]} 0%, ${palette[1]} 55%, #0f172a 100%)`;
-      el.style.borderColor = palette[1];
+      el.style.transform = `scale(${(0.98 + flashNorm * 0.3).toFixed(2)})`;
+      el.style.background = `radial-gradient(circle at 38% 35%, ${flashNorm > 0.62 ? '#ffffff' : palette[0]} 0%, ${palette[1]} 55%, #0f172a 100%)`;
+      el.style.borderColor = flashNorm > 0.62 ? '#ffffff' : palette[1];
       el.style.boxShadow = `0 0 ${glow}px ${palette[2]}`;
+      const pBtn = el.closest('button') as HTMLElement | null;
+      if (pBtn) {
+        pBtn.style.boxShadow = flashNorm > 0.45 ? `0 0 10px ${palette[3]}, inset 0 0 6px ${palette[3]}` : '';
+      }
     };
 
     onRegisterLiveTick((info) => {
@@ -142,6 +161,7 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
       paintLed('master-comp', masterCh?.compOn ? masterLvl : 0, 'green', mMute || !masterCh?.compOn);
       paintLed('master-lim', masterGr > 0.2 ? Math.min(100, masterGr * 18) : masterLvl * 0.5, masterGr > 1.5 ? 'red' : 'orange', mMute);
       paintLed('main-out', masterLvl, 'cyan', mMute);
+      paintLed('soundcard-out', masterLvl, 'green', mMute);
     });
 
     return () => onRegisterLiveTick(null);
@@ -150,6 +170,23 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
   const inputChs = [1, 2, 3, 4, 31, 32]
     .map((id) => channels.find((c) => c.id === id))
     .filter((c): c is MixerChannel => Boolean(c));
+
+  const activeRoutes = multiOutputRoutes.filter((r) => r.enabled);
+  const primaryOutDev = outputDevices.find((d) => d.isDefault) || outputDevices[0] || null;
+  const hasConnectedOutput = activeRoutes.length > 0 || Boolean(primaryOutDev);
+  const outDeviceLabel =
+    activeRoutes.length > 1
+      ? `${activeRoutes[0].label} +${activeRoutes.length - 1}`
+      : activeRoutes.length === 1
+        ? activeRoutes[0].label
+        : primaryOutDev
+          ? primaryOutDev.shortLabel || primaryOutDev.label
+          : 'Loa / Thiết bị mặc định';
+  const outDeviceSub = hasConnectedOutput
+    ? activeRoutes.length > 0
+      ? `Sound Card • ${activeRoutes.map((r) => r.bus).slice(0, 2).join(', ')}`
+      : 'Sound Card / Thiết bị kết nối'
+    : 'Bấm để chọn Sound Card';
 
   const LedDot: React.FC<{ id: string; title?: string }> = ({ id, title }) => (
     <span
@@ -174,7 +211,7 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
             <div className="flex flex-wrap items-center gap-1.5 text-[7px] font-mono-tech text-slate-400">
               <span>TÍN HIỆU MIXER DIGITAL LIVE — SIGNAL FLOW</span>
               <span className="px-1.5 py-0.2 rounded-full bg-slate-900 border border-slate-700 text-sky-300 font-bold">
-                CH1–CH32 → GATE → COMP → EQ → FX / AUX / MON / MAIN → MASTER
+                CH1–CH32 → GATE → COMP → EQ → FX / AUX / MON / MAIN → MASTER OUT → SOUND CARD
               </span>
             </div>
           </div>
@@ -196,7 +233,7 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
       </div>
 
       {/* Main Left-to-Right Signal Flow Grid */}
-      <div className="flex-1 min-h-[260px] flex flex-col justify-between gap-2 min-w-[820px]">
+      <div className="flex-1 min-h-[260px] flex flex-col justify-between gap-2 min-w-[920px]">
         {/* Top Row: Stage 1 (Input) -> Stage 2 (Per-Channel) -> Stage 3 (EQ OUT Split) -> 3 Live Lanes */}
         <div className="flex items-stretch gap-2 flex-1 min-h-0">
           {/* STAGE 1: ĐẦU VÀO */}
@@ -448,13 +485,34 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
             <LedDot id="master-lim" />
           </div>
           <span className="text-cyan-400 text-xs font-extrabold">➜</span>
-          <div className="px-2.5 py-1 rounded border border-cyan-400/70 bg-sky-900/40 flex items-center gap-1.5 shadow-[0_0_12px_rgba(56,189,248,0.28)]">
+          <div className="px-2 py-1 rounded border border-cyan-400/70 bg-sky-900/40 flex items-center gap-1.5 shadow-[0_0_12px_rgba(56,189,248,0.28)] shrink-0">
             <div className="text-center leading-tight">
-              <div className="text-[7.5px] font-extrabold text-cyan-100">MAIN OUT L / R</div>
-              <div className="text-[5.5px] text-cyan-200/80">Ra loa chính / FOH</div>
+              <div className="text-[7px] font-extrabold text-cyan-100">MASTER OUT</div>
+              <div className="text-[5.2px] text-cyan-200/80">MAIN L / R</div>
             </div>
-            <LedDot id="main-out" />
+            <LedDot id="main-out" title="Đèn tín hiệu Master Out L/R" />
           </div>
+          <span className="text-emerald-400 text-xs font-extrabold">➜</span>
+          <button
+            type="button"
+            onClick={() => onOpenConnect?.()}
+            title={`${outDeviceLabel} — ${outDeviceSub}`}
+            className={`px-2.5 py-1 rounded border flex items-center gap-1.5 shrink-0 text-left transition cursor-pointer ${
+              hasConnectedOutput
+                ? 'border-emerald-400/80 bg-emerald-950/60 hover:border-emerald-300 shadow-[0_0_14px_rgba(16,185,129,0.3)]'
+                : 'border-amber-400/60 bg-amber-950/35 hover:border-amber-300'
+            }`}
+          >
+            <div className="leading-tight max-w-[140px]">
+              <div className="text-[6.8px] font-extrabold text-emerald-100 truncate">
+                {outDeviceLabel}
+              </div>
+              <div className="text-[5.2px] font-mono-tech text-emerald-300/85 truncate">
+                {outDeviceSub}
+              </div>
+            </div>
+            <LedDot id="soundcard-out" title="Đèn tín hiệu ra Sound Card / Thiết bị kết nối" />
+          </button>
         </div>
 
         {/* Legend & Notes Footer */}
@@ -472,9 +530,12 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
             <span className="flex items-center gap-1 text-sky-300">
               <span className="w-3 h-0.5 bg-sky-400 rounded" /> MAIN BUS
             </span>
+            <span className="flex items-center gap-1 text-emerald-300">
+              <span className="w-3 h-0.5 bg-emerald-400 rounded" /> SOUND CARD / OUT
+            </span>
           </div>
           <span className="text-slate-500">
-            ● Mỗi ô hiển thị đèn tín hiệu âm thanh thật • FX Return quay về Master/MON
+            ● Mỗi ô hiển thị đèn tín hiệu âm thanh thật • MASTER OUT → Sound Card / Thiết bị kết nối
           </span>
         </div>
       </div>

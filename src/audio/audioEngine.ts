@@ -126,6 +126,22 @@ export class MixerAudioEngine {
   masterWorklet: AudioWorkletNode | null = null;
   masterWorkletActive = false;
   masterLimiterGrDb = 0;
+  private lufsShortBuf: number[] = [];
+  private lufsIntegratedSum = 0;
+  private lufsIntegratedCount = 0;
+  private masterTruePeakDb = -70;
+  private masterTruePeakHoldDb = -70;
+  private masterShortLufs = -70;
+  private masterIntLufs = -70;
+  private masterPhaseCorr = 1;
+  private masterClipEvents = 0;
+  private speakerLimitEnabled = true;
+  private speakerLimitCeilingDb = -0.3;
+  private duganEnabled = false;
+  private duganStrengthPct = 85;
+  private duganMaxAttenDb = -12;
+  private duganChannels: number[] = [1, 2, 3, 4, 5, 6, 7, 8];
+  private duganGainMap: Record<number, number> = {};
   masterAnalyser: AnalyserNode | null = null;
   masterSplitter: ChannelSplitterNode | null = null;
   masterAnalyserL: AnalyserNode | null = null;
@@ -170,10 +186,41 @@ export class MixerAudioEngine {
   currentBpm = 124;
 
   fxReverbConvolver: ConvolverNode | null = null;
+  fxReverbLayer2Convolver: ConvolverNode | null = null;
+  fxReverbLayer2Gain: GainNode | null = null;
   fxReverbPreDelay: DelayNode | null = null;
+  fxReverbInGain: GainNode | null = null;
+  fxReverbEarlyGain: GainNode | null = null;
   fxReverbHpf: BiquadFilterNode | null = null;
   fxReverbLpf: BiquadFilterNode | null = null;
+  fxReverbModDelay: DelayNode | null = null;
+  fxReverbModLfo: OscillatorNode | null = null;
+  fxReverbModDepth: GainNode | null = null;
+  fxReverbSat: WaveShaperNode | null = null;
+  fxReverbComp: DynamicsCompressorNode | null = null;
+  fxReverbLowShelf: BiquadFilterNode | null = null;
+  fxReverbMidPeak: BiquadFilterNode | null = null;
+  fxReverbHighShelf: BiquadFilterNode | null = null;
+  fxReverbGateGain: GainNode | null = null;
+  fxReverbDuckGain: GainNode | null = null;
+  fxReverbPanner: StereoPannerNode | null = null;
+  fxReverbMsSplitter: ChannelSplitterNode | null = null;
+  fxReverbMsSideGain: GainNode | null = null;
+  fxReverbMsMerger: ChannelMergerNode | null = null;
   fxReverbWetGain: GainNode | null = null;
+  fxReverbAnalyser: AnalyserNode | null = null;
+  fxReverbInAnalyser: AnalyserNode | null = null;
+  fxDelayDuckGain: GainNode | null = null;
+  fxDelayToReverbGain: GainNode | null = null;
+  private fxReverbFftBuf = new Uint8Array(new ArrayBuffer(128));
+  private fxReverbInBuf = new Float32Array(new ArrayBuffer(512));
+  private fxReverbShape: 'normal' | 'plate' | 'gated' | 'reverse' | 'spring' = 'normal';
+  private fxReverbGatePct = 14;
+  private fxDuckAmountPct = 0;
+  private fxDuckAttackMs = 24;
+  private fxDuckReleaseMs = 260;
+  private fxLastDuckDb = 0;
+  private fxLastDryPct = 0;
   private fxReverbIrKey = '';
   fxDelayNode: DelayNode | null = null;
   fxDelayRNode: DelayNode | null = null;
@@ -648,24 +695,131 @@ export class MixerAudioEngine {
     });
     this.fxRouteSignature = '';
 
-    // Engine A: Main Reverb (Vintage / Hall / Room)
-    this.fxReverbPreDelay = ctx.createDelay(0.2);
+    // Engine A: Main Studio Reverb (In Gain → PreDelay → Early/Tail + Layer 2 + Mod + Sat + Comp + Gate + Analyser)
+    this.fxReverbPreDelay = ctx.createDelay(0.25);
     this.fxReverbPreDelay.delayTime.value = 0.025;
+    this.fxReverbInGain = ctx.createGain();
+    this.fxReverbInGain.gain.value = 1.0;
     this.fxReverbHpf = ctx.createBiquadFilter();
     this.fxReverbHpf.type = 'highpass';
     this.fxReverbHpf.frequency.value = 95;
     this.fxReverbConvolver = ctx.createConvolver();
-    this.fxReverbConvolver.buffer = this.createImpulseResponse(2.2, 2.6);
-    this.fxReverbIrKey = '2.20_2.60';
+    this.fxReverbConvolver.buffer = this.createImpulseResponse(2.2, 2.6, 'normal');
+    this.fxReverbIrKey = '2.20_2.60_normal';
+    this.fxReverbLayer2Convolver = ctx.createConvolver();
+    this.fxReverbLayer2Convolver.buffer = this.createImpulseResponse(1.4, 2.2, 'plate');
+    this.fxReverbLayer2Gain = ctx.createGain();
+    this.fxReverbLayer2Gain.gain.value = 0;
+    this.fxReverbEarlyGain = ctx.createGain();
+    this.fxReverbEarlyGain.gain.value = 0.24;
+    this.fxReverbModDelay = ctx.createDelay(0.06);
+    this.fxReverbModDelay.delayTime.value = 0.008;
+    this.fxReverbModLfo = ctx.createOscillator();
+    this.fxReverbModLfo.type = 'sine';
+    this.fxReverbModLfo.frequency.value = 0.65;
+    this.fxReverbModDepth = ctx.createGain();
+    this.fxReverbModDepth.gain.value = 0.0008;
+    this.fxReverbModLfo.connect(this.fxReverbModDepth);
+    this.fxReverbModDepth.connect(this.fxReverbModDelay.delayTime);
+    this.fxReverbModLfo.start();
     this.fxReverbLpf = ctx.createBiquadFilter();
     this.fxReverbLpf.type = 'lowpass';
     this.fxReverbLpf.frequency.value = 9500;
+    this.fxReverbSat = ctx.createWaveShaper();
+    this.fxReverbSat.curve = this.makeSoftClipCurve(0.12);
+    this.fxReverbComp = ctx.createDynamicsCompressor();
+    this.fxReverbComp.threshold.value = -16;
+    this.fxReverbComp.ratio.value = 2.5;
+    this.fxReverbComp.attack.value = 0.008;
+    this.fxReverbComp.release.value = 0.14;
+    this.fxReverbGateGain = ctx.createGain();
+    this.fxReverbGateGain.gain.value = 1.0;
     this.fxReverbWetGain = ctx.createGain();
     this.fxReverbWetGain.gain.value = 1.0;
-    this.fxReverbPreDelay.connect(this.fxReverbHpf);
+    this.fxReverbAnalyser = ctx.createAnalyser();
+    this.fxReverbAnalyser.fftSize = 256;
+    this.fxReverbAnalyser.smoothingTimeConstant = 0.72;
+    this.fxReverbFftBuf = new Uint8Array(new ArrayBuffer(this.fxReverbAnalyser.frequencyBinCount));
+
+    this.fxReverbLowShelf = ctx.createBiquadFilter();
+    this.fxReverbLowShelf.type = 'lowshelf';
+    this.fxReverbLowShelf.frequency.value = 280;
+    this.fxReverbLowShelf.gain.value = 0;
+    this.fxReverbMidPeak = ctx.createBiquadFilter();
+    this.fxReverbMidPeak.type = 'peaking';
+    this.fxReverbMidPeak.frequency.value = 2200;
+    this.fxReverbMidPeak.Q.value = 0.9;
+    this.fxReverbMidPeak.gain.value = 0;
+    this.fxReverbHighShelf = ctx.createBiquadFilter();
+    this.fxReverbHighShelf.type = 'highshelf';
+    this.fxReverbHighShelf.frequency.value = 6000;
+    this.fxReverbHighShelf.gain.value = 0;
+    this.fxReverbDuckGain = ctx.createGain();
+    this.fxReverbDuckGain.gain.value = 1.0;
+    this.fxReverbPanner = ctx.createStereoPanner();
+    this.fxReverbPanner.pan.value = 0;
+
+    // True Mid/Side stereo width stage (0% mono .. 100% normal .. 200% wide)
+    this.fxReverbMsSplitter = ctx.createChannelSplitter(2);
+    const msMidSumL = ctx.createGain();
+    const msMidSumR = ctx.createGain();
+    msMidSumL.gain.value = 0.5;
+    msMidSumR.gain.value = 0.5;
+    const msSideL = ctx.createGain();
+    const msSideR = ctx.createGain();
+    msSideL.gain.value = 0.5;
+    msSideR.gain.value = -0.5;
+    this.fxReverbMsSideGain = ctx.createGain();
+    this.fxReverbMsSideGain.gain.value = 1.0;
+    const msSideInv = ctx.createGain();
+    msSideInv.gain.value = -1.0;
+    this.fxReverbMsMerger = ctx.createChannelMerger(2);
+
+    this.fxReverbMsSplitter.connect(msMidSumL, 0);
+    this.fxReverbMsSplitter.connect(msMidSumR, 1);
+    this.fxReverbMsSplitter.connect(msSideL, 0);
+    this.fxReverbMsSplitter.connect(msSideR, 1);
+    msSideL.connect(this.fxReverbMsSideGain);
+    msSideR.connect(this.fxReverbMsSideGain);
+    this.fxReverbMsSideGain.connect(msSideInv);
+    msMidSumL.connect(this.fxReverbMsMerger, 0, 0);
+    msMidSumR.connect(this.fxReverbMsMerger, 0, 0);
+    this.fxReverbMsSideGain.connect(this.fxReverbMsMerger, 0, 0);
+    msMidSumL.connect(this.fxReverbMsMerger, 0, 1);
+    msMidSumR.connect(this.fxReverbMsMerger, 0, 1);
+    msSideInv.connect(this.fxReverbMsMerger, 0, 1);
+
+    this.fxReverbInAnalyser = ctx.createAnalyser();
+    this.fxReverbInAnalyser.fftSize = 256;
+    this.fxReverbInBuf = new Float32Array(new ArrayBuffer(this.fxReverbInAnalyser.fftSize * 4));
+    this.fxDelayDuckGain = ctx.createGain();
+    this.fxDelayDuckGain.gain.value = 1.0;
+    this.fxDelayToReverbGain = ctx.createGain();
+    this.fxDelayToReverbGain.gain.value = 0;
+
+    this.fxReverbPreDelay.connect(this.fxReverbInGain);
+    this.fxReverbInGain.connect(this.fxReverbInAnalyser);
+    this.fxReverbInGain.connect(this.fxReverbHpf);
     this.fxReverbHpf.connect(this.fxReverbConvolver);
-    this.fxReverbConvolver.connect(this.fxReverbLpf);
-    this.fxReverbLpf.connect(this.fxReverbWetGain);
+    this.fxReverbHpf.connect(this.fxReverbLayer2Convolver);
+    this.fxReverbHpf.connect(this.fxReverbEarlyGain);
+    this.fxReverbConvolver.connect(this.fxReverbModDelay);
+    this.fxReverbLayer2Convolver.connect(this.fxReverbLayer2Gain);
+    this.fxReverbLayer2Gain.connect(this.fxReverbModDelay);
+    this.fxReverbEarlyGain.connect(this.fxReverbModDelay);
+    this.fxReverbModDelay.connect(this.fxReverbLpf);
+    this.fxReverbLpf.connect(this.fxReverbLowShelf);
+    this.fxReverbLowShelf.connect(this.fxReverbMidPeak);
+    this.fxReverbMidPeak.connect(this.fxReverbHighShelf);
+    this.fxReverbHighShelf.connect(this.fxReverbSat);
+    this.fxReverbSat.connect(this.fxReverbComp);
+    this.fxReverbComp.connect(this.fxReverbGateGain);
+    this.fxReverbGateGain.connect(this.fxReverbDuckGain);
+    this.fxReverbDuckGain.connect(this.fxReverbPanner);
+    this.fxReverbPanner.connect(this.fxReverbMsSplitter);
+    this.fxReverbMsMerger.connect(this.fxReverbWetGain);
+    this.fxReverbWetGain.connect(this.fxReverbAnalyser);
+    this.fxDelayToReverbGain.connect(this.fxReverbPreDelay);
 
     // Engine C: True Stereo Delay + Cross-Feedback
     this.fxEchoPreDelay = ctx.createDelay(0.25);
@@ -1024,6 +1178,7 @@ export class MixerAudioEngine {
       this.fxEchoWetGain,
       this.fxEchoDirectGain,
       this.fxModOutBus,
+      this.fxDelayDuckGain,
     ];
     for (const outNode of engineOuts) {
       try {
@@ -1031,6 +1186,12 @@ export class MixerAudioEngine {
       } catch {
         // ignore
       }
+    }
+    if (this.fxReverbWetGain && this.fxReverbAnalyser) {
+      this.fxReverbWetGain.connect(this.fxReverbAnalyser);
+    }
+    if (this.fxEchoWetGain && this.fxDelayToReverbGain) {
+      this.fxEchoWetGain.connect(this.fxDelayToReverbGain);
     }
 
     const retMap: Record<1 | 2 | 3 | 4, ChannelDspChain | undefined> = {
@@ -1053,7 +1214,12 @@ export class MixerAudioEngine {
         this.fxPlateWetGain.connect(retChain.inputGain);
       } else if (eng === 'DELAY' && this.fxEchoPreDelay && this.fxEchoWetGain && this.fxEchoDirectGain) {
         inBus.connect(this.fxEchoPreDelay);
-        this.fxEchoWetGain.connect(retChain.inputGain);
+        if (this.fxDelayDuckGain) {
+          this.fxEchoWetGain.connect(this.fxDelayDuckGain);
+          this.fxDelayDuckGain.connect(retChain.inputGain);
+        } else {
+          this.fxEchoWetGain.connect(retChain.inputGain);
+        }
         this.fxEchoDirectGain.connect(retChain.inputGain);
       } else if (eng === 'MOD' && this.fxModInput && this.fxModOutBus) {
         inBus.connect(this.fxModInput);
@@ -1064,35 +1230,363 @@ export class MixerAudioEngine {
     }
   }
 
-  createImpulseResponse(seconds = 2.2, decay = 2.5): AudioBuffer | null {
+  private makeSoftClipCurve(drive01: number): Float32Array<ArrayBuffer> {
+    const samples = 256;
+    const buf = new ArrayBuffer(samples * 4);
+    const curve = new Float32Array(buf);
+    const k = 1 + Math.max(0, Math.min(1, drive01)) * 18;
+    const norm = Math.tanh(k);
+    for (let i = 0; i < samples; i++) {
+      const x = (i * 2) / samples - 1;
+      curve[i] = Math.tanh(x * k) / norm;
+    }
+    return curve;
+  }
+
+  createImpulseResponse(
+    seconds = 2.2,
+    decay = 2.5,
+    shape: 'normal' | 'plate' | 'gated' | 'reverse' | 'spring' = 'normal',
+  ): AudioBuffer | null {
     if (!this.ctx) return null;
     const rate = this.ctx.sampleRate;
     const len = Math.max(128, Math.floor(rate * seconds));
     const impulse = this.ctx.createBuffer(2, len, rate);
-    const attackSamples = Math.max(1, Math.floor(rate * 0.012));
+    const attackSamples = Math.max(1, Math.floor(rate * (shape === 'plate' ? 0.004 : 0.012)));
     const earlyTaps = [0.007, 0.013, 0.021, 0.031];
     for (let ch = 0; ch < 2; ch++) {
       const data = impulse.getChannelData(ch);
       let prev = 0;
       for (let i = 0; i < len; i++) {
         const progress = i / len;
-        const env = Math.pow(1 - progress, decay);
-        const attack = i < attackSamples ? i / attackSamples : 1;
+        let env = Math.pow(1 - progress, decay);
+        if (shape === 'reverse') {
+          env = Math.pow(progress, 2.4) * (progress > 0.94 ? (1 - progress) / 0.06 : 1);
+        } else if (shape === 'gated') {
+          env = progress < 0.5 ? 1 - progress * 0.25 : Math.exp(-(progress - 0.5) * 26);
+        } else if (shape === 'spring') {
+          const chirp = 0.65 + 0.35 * Math.sin(progress * Math.PI * 22 + (ch === 1 ? 0.9 : 0));
+          env = Math.pow(1 - progress, Math.max(1.2, decay * 0.72)) * chirp;
+        } else if (shape === 'plate') {
+          env = Math.pow(1 - progress, Math.max(1.4, decay * 0.85));
+        }
+        const attack = shape === 'reverse' ? 1 : i < attackSamples ? i / attackSamples : 1;
         const white = Math.random() * 2 - 1;
-        // Subtle 1-pole damping for warmer analog reverb tail
-        prev = prev * 0.22 + white * 0.78;
+        const damp = shape === 'plate' ? 0.1 : shape === 'spring' ? 0.38 : 0.22;
+        prev = prev * damp + white * (1 - damp);
         data[i] = prev * env * attack;
       }
-      // Asymmetric stereo early-reflection clusters for natural width
-      earlyTaps.forEach((sec, tIdx) => {
-        const offsetSec = sec + (ch === 1 ? 0.0023 * (tIdx + 1) : 0);
-        const idx = Math.floor(offsetSec * rate);
-        if (idx > 0 && idx < len) {
-          data[idx] += (tIdx % 2 === 0 ? 1 : -1) * (0.28 / (tIdx + 1));
-        }
-      });
+      if (shape === 'normal' || shape === 'plate') {
+        earlyTaps.forEach((sec, tIdx) => {
+          const offsetSec = sec + (ch === 1 ? 0.0023 * (tIdx + 1) : 0);
+          const idx = Math.floor(offsetSec * rate);
+          if (idx > 0 && idx < len) {
+            data[idx] += (tIdx % 2 === 0 ? 1 : -1) * ((shape === 'plate' ? 0.36 : 0.28) / (tIdx + 1));
+          }
+        });
+      } else if (shape === 'spring') {
+        // Metallic dispersive tank bounces
+        [0.032, 0.068, 0.112, 0.165, 0.228].forEach((sec, tIdx) => {
+          const idx = Math.floor((sec + (ch === 1 ? 0.004 : 0)) * rate);
+          if (idx > 0 && idx < len) {
+            data[idx] += (tIdx % 2 === 0 ? 1 : -1) * (0.42 * Math.pow(0.72, tIdx));
+          }
+        });
+      }
     }
     return impulse;
+  }
+
+  setReverbStudioParams(params: {
+    inGainDb?: number;
+    earlyMixPct?: number;
+    modRatePct?: number;
+    modDepthPct?: number;
+    satDrivePct?: number;
+    compThrPct?: number;
+    gateThrPct?: number;
+    layer2MixPct?: number;
+    lowShelfDb?: number;
+    midPeakDb?: number;
+    midPeakFreqHz?: number;
+    highShelfDb?: number;
+    duckAmountPct?: number;
+    duckAttackMs?: number;
+    duckReleaseMs?: number;
+    posX?: number;
+    posY?: number;
+    stereoWidthPct?: number;
+    delayToReverbPct?: number;
+    shape?: 'normal' | 'plate' | 'gated' | 'reverse' | 'spring';
+    decaySec?: number;
+  }) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (typeof params.inGainDb === 'number' && this.fxReverbInGain) {
+      const lin = params.inGainDb <= -24 ? 0 : Math.pow(10, Math.max(-24, Math.min(12, params.inGainDb)) / 20);
+      this.fxReverbInGain.gain.setTargetAtTime(lin, now, 0.02);
+    }
+    if (typeof params.earlyMixPct === 'number' && this.fxReverbEarlyGain) {
+      this.fxReverbEarlyGain.gain.setTargetAtTime(Math.max(0, Math.min(1, params.earlyMixPct / 100)) * 0.65, now, 0.02);
+    }
+    if (typeof params.modRatePct === 'number' && this.fxReverbModLfo) {
+      const hz = 0.1 + (Math.max(0, Math.min(100, params.modRatePct)) / 100) * 4.5;
+      this.fxReverbModLfo.frequency.setTargetAtTime(hz, now, 0.03);
+    }
+    if (typeof params.modDepthPct === 'number' && this.fxReverbModDepth) {
+      const depth = (Math.max(0, Math.min(100, params.modDepthPct)) / 100) * 0.0055;
+      this.fxReverbModDepth.gain.setTargetAtTime(depth, now, 0.03);
+    }
+    if (typeof params.satDrivePct === 'number' && this.fxReverbSat) {
+      this.fxReverbSat.curve = this.makeSoftClipCurve(Math.max(0, Math.min(100, params.satDrivePct)) / 100);
+    }
+    if (typeof params.compThrPct === 'number' && this.fxReverbComp) {
+      const thr = -42 + (Math.max(0, Math.min(100, params.compThrPct)) / 100) * 40;
+      const ratio = 1 + (1 - Math.max(0, Math.min(100, params.compThrPct)) / 100) * 8;
+      this.fxReverbComp.threshold.setTargetAtTime(thr, now, 0.02);
+      this.fxReverbComp.ratio.setTargetAtTime(ratio, now, 0.02);
+    }
+    if (typeof params.gateThrPct === 'number') {
+      this.fxReverbGatePct = Math.max(0, Math.min(100, params.gateThrPct));
+    }
+    if (typeof params.layer2MixPct === 'number' && this.fxReverbLayer2Gain) {
+      this.fxReverbLayer2Gain.gain.setTargetAtTime(Math.max(0, Math.min(100, params.layer2MixPct)) / 100, now, 0.02);
+    }
+    if (typeof params.lowShelfDb === 'number' && this.fxReverbLowShelf) {
+      this.fxReverbLowShelf.gain.setTargetAtTime(Math.max(-15, Math.min(12, params.lowShelfDb)), now, 0.025);
+    }
+    if (typeof params.midPeakDb === 'number' && this.fxReverbMidPeak) {
+      this.fxReverbMidPeak.gain.setTargetAtTime(Math.max(-15, Math.min(12, params.midPeakDb)), now, 0.025);
+    }
+    if (typeof params.midPeakFreqHz === 'number' && this.fxReverbMidPeak) {
+      this.fxReverbMidPeak.frequency.setTargetAtTime(Math.max(300, Math.min(8000, params.midPeakFreqHz)), now, 0.025);
+    }
+    if (typeof params.highShelfDb === 'number' && this.fxReverbHighShelf) {
+      this.fxReverbHighShelf.gain.setTargetAtTime(Math.max(-15, Math.min(12, params.highShelfDb)), now, 0.025);
+    }
+    if (typeof params.duckAmountPct === 'number') {
+      this.fxDuckAmountPct = Math.max(0, Math.min(100, params.duckAmountPct));
+    }
+    if (typeof params.duckAttackMs === 'number') {
+      this.fxDuckAttackMs = Math.max(5, Math.min(150, params.duckAttackMs));
+    }
+    if (typeof params.duckReleaseMs === 'number') {
+      this.fxDuckReleaseMs = Math.max(60, Math.min(1200, params.duckReleaseMs));
+    }
+    if (typeof params.posX === 'number' && this.fxReverbPanner) {
+      this.fxReverbPanner.pan.setTargetAtTime(Math.max(-1, Math.min(1, params.posX)), now, 0.02);
+    }
+    if (typeof params.stereoWidthPct === 'number' && this.fxReverbMsSideGain) {
+      const sideScale = Math.max(0, Math.min(2, params.stereoWidthPct / 100));
+      this.fxReverbMsSideGain.gain.setTargetAtTime(sideScale, now, 0.025);
+    }
+    if (typeof params.delayToReverbPct === 'number' && this.fxDelayToReverbGain) {
+      const sendGain = (Math.max(0, Math.min(100, params.delayToReverbPct)) / 100) * 0.72;
+      this.fxDelayToReverbGain.gain.setTargetAtTime(sendGain, now, 0.025);
+    }
+    if (params.shape && this.fxReverbConvolver && !this.customReverbIrActive) {
+      const shapeChanged = this.fxReverbShape !== params.shape;
+      this.fxReverbShape = params.shape;
+      const sec = Math.max(0.2, Math.min(6, params.decaySec ?? 2.2));
+      const key = `${sec.toFixed(1)}_2.4_${params.shape}`;
+      if (shapeChanged || this.fxReverbIrKey !== key) {
+        this.fxReverbIrKey = key;
+        const ir = this.createImpulseResponse(sec, 2.4, params.shape);
+        if (ir) this.fxReverbConvolver.buffer = ir;
+      }
+    }
+  }
+
+  getReverbTelemetry(count = 24): { bins: number[]; duckReductionDb: number; dryInputPct: number } {
+    const out = new Array<number>(count).fill(0);
+    if (!this.fxReverbAnalyser || !this.ctx) {
+      return { bins: out, duckReductionDb: 0, dryInputPct: 0 };
+    }
+    this.fxReverbAnalyser.getByteFrequencyData(this.fxReverbFftBuf);
+    const len = this.fxReverbFftBuf.length;
+    let total = 0;
+    for (let i = 0; i < count; i++) {
+      const start = Math.floor((i / count) * len * 0.72);
+      const end = Math.max(start + 1, Math.floor(((i + 1) / count) * len * 0.72));
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += this.fxReverbFftBuf[j];
+      const norm = sum / Math.max(1, end - start) / 255;
+      total += norm;
+      out[i] = norm;
+    }
+
+    // Measure dry FX input for real Sidechain Ducking (Reverb + Delay)
+    let dryRms = 0;
+    if (this.fxReverbInAnalyser) {
+      this.fxReverbInAnalyser.getFloatTimeDomainData(this.fxReverbInBuf);
+      let sq = 0;
+      for (let i = 0; i < this.fxReverbInBuf.length; i++) sq += this.fxReverbInBuf[i] * this.fxReverbInBuf[i];
+      dryRms = Math.sqrt(sq / this.fxReverbInBuf.length);
+    }
+    const dryPct = Math.min(100, Math.round(dryRms * 260));
+    this.fxLastDryPct = dryPct;
+
+    const now = this.ctx.currentTime;
+    let targetGain = 1.0;
+    let duckDb = 0;
+    if (this.fxDuckAmountPct > 2 && dryRms > 0.025) {
+      const strength = Math.min(1, (dryRms - 0.025) / 0.25) * (this.fxDuckAmountPct / 100);
+      targetGain = Math.max(0.16, 1 - strength * 0.84);
+      duckDb = -Math.round(Math.abs(20 * Math.log10(targetGain)) * 10) / 10;
+    }
+    const curDuckGain = this.fxReverbDuckGain ? this.fxReverbDuckGain.gain.value : 1.0;
+    const tc = targetGain < curDuckGain ? this.fxDuckAttackMs / 1000 : this.fxDuckReleaseMs / 1000;
+    if (this.fxReverbDuckGain) {
+      this.fxReverbDuckGain.gain.setTargetAtTime(targetGain, now, Math.max(0.008, tc * 0.45));
+    }
+    if (this.fxDelayDuckGain) {
+      this.fxDelayDuckGain.gain.setTargetAtTime(targetGain, now, Math.max(0.008, tc * 0.45));
+    }
+    this.fxLastDuckDb = duckDb;
+
+    // Lightweight soft Reverb Gate envelope when tail falls below gate threshold
+    if (this.fxReverbGateGain && this.fxReverbGatePct > 18) {
+      const thr = ((this.fxReverbGatePct - 18) / 82) * 0.35;
+      const avg = total / count;
+      this.fxReverbGateGain.gain.setTargetAtTime(avg < thr ? 0.08 : 1.0, now, 0.04);
+    } else if (this.fxReverbGateGain) {
+      this.fxReverbGateGain.gain.setTargetAtTime(1.0, now, 0.03);
+    }
+    return { bins: out, duckReductionDb: this.fxLastDuckDb, dryInputPct: this.fxLastDryPct };
+  }
+
+  getReverbSpectrumBins(count = 24): number[] {
+    return this.getReverbTelemetry(count).bins;
+  }
+
+  async captureRoomImpulseSweep(): Promise<{
+    name: string;
+    lengthSec: number;
+    sampleRate: number;
+    envelope: number[];
+  } | { error: string }> {
+    if (!this.ctx || !this.fxReverbConvolver) {
+      return { error: 'Chưa bật bộ máy âm thanh Web Audio.' };
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return { error: 'Trình duyệt không hỗ trợ thu micro để đo IR.' };
+    }
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+      const ctx = this.ctx;
+      const sr = ctx.sampleRate;
+      const sweepDur = 1.1;
+      const tailDur = 1.6;
+      const totalSamples = Math.floor((sweepDur + tailDur) * sr);
+
+      // Build logarithmic sine sweep (120 Hz -> 8 kHz) with smooth fades
+      const sweepBuf = ctx.createBuffer(1, Math.floor(sweepDur * sr), sr);
+      const sd = sweepBuf.getChannelData(0);
+      const f0 = 120;
+      const f1 = 8000;
+      const k = Math.log(f1 / f0);
+      for (let i = 0; i < sd.length; i++) {
+        const t = i / sr;
+        const phase = (2 * Math.PI * f0 * sweepDur) / k * (Math.exp((k * t) / sweepDur) - 1);
+        const fade = Math.min(1, i / (sr * 0.02), (sd.length - 1 - i) / (sr * 0.03));
+        sd[i] = Math.sin(phase) * fade * 0.35;
+      }
+
+      // Record mic using ScriptProcessorNode (safe across Chrome/Safari/Electron)
+      const micSrc = ctx.createMediaStreamSource(stream);
+      const recBuf = new Float32Array(totalSamples);
+      let writePos = 0;
+      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      const sink = ctx.createGain();
+      sink.gain.value = 0;
+      proc.onaudioprocess = (ev) => {
+        const inp = ev.inputBuffer.getChannelData(0);
+        const rem = totalSamples - writePos;
+        if (rem <= 0) return;
+        const n = Math.min(inp.length, rem);
+        for (let i = 0; i < n; i++) recBuf[writePos + i] = inp[i];
+        writePos += n;
+      };
+      micSrc.connect(proc);
+      proc.connect(sink);
+      sink.connect(ctx.destination);
+
+      const src = ctx.createBufferSource();
+      src.buffer = sweepBuf;
+      src.connect(ctx.destination);
+      src.start(ctx.currentTime + 0.05);
+
+      await new Promise((resolve) => setTimeout(resolve, (sweepDur + tailDur + 0.15) * 1000));
+
+      micSrc.disconnect();
+      proc.disconnect();
+      sink.disconnect();
+      stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+
+      // Fast onset-aligned room IR extraction from sweep tail energy
+      let peakIdx = 0;
+      let peakVal = 0.0001;
+      for (let i = 0; i < recBuf.length; i++) {
+        const a = Math.abs(recBuf[i]);
+        if (a > peakVal) {
+          peakVal = a;
+          peakIdx = i;
+        }
+      }
+      if (peakVal < 0.003) {
+        return { error: 'Tín hiệu micro quá nhỏ — tăng gain mic hoặc âm lượng loa rồi đo lại.' };
+      }
+
+      // Extract tail decay starting shortly after sweep peak & normalize to stereo IR
+      const irLen = Math.min(Math.floor(sr * 1.8), Math.max(Math.floor(sr * 0.35), recBuf.length - peakIdx));
+      const irBuf = ctx.createBuffer(2, irLen, sr);
+      const irL = irBuf.getChannelData(0);
+      const irR = irBuf.getChannelData(1);
+      for (let i = 0; i < irLen; i++) {
+        const idx = peakIdx + i;
+        const v = (idx < recBuf.length ? recBuf[idx] : 0) / peakVal;
+        const win = Math.min(1, i / (sr * 0.004)) * Math.exp((-i / irLen) * 2.2);
+        irL[i] = v * win;
+        irR[i] = (idx + 17 < recBuf.length ? recBuf[idx + 17] : v) / peakVal * win;
+      }
+
+      this.fxReverbConvolver.buffer = irBuf;
+      this.customReverbIrActive = true;
+
+      const bins = 48;
+      const step = Math.max(1, Math.floor(irLen / bins));
+      const env: number[] = [];
+      let maxEnv = 0.0001;
+      for (let i = 0; i < bins; i++) {
+        let sumSq = 0;
+        const s0 = i * step;
+        const s1 = Math.min(irLen, s0 + step);
+        for (let j = s0; j < s1; j++) sumSq += irL[j] * irL[j];
+        const rms = Math.sqrt(sumSq / Math.max(1, s1 - s0));
+        if (rms > maxEnv) maxEnv = rms;
+        env.push(rms);
+      }
+
+      const now = new Date();
+      const stamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      return {
+        name: `Phòng đo ${stamp}`,
+        lengthSec: Number((irLen / sr).toFixed(2)),
+        sampleRate: sr,
+        envelope: env.map((v) => Math.max(0.02, v / maxEnv)),
+      };
+    } catch {
+      stream?.getTracks().forEach((t) => t.stop());
+      return { error: 'Không thể truy cập micro — vui lòng cấp quyền thu âm.' };
+    }
   }
 
   updateChannel(
@@ -2315,10 +2809,10 @@ export class MixerAudioEngine {
         p?.hiCut !== undefined ? Math.min(100, Math.max(0, ((p.hiCut - 1500) / 16500) * 100)) : revASlot.p3,
         revASlot.engine.toLowerCase().includes('plate'),
       );
-      const revKey = `${rev.seconds.toFixed(1)}_${rev.decayExp.toFixed(1)}`;
+      const revKey = `${rev.seconds.toFixed(1)}_${rev.decayExp.toFixed(1)}_${this.fxReverbShape}`;
       if (!this.customReverbIrActive && this.fxReverbIrKey !== revKey) {
         this.fxReverbIrKey = revKey;
-        const nextIr = this.createImpulseResponse(rev.seconds, rev.decayExp);
+        const nextIr = this.createImpulseResponse(rev.seconds, rev.decayExp, this.fxReverbShape);
         if (nextIr) this.fxReverbConvolver.buffer = nextIr;
       }
       const preSec = p?.preDelay !== undefined ? Math.max(0, Math.min(0.18, p.preDelay / 1000)) : rev.preDelaySec;
@@ -2980,6 +3474,86 @@ export class MixerAudioEngine {
     };
   }
 
+  setSpeakerProtection(opts: { enabled?: boolean; ceilingDb?: number }) {
+    if (typeof opts.enabled === 'boolean') this.speakerLimitEnabled = opts.enabled;
+    if (typeof opts.ceilingDb === 'number') {
+      this.speakerLimitCeilingDb = Math.max(-12, Math.min(0, opts.ceilingDb));
+    }
+    if (this.masterWorklet && this.ctx) {
+      const now = this.ctx.currentTime;
+      const limOn = this.masterWorklet.parameters.get('limiterOn');
+      const limCeil = this.masterWorklet.parameters.get('limiterCeilingDb');
+      limOn?.setValueAtTime(this.speakerLimitEnabled ? 1 : 0, now);
+      limCeil?.setValueAtTime(this.speakerLimitCeilingDb, now);
+    }
+  }
+
+  resetLoudnessStats() {
+    this.lufsShortBuf = [];
+    this.lufsIntegratedSum = 0;
+    this.lufsIntegratedCount = 0;
+    this.masterTruePeakDb = -70;
+    this.masterTruePeakHoldDb = -70;
+    this.masterShortLufs = -70;
+    this.masterIntLufs = -70;
+    this.masterClipEvents = 0;
+  }
+
+  getMasterLoudnessTelemetry() {
+    return {
+      shortTermLufs: this.masterShortLufs,
+      integratedLufs: this.masterIntLufs,
+      truePeakDb: this.masterTruePeakDb,
+      truePeakHoldDb: this.masterTruePeakHoldDb,
+      phaseCorrelation: this.masterPhaseCorr,
+      limiterGrDb: this.masterLimiterGrDb,
+      clipEvents: this.masterClipEvents,
+      speakerLimitEnabled: this.speakerLimitEnabled,
+      speakerLimitCeilingDb: this.speakerLimitCeilingDb,
+    };
+  }
+
+  setDuganConfig(opts: {
+    enabled?: boolean;
+    strengthPct?: number;
+    maxAttenDb?: number;
+    channelIds?: number[];
+  }) {
+    if (typeof opts.enabled === 'boolean') {
+      this.duganEnabled = opts.enabled;
+      if (!opts.enabled && this.ctx) {
+        const now = this.ctx.currentTime;
+        this.duganGainMap = {};
+        this.duganChannels.forEach((cid) => {
+          const d = this.chains.get(cid);
+          if (d) {
+            d.lastDuckTarget = 1.0;
+            d.duckGain.gain.setTargetAtTime(1.0, now, 0.08);
+          }
+        });
+      }
+    }
+    if (typeof opts.strengthPct === 'number') {
+      this.duganStrengthPct = Math.max(0, Math.min(100, opts.strengthPct));
+    }
+    if (typeof opts.maxAttenDb === 'number') {
+      this.duganMaxAttenDb = Math.max(-24, Math.min(-3, opts.maxAttenDb));
+    }
+    if (Array.isArray(opts.channelIds)) {
+      this.duganChannels = Array.from(new Set(opts.channelIds.filter((id) => id >= 1 && id <= 32)));
+    }
+  }
+
+  getDuganTelemetry() {
+    return {
+      enabled: this.duganEnabled,
+      strengthPct: this.duganStrengthPct,
+      maxAttenDb: this.duganMaxAttenDb,
+      channelIds: this.duganChannels,
+      gainMap: { ...this.duganGainMap },
+    };
+  }
+
   processRealtimeDynamics(
     channels: MixerChannel[],
     nowMs: number,
@@ -3023,8 +3597,60 @@ export class MixerAudioEngine {
     leftPct = stMaster.leftPct;
     rightPct = stMaster.rightPct;
     correlation = stMaster.correlation;
+    this.masterPhaseCorr = correlation;
+
+    // 4x oversampled parabolic inter-sample True Peak estimate (dBTP)
+    let tpLin = Math.pow(10, peakDb / 20);
+    if (this.masterAnalyserL && this.masterAnalyserR) {
+      const nL = this.masterTimeL.length;
+      for (let i = 1; i < nL - 1; i += 2) {
+        const y0 = this.masterTimeL[i - 1];
+        const y1 = this.masterTimeL[i];
+        const y2 = this.masterTimeL[i + 1];
+        const denom = y0 - 2 * y1 + y2;
+        if (Math.abs(denom) > 1e-6) {
+          const u = (y0 - y2) / (2 * denom);
+          if (Math.abs(u) <= 1) {
+            const p = Math.abs(y1 - 0.25 * (y0 - y2) * u);
+            if (p > tpLin) tpLin = p;
+          }
+        }
+        const r0 = this.masterTimeR[i - 1];
+        const r1 = this.masterTimeR[i];
+        const r2 = this.masterTimeR[i + 1];
+        const denomR = r0 - 2 * r1 + r2;
+        if (Math.abs(denomR) > 1e-6) {
+          const ur = (r0 - r2) / (2 * denomR);
+          if (Math.abs(ur) <= 1) {
+            const pr = Math.abs(r1 - 0.25 * (r0 - r2) * ur);
+            if (pr > tpLin) tpLin = pr;
+          }
+        }
+      }
+    }
+    const tpDb = tpLin > 1e-5 ? Math.round(20 * Math.log10(tpLin) * 10) / 10 : -70;
+    this.masterTruePeakDb = tpDb;
+    if (tpDb > this.masterTruePeakHoldDb) this.masterTruePeakHoldDb = tpDb;
+    if (tpDb >= -0.1) this.masterClipEvents += 1;
+
+    // LUFS Short-Term (approx 3s rolling window) & Integrated (above -70 LUFS gate)
+    const meanSq = Math.pow(10, rmsDb / 10);
+    this.lufsShortBuf.push(meanSq);
+    if (this.lufsShortBuf.length > 48) this.lufsShortBuf.shift();
+    const shortMean = this.lufsShortBuf.reduce((a, b) => a + b, 0) / Math.max(1, this.lufsShortBuf.length);
+    const shortLufs = shortMean > 1e-8 ? Math.max(-70, Math.round((-0.691 + 10 * Math.log10(shortMean)) * 10) / 10) : -70;
+    this.masterShortLufs = shortLufs;
+    if (shortLufs > -70) {
+      this.lufsIntegratedSum += shortMean;
+      this.lufsIntegratedCount += 1;
+      const intMean = this.lufsIntegratedSum / this.lufsIntegratedCount;
+      this.masterIntLufs = Math.max(-70, Math.round((-0.691 + 10 * Math.log10(intMean)) * 10) / 10);
+    }
 
     let vocalEnergyActive = false;
+    const duganActiveSet = new Set(this.duganEnabled ? this.duganChannels : []);
+    const duganEnergies = new Map<number, number>();
+    let duganTotalEnergy = 0;
     for (let i = 0; i < channels.length; i++) {
       const ch = channels[i];
       if (ch.kind !== 'input') continue;
@@ -3036,11 +3662,19 @@ export class MixerAudioEngine {
         !ch.mute &&
         !isMusicDuckTargetChannel(ch) &&
         (ch.id <= 10 || ch.id === 13 || ch.inputSource === 'MIC' || /VOX|MIC|MC|LEAD|BGV/i.test(ch.name));
+      const isDuganCh = this.duganEnabled && !ch.mute && duganActiveSet.has(ch.id);
 
       let st: { peakDb: number; rmsDb: number } | null = null;
-      if (ch.gateOn || isPotentialVocal) {
+      if (ch.gateOn || isPotentialVocal || isDuganCh) {
         d.preAnalyser.getFloatTimeDomainData(d.preTimeData);
         st = computeWaveformPeakRms(d.preTimeData);
+      }
+
+      if (isDuganCh && st) {
+        const linRms = Math.max(0, Math.pow(10, st.rmsDb / 20));
+        const e = linRms * linRms;
+        duganEnergies.set(ch.id, e);
+        duganTotalEnergy += e;
       }
 
       if (isPotentialVocal && st && st.rmsDb > -42) {
@@ -3067,11 +3701,29 @@ export class MixerAudioEngine {
 
     const duckingActive = autoDuckEnabled && vocalEnergyActive;
     const duckLinear = duckingActive ? Math.pow(10, -(opts?.duckDepthDb ?? 10) / 20) : 1.0;
+    const duganNoiseFloor = 0.00018;
+    const duganMinGain = Math.pow(10, this.duganMaxAttenDb / 20);
+    const duganBlend = this.duganStrengthPct / 100;
+
     for (let i = 0; i < channels.length; i++) {
       const ch = channels[i];
       if (ch.kind !== 'input') continue;
       const d = this.chains.get(ch.id);
       if (!d) continue;
+
+      if (this.duganEnabled && duganActiveSet.has(ch.id)) {
+        const chE = duganEnergies.get(ch.id) ?? 0;
+        const rawShare = ch.mute ? duganMinGain : chE / (duganTotalEnergy + duganNoiseFloor);
+        const clampedShare = Math.max(duganMinGain, Math.min(1.0, rawShare * 1.15));
+        const target = 1.0 - duganBlend * (1.0 - clampedShare);
+        this.duganGainMap[ch.id] = target <= 0.001 ? this.duganMaxAttenDb : Math.round(20 * Math.log10(target) * 10) / 10;
+        if (Math.abs(d.lastDuckTarget - target) > 0.015) {
+          d.lastDuckTarget = target;
+          d.duckGain.gain.setTargetAtTime(target, now, target < d.duckGain.gain.value ? 0.02 : 0.075);
+        }
+        continue;
+      }
+
       const shouldDuck = duckingActive && isMusicDuckTargetChannel(ch);
       const target = shouldDuck ? duckLinear : 1.0;
       if (d.lastDuckTarget !== target) {

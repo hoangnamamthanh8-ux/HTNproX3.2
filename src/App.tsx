@@ -3938,7 +3938,12 @@ export default function App() {
             }));
             showToast('SENSE™ đã tự động cân chỉnh Dynamics');
           }}
-          onSelectFxSlot={(slot) => setFxRackState((p) => ({ ...p, activeSlot: slot }))}
+          onSelectFxSlot={(slot) => {
+            setFxRackState((p) => ({ ...p, activeSlot: slot }));
+            if (typeof slot === 'number' && slot >= 1 && slot <= 4) {
+              setSelectedChId(32 + slot);
+            }
+          }}
           onToggleFxSlotPower={(slot) => {
             if (slot >= 5 && !requireLicense('Effects')) return;
             ensureAudio();
@@ -4409,7 +4414,12 @@ export default function App() {
         muteGroups={muteGroups}
         driveRack={driveRackState}
         onSelectBankLayer={setActiveBankLayer}
-        onSelectChannel={setSelectedChId}
+        onSelectChannel={(chId) => {
+          setSelectedChId(chId);
+          if (chId >= 33 && chId <= 36) {
+            setFxRackState((p) => ({ ...p, activeSlot: (chId - 32) as FxSlotId }));
+          }
+        }}
         onToggleMute={handleToggleMute}
         onUnmuteAll={handleUnmuteAll}
         onToggleSolo={handleToggleSolo}

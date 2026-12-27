@@ -1,7 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MixerChannel } from '../types/mixer';
+import { audioEngine } from '../audio/audioEngine';
 import { CompGateTransferView } from './lcd/CompGateTransferView';
 import { MeterTickPayload } from './lcd/MetersHomeView';
+
+const SPEAKER_LIM_STORAGE_KEY = 'htnprox_speaker_lim_v1';
 
 export interface MasterDspPopupProps {
   masterChannel: MixerChannel;
@@ -14,6 +17,11 @@ export interface MasterDspPopupProps {
   onRegisterLiveTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
+const fmtDb = (v: number, digits = 1): string => {
+  if (!Number.isFinite(v) || v <= -69.5) return '-∞';
+  return v.toFixed(digits);
+};
+
 export const MasterDspPopup: React.FC<MasterDspPopupProps> = ({
   masterChannel: m,
   channels,
@@ -25,6 +33,53 @@ export const MasterDspPopup: React.FC<MasterDspPopupProps> = ({
   onRegisterLiveTick,
 }) => {
   const compGateTickRef = useRef<((info: MeterTickPayload) => void) | null>(null);
+  const [limEnabled, setLimEnabled] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem(SPEAKER_LIM_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.enabled === 'boolean') return parsed.enabled;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return true;
+  });
+  const [limCeilingDb, setLimCeilingDb] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem(SPEAKER_LIM_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.ceilingDb === 'number') {
+          return Math.max(-6, Math.min(0, parsed.ceilingDb));
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return -0.3;
+  });
+  const [telemetry, setTelemetry] = useState(() => audioEngine.getMasterLoudnessTelemetry());
+
+  useEffect(() => {
+    audioEngine.setSpeakerProtection({ enabled: limEnabled, ceilingDb: limCeilingDb });
+    try {
+      localStorage.setItem(
+        SPEAKER_LIM_STORAGE_KEY,
+        JSON.stringify({ enabled: limEnabled, ceilingDb: limCeilingDb }),
+      );
+    } catch {
+      // ignore storage errors
+    }
+    setTelemetry(audioEngine.getMasterLoudnessTelemetry());
+  }, [limEnabled, limCeilingDb]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setTelemetry(audioEngine.getMasterLoudnessTelemetry());
+    }, 100);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     onRegisterLiveTick((info) => compGateTickRef.current?.(info));
@@ -49,6 +104,18 @@ export const MasterDspPopup: React.FC<MasterDspPopupProps> = ({
     });
   };
 
+  const handleResetLoudness = () => {
+    audioEngine.resetLoudnessStats();
+    setTelemetry(audioEngine.getMasterLoudnessTelemetry());
+  };
+
+  const corr = Math.max(-1, Math.min(1, telemetry.phaseCorrelation));
+  const corrPct = ((corr + 1) / 2) * 100;
+  const corrColor = corr >= 0.2 ? 'bg-emerald-400' : corr >= -0.2 ? 'bg-amber-400' : 'bg-rose-500';
+  const grAbs = Math.max(0, Math.abs(telemetry.limiterGrDb));
+  const grPct = Math.min(100, (grAbs / 12) * 100);
+  const peakHot = telemetry.truePeakHoldDb >= limCeilingDb - 0.1;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-2 sm:p-4"
@@ -69,7 +136,7 @@ export const MasterDspPopup: React.FC<MasterDspPopupProps> = ({
                 Master DSP — EQ · COMP · GATE · LIMITER
               </div>
               <div className="text-[10px] font-mono-tech text-slate-400">
-                Chỉnh trực tiếp tổng âm thanh đầu ra hệ thống
+                Chỉnh trực tiếp tổng âm thanh đầu ra &amp; bảo vệ loa sân khấu
               </div>
             </div>
           </div>
@@ -84,6 +151,143 @@ export const MasterDspPopup: React.FC<MasterDspPopupProps> = ({
         </div>
 
         <div className="p-3 flex flex-col gap-2.5 overflow-y-auto flex-1 min-h-0">
+          {/* Master Loudness & Stage Speaker Protection Card */}
+          <div className="rounded-xl border border-amber-500/35 bg-[#0b101b] p-2.5 flex flex-col gap-2 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-extrabold text-amber-300">
+                  LOUDNESS &amp; BẢO VỆ LOA
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLimEnabled((v) => !v)}
+                  className={`px-2 py-0.5 rounded text-[9px] font-extrabold border cursor-pointer ${
+                    limEnabled
+                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                      : 'bg-rose-950/60 border-rose-500/60 text-rose-300'
+                  }`}
+                >
+                  {limEnabled ? 'LIMITER ON' : 'BYPASS'}
+                </button>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-mono-tech font-extrabold border ${
+                    telemetry.clipEvents > 0
+                      ? 'bg-rose-600/30 border-rose-400 text-rose-200'
+                      : 'bg-slate-900 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  CLIP: {telemetry.clipEvents}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleResetLoudness}
+                className="hw-btn px-2 py-0.5 rounded text-[9px] font-extrabold text-sky-300 cursor-pointer"
+              >
+                RESET
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="rounded-lg bg-slate-950/80 border border-slate-800 px-2 py-1.5">
+                <div className="text-[8.5px] font-mono-tech text-slate-400">SHORT-TERM LUFS</div>
+                <div className="text-sm font-mono-tech font-extrabold text-sky-300 tabular-nums">
+                  {fmtDb(telemetry.shortTermLufs)} <span className="text-[9px] text-slate-500">LUFS</span>
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-950/80 border border-slate-800 px-2 py-1.5">
+                <div className="text-[8.5px] font-mono-tech text-slate-400">INTEGRATED LUFS</div>
+                <div className="text-sm font-mono-tech font-extrabold text-emerald-300 tabular-nums">
+                  {fmtDb(telemetry.integratedLufs)} <span className="text-[9px] text-slate-500">LUFS</span>
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-950/80 border border-slate-800 px-2 py-1.5">
+                <div className="text-[8.5px] font-mono-tech text-slate-400">TRUE PEAK (4×)</div>
+                <div
+                  className={`text-sm font-mono-tech font-extrabold tabular-nums ${
+                    peakHot ? 'text-rose-400' : 'text-amber-300'
+                  }`}
+                >
+                  {fmtDb(telemetry.truePeakDb)} <span className="text-[9px] text-slate-500">dBTP</span>
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-950/80 border border-slate-800 px-2 py-1.5">
+                <div className="text-[8.5px] font-mono-tech text-slate-400">PEAK HOLD</div>
+                <div
+                  className={`text-sm font-mono-tech font-extrabold tabular-nums ${
+                    telemetry.truePeakHoldDb >= -0.1 ? 'text-rose-400' : 'text-slate-100'
+                  }`}
+                >
+                  {fmtDb(telemetry.truePeakHoldDb)} <span className="text-[9px] text-slate-500">dBTP</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+              {/* Ceiling Slider */}
+              <div className="rounded-lg bg-slate-950/70 border border-slate-800 px-2 py-1.5 flex flex-col gap-1">
+                <div className="flex items-center justify-between text-[9px] font-mono-tech">
+                  <span className="font-bold text-amber-300">CEILING</span>
+                  <span className="font-extrabold text-white tabular-nums">
+                    {limCeilingDb.toFixed(1)} dBTP
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-6}
+                  max={0}
+                  step={0.1}
+                  value={limCeilingDb}
+                  disabled={!limEnabled}
+                  onChange={(e) => setLimCeilingDb(Number(e.target.value))}
+                  className="w-full h-1.5 cursor-pointer accent-amber-400 disabled:opacity-40"
+                />
+              </div>
+
+              {/* Limiter GR Meter */}
+              <div className="rounded-lg bg-slate-950/70 border border-slate-800 px-2 py-1.5 flex flex-col gap-1">
+                <div className="flex items-center justify-between text-[9px] font-mono-tech">
+                  <span className="font-bold text-rose-300">LIMITER GR</span>
+                  <span className="font-extrabold text-white tabular-nums">
+                    -{grAbs.toFixed(1)} dB
+                  </span>
+                </div>
+                <div className="w-full h-2 rounded bg-slate-900 overflow-hidden border border-slate-800">
+                  <div
+                    className="h-full bg-gradient-to-r from-amber-400 to-rose-500 transition-[width] duration-75"
+                    style={{ width: `${grPct}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* Phase Correlation Meter */}
+              <div className="rounded-lg bg-slate-950/70 border border-slate-800 px-2 py-1.5 flex flex-col gap-1">
+                <div className="flex items-center justify-between text-[9px] font-mono-tech">
+                  <span className="font-bold text-cyan-300">PHASE CORR</span>
+                  <span
+                    className={`font-extrabold tabular-nums ${
+                      corr >= 0.2 ? 'text-emerald-300' : corr >= -0.2 ? 'text-amber-300' : 'text-rose-400'
+                    }`}
+                  >
+                    {corr >= 0 ? `+${corr.toFixed(2)}` : corr.toFixed(2)}
+                  </span>
+                </div>
+                <div className="relative w-full h-2 rounded bg-slate-900 overflow-hidden border border-slate-800">
+                  <div className="absolute left-1/2 top-0 bottom-0 w-px bg-slate-600" />
+                  <div
+                    className={`absolute top-0 bottom-0 w-2 -ml-1 rounded-sm transition-[left] duration-75 ${corrColor}`}
+                    style={{ left: `${corrPct}%` }}
+                  />
+                </div>
+                <div className="flex justify-between text-[7.5px] font-mono-tech text-slate-500 leading-none">
+                  <span>-1</span>
+                  <span>0</span>
+                  <span>+1</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* Master 4-Band EQ Card */}
           <div className="rounded-xl border border-sky-500/35 bg-[#0a1120] p-2.5 flex flex-col gap-2 shrink-0">
             <div className="flex flex-wrap items-center justify-between gap-2">

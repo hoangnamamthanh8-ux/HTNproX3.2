@@ -138,42 +138,61 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
         return;
       }
       const effectiveSig = isMuted ? 0.04 : Math.max(0.08, Math.min(1, sigNorm));
-      const bucket = Math.round(effectiveSig * 20); // 5% steps to skip redundant style writes
+      const nowPulse = !isMuted && effectiveSig > 0.14 ? 0.5 + 0.5 * Math.sin(performance.now() / (effectiveSig > 0.55 ? 65 : 130)) : 0;
+      const flashedSig = Math.min(1, effectiveSig * (0.82 + nowPulse * 0.42));
+      const bucket = Math.round(flashedSig * 20);
       if (lastIntensity.get(key) === bucket) return;
       lastIntensity.set(key, bucket);
 
-      const glowPx = Math.round(4 + effectiveSig * 14);
-      const scale = (0.94 + effectiveSig * 0.16).toFixed(2);
-      const alpha = (0.38 + effectiveSig * 0.62).toFixed(2);
+      const glowPx = Math.round(5 + flashedSig * 18);
+      const scale = (0.95 + flashedSig * 0.24).toFixed(2);
+      const alpha = (0.45 + flashedSig * 0.55).toFixed(2);
+      const isHotFlash = !isMuted && flashedSig > 0.58;
 
       el.style.opacity = isMuted ? '0.45' : '1';
       el.style.transform = `scale(${scale})`;
 
+      const parentBtn = el.parentElement as HTMLElement | null;
       if (colorKind === 'fx') {
-        const core = effectiveSig > 0.55 ? '#fff7ed' : '#fed7aa';
-        el.style.background = `radial-gradient(circle at 38% 35%, ${core} 0%, #fb923c 40%, #c2410c 100%)`;
-        el.style.borderColor = '#fdba74';
-        el.style.boxShadow = `0 0 ${glowPx}px rgba(249,115,22,${alpha}), inset 0 0 3px rgba(255,237,213,0.75)`;
+        const core = isHotFlash ? '#ffffff' : flashedSig > 0.42 ? '#fff7ed' : '#fed7aa';
+        el.style.background = `radial-gradient(circle at 38% 35%, ${core} 0%, #fb923c 42%, #c2410c 100%)`;
+        el.style.borderColor = isHotFlash ? '#ffffff' : '#fdba74';
+        el.style.boxShadow = `0 0 ${glowPx}px rgba(249,115,22,${alpha}), inset 0 0 4px rgba(255,237,213,0.9)`;
+        if (parentBtn && parentBtn.tagName === 'BUTTON') {
+          parentBtn.style.boxShadow = isHotFlash ? `inset 0 0 10px rgba(249,115,22,0.45)` : '';
+        }
       } else if (colorKind === 'aux') {
-        const core = effectiveSig > 0.55 ? '#f0fdf4' : '#86efac';
+        const core = isHotFlash ? '#ffffff' : flashedSig > 0.42 ? '#f0fdf4' : '#86efac';
         el.style.background = `radial-gradient(circle at 38% 35%, ${core} 0%, #22c55e 42%, #15803d 100%)`;
-        el.style.borderColor = '#4ade80';
-        el.style.boxShadow = `0 0 ${glowPx}px rgba(34,197,94,${alpha}), inset 0 0 3px rgba(220,252,231,0.7)`;
+        el.style.borderColor = isHotFlash ? '#ffffff' : '#4ade80';
+        el.style.boxShadow = `0 0 ${glowPx}px rgba(34,197,94,${alpha}), inset 0 0 4px rgba(220,252,231,0.9)`;
+        if (parentBtn && parentBtn.tagName === 'BUTTON') {
+          parentBtn.style.boxShadow = isHotFlash ? `inset 0 0 10px rgba(34,197,94,0.45)` : '';
+        }
       } else if (colorKind === 'auxPost') {
-        const core = effectiveSig > 0.55 ? '#fef3c7' : '#fdba74';
+        const core = isHotFlash ? '#ffffff' : flashedSig > 0.42 ? '#fef3c7' : '#fdba74';
         el.style.background = `radial-gradient(circle at 38% 35%, ${core} 0%, #f59e0b 45%, #b45309 100%)`;
-        el.style.borderColor = '#fbbf24';
-        el.style.boxShadow = `0 0 ${glowPx}px rgba(245,158,11,${alpha}), inset 0 0 3px rgba(254,243,199,0.7)`;
+        el.style.borderColor = isHotFlash ? '#ffffff' : '#fbbf24';
+        el.style.boxShadow = `0 0 ${glowPx}px rgba(245,158,11,${alpha}), inset 0 0 4px rgba(254,243,199,0.9)`;
+        if (parentBtn && parentBtn.tagName === 'BUTTON') {
+          parentBtn.style.boxShadow = isHotFlash ? `inset 0 0 10px rgba(245,158,11,0.45)` : '';
+        }
       } else if (colorKind === 'mon') {
-        const core = effectiveSig > 0.5 ? '#faf5ff' : '#d8b4fe';
+        const core = isHotFlash ? '#ffffff' : flashedSig > 0.42 ? '#faf5ff' : '#d8b4fe';
         el.style.background = `radial-gradient(circle at 38% 35%, ${core} 0%, #a855f7 45%, #6b21a8 100%)`;
-        el.style.borderColor = '#c084fc';
-        el.style.boxShadow = `0 0 ${glowPx}px rgba(168,85,247,${alpha}), inset 0 0 3px rgba(243,232,255,0.8)`;
+        el.style.borderColor = isHotFlash ? '#ffffff' : '#c084fc';
+        el.style.boxShadow = `0 0 ${glowPx}px rgba(168,85,247,${alpha}), inset 0 0 4px rgba(243,232,255,0.9)`;
+        if (parentBtn && parentBtn.tagName === 'BUTTON') {
+          parentBtn.style.boxShadow = isHotFlash ? `inset 0 0 10px rgba(168,85,247,0.45)` : '';
+        }
       } else {
-        const core = effectiveSig > 0.5 ? '#f0f9ff' : '#bae6fd';
+        const core = isHotFlash ? '#ffffff' : flashedSig > 0.42 ? '#f0f9ff' : '#bae6fd';
         el.style.background = `radial-gradient(circle at 38% 35%, ${core} 0%, #38bdf8 42%, #0369a1 100%)`;
-        el.style.borderColor = '#7dd3fc';
-        el.style.boxShadow = `0 0 ${glowPx}px rgba(56,189,248,${alpha}), inset 0 0 4px rgba(224,242,254,0.85)`;
+        el.style.borderColor = isHotFlash ? '#ffffff' : '#7dd3fc';
+        el.style.boxShadow = `0 0 ${glowPx}px rgba(56,189,248,${alpha}), inset 0 0 5px rgba(224,242,254,0.95)`;
+        if (parentBtn && parentBtn.tagName === 'BUTTON') {
+          parentBtn.style.boxShadow = isHotFlash ? `inset 0 0 10px rgba(56,189,248,0.5)` : '';
+        }
       }
     };
 

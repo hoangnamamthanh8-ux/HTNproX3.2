@@ -114,10 +114,101 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
   // Room Mic FX (Reverb + Echo) & EQ Capture Analyzer state
   const availableModes = fxModes && fxModes.length === 9 ? fxModes : AUTO_FX_9_MODES;
   const [captureChId, setCaptureChId] = useState<number>(ch.kind === 'input' ? ch.id : 1);
-  const [targetModeId, setTargetModeId] = useState<1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9>(1);
+  const targetModeId: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 = 1;
   const [saveEqChId, setSaveEqChId] = useState<number>(ch.kind === 'input' ? ch.id : 1);
   const [captureDurationSec, setCaptureDurationSec] = useState<3 | 5 | 8>(5);
   const [autoApplyCapture, setAutoApplyCapture] = useState<boolean>(true);
+
+  // Dugan-style Gain Sharing Auto-Mix state (persisted in localStorage)
+  const [duganOpen, setDuganOpen] = useState<boolean>(false);
+  const [duganEnabled, setDuganEnabled] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem('htnprox_dugan_automix_v1');
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (typeof p.enabled === 'boolean') return p.enabled;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return false;
+  });
+  const [duganStrengthPct, setDuganStrengthPct] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('htnprox_dugan_automix_v1');
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (typeof p.strengthPct === 'number') return Math.max(0, Math.min(100, p.strengthPct));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 85;
+  });
+  const [duganMaxAttenDb, setDuganMaxAttenDb] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('htnprox_dugan_automix_v1');
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (typeof p.maxAttenDb === 'number') return Math.max(-24, Math.min(-3, p.maxAttenDb));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return -12;
+  });
+  const [duganChannelIds, setDuganChannelIds] = useState<number[]>(() => {
+    try {
+      const raw = localStorage.getItem('htnprox_dugan_automix_v1');
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (Array.isArray(p.channelIds)) {
+          return p.channelIds.filter((n: unknown) => typeof n === 'number' && n >= 1 && n <= 12);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [1, 2, 3, 4, 5, 6, 7, 8];
+  });
+  const [duganGainMap, setDuganGainMap] = useState<Record<number, number>>({});
+
+  useEffect(() => {
+    audioEngine.setDuganConfig({
+      enabled: duganEnabled,
+      strengthPct: duganStrengthPct,
+      maxAttenDb: duganMaxAttenDb,
+      channelIds: duganChannelIds,
+    });
+    try {
+      localStorage.setItem(
+        'htnprox_dugan_automix_v1',
+        JSON.stringify({
+          enabled: duganEnabled,
+          strengthPct: duganStrengthPct,
+          maxAttenDb: duganMaxAttenDb,
+          channelIds: duganChannelIds,
+        }),
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [duganEnabled, duganStrengthPct, duganMaxAttenDb, duganChannelIds]);
+
+  useEffect(() => {
+    if (!duganEnabled && !duganOpen) return;
+    const id = window.setInterval(() => {
+      const t = audioEngine.getDuganTelemetry();
+      setDuganGainMap(t.gainMap);
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [duganEnabled, duganOpen]);
+
+  const toggleDuganChannel = (chId: number) => {
+    setDuganChannelIds((prev) =>
+      prev.includes(chId) ? prev.filter((x) => x !== chId) : [...prev, chId].sort((a, b) => a - b),
+    );
+  };
   const [isCapturingRoom, setIsCapturingRoom] = useState<boolean>(false);
   const [captureElapsedSec, setCaptureElapsedSec] = useState<number>(0);
   const [captureLiveDb, setCaptureLiveDb] = useState<number>(-96);
@@ -949,25 +1040,6 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
               </span>
 
               <label className="flex items-center gap-1 text-[7px] text-slate-300">
-                <span className="font-bold text-orange-300">Nạp FX:</span>
-                <select
-                  aria-label="Chọn 1 trong 9 Mode Effects đích"
-                  value={targetModeId}
-                  onChange={(e) =>
-                    setTargetModeId(Number(e.target.value) as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9)
-                  }
-                  className="bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-[7px] font-mono-tech font-bold text-orange-300 max-w-[140px]"
-                >
-                  {availableModes.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      M{m.id}: {m.name}
-                      {m.roomCaptured ? ' ★' : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex items-center gap-1 text-[7px] text-slate-300">
                 <span className="font-bold text-emerald-300">Lưu EQ:</span>
                 <select
                   aria-label="Chọn kênh lưu thông số EQ"
@@ -1094,7 +1166,7 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
                       onClick={() => applyAnalyzedRoomResult(roomResult)}
                       className="hw-btn px-1.5 py-0.5 rounded text-[6.8px] font-extrabold active-blue"
                     >
-                      Áp dụng → M{targetModeId} &amp; EQ CH{String(saveEqChId).padStart(2, '0')}
+                      Áp dụng → FX &amp; EQ CH{String(saveEqChId).padStart(2, '0')}
                     </button>
                     {onOpenEffects && (
                       <button
@@ -1420,6 +1492,117 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
             );
           })}
         </div>
+      </div>
+
+      {/* Dugan-Style Auto-Mix (Gain Sharing for Multiple Mics) */}
+      <div className="bg-[#121720] border border-cyan-500/35 rounded p-1.5 flex flex-col gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[7.5px]">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="px-1.5 py-0.5 rounded bg-cyan-600 text-black font-extrabold tracking-wide">
+              DUGAN AUTO-MIX
+            </span>
+            <button
+              type="button"
+              onClick={() => setDuganEnabled((v) => !v)}
+              aria-pressed={duganEnabled}
+              className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold cursor-pointer ${
+                duganEnabled ? 'active-green' : 'text-slate-300'
+              }`}
+            >
+              {duganEnabled ? 'AUTO-MIX ON' : 'OFF'}
+            </button>
+            <span className="text-slate-300 font-mono-tech text-[7px] truncate">
+              {duganChannelIds.length} Micro · Ưu tiên {duganStrengthPct}% · Hạ nền {duganMaxAttenDb} dB
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDuganOpen((v) => !v)}
+            className="hw-btn px-2 py-0.5 rounded text-[7px] font-extrabold text-cyan-300 cursor-pointer"
+          >
+            {duganOpen ? 'Thu gọn ▴' : 'Cấu hình & Đồng hồ ▾'}
+          </button>
+        </div>
+
+        {duganOpen && (
+          <div className="flex flex-col gap-1.5 pt-1 border-t border-slate-800">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="rounded bg-black/40 border border-slate-800 px-2 py-1 flex flex-col gap-0.5">
+                <div className="flex justify-between text-[7px] font-mono-tech">
+                  <span className="text-cyan-300 font-bold">ĐỘ ƯU TIÊN (STRENGTH)</span>
+                  <span className="text-white font-extrabold tabular-nums">{duganStrengthPct}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={duganStrengthPct}
+                  onChange={(e) => setDuganStrengthPct(Number(e.target.value))}
+                  className="w-full h-1.5 cursor-pointer accent-cyan-400"
+                />
+              </div>
+              <div className="rounded bg-black/40 border border-slate-800 px-2 py-1 flex flex-col gap-0.5">
+                <div className="flex justify-between text-[7px] font-mono-tech">
+                  <span className="text-amber-300 font-bold">MỨC HẠ NỀN TỐI ĐA</span>
+                  <span className="text-white font-extrabold tabular-nums">{duganMaxAttenDb} dB</span>
+                </div>
+                <input
+                  type="range"
+                  min={-24}
+                  max={-3}
+                  step={1}
+                  value={duganMaxAttenDb}
+                  onChange={(e) => setDuganMaxAttenDb(Number(e.target.value))}
+                  className="w-full h-1.5 cursor-pointer accent-amber-400"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-6 sm:grid-cols-12 gap-1">
+              {Array.from({ length: 12 }, (_, idx) => {
+                const chId = idx + 1;
+                const active = duganChannelIds.includes(chId);
+                const chObj = channels.find((c) => c.id === chId);
+                const gainVal = active ? (duganGainMap[chId] ?? 1) : 1;
+                const dbAtten = gainVal > 0.001 ? Math.min(0, 20 * Math.log10(gainVal)) : -24;
+                const barPct = Math.max(0, Math.min(100, (Math.abs(dbAtten) / 24) * 100));
+                return (
+                  <button
+                    key={chId}
+                    type="button"
+                    onClick={() => toggleDuganChannel(chId)}
+                    title={`${chObj?.name ?? `CH${chId}`} — nhấn để thêm/bỏ khỏi nhóm Dugan`}
+                    className={`rounded border px-1 py-1 flex flex-col items-center gap-0.5 cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-cyan-950/50 border-cyan-500/70 text-cyan-100'
+                        : 'bg-[#0b0e14] border-slate-800 text-slate-500 opacity-60 hover:opacity-90'
+                    }`}
+                  >
+                    <span className="text-[6.5px] font-mono-tech font-extrabold">
+                      CH{String(chId).padStart(2, '0')}
+                    </span>
+                    <div className="w-full h-4 rounded-sm bg-black/70 border border-slate-800 flex items-end overflow-hidden">
+                      <div
+                        className={`w-full transition-[height] duration-75 ${
+                          active && duganEnabled
+                            ? dbAtten < -6
+                              ? 'bg-amber-400'
+                              : 'bg-emerald-400'
+                            : 'bg-slate-700'
+                        }`}
+                        style={{ height: `${active && duganEnabled ? Math.max(10, 100 - barPct) : 0}%` }}
+                      />
+                    </div>
+                    <span className="text-[6px] font-mono-tech tabular-nums leading-none">
+                      {active && duganEnabled ? `${dbAtten.toFixed(0)}dB` : active ? 'WAIT' : 'OFF'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

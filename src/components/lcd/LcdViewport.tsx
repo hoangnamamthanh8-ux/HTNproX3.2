@@ -954,6 +954,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onUpdateChannelSend={props.onUpdateChannelSend}
             onToggleFxReturnMute={props.onToggleFxReturnMute}
             onChangeFxReturnFader={props.onChangeFxReturnFader}
+            onRenameFxFader={(fxChId, name) => props.onUpdateChannel(fxChId, { name })}
             onSelectVocalPreset={props.onSelectVocalPreset}
             onToggleVocalStage={props.onToggleVocalStage}
             onApplyVocalChain={props.onApplyVocalChain}
@@ -1015,6 +1016,8 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             usbAudioActive={usbAudioActive}
             muteGroups={props.muteGroups}
             matrixMr32={props.matrixMr32}
+            outputDevices={props.outputDevices}
+            multiOutputRoutes={props.multiOutputRoutes}
             onToggleMuteGroup={props.onToggleMuteGroup}
             onAllMuteToggle={props.onAllMuteToggle}
             onClearSolo={props.onClearSolo}
@@ -1025,6 +1028,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
               props.onSelectFxSlot(slotId);
               onSelectLcdPage('EFFECTS');
             }}
+            onOpenConnect={() => onSelectLcdPage('CONNECT')}
             registerTick={props.registerTick}
           />
         )}

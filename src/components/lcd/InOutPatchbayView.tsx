@@ -11,6 +11,8 @@ import {
   MatrixMr32State,
   MatrixOutputBus,
   MixerChannel,
+  MultiOutputRoute,
+  ScannedOutputDevice,
 } from '../../types/mixer';
 import { audioEngine } from '../../audio/audioEngine';
 import {
@@ -31,6 +33,8 @@ interface InOutPatchbayViewProps {
   usbAudioActive?: boolean;
   muteGroups: boolean[];
   matrixMr32?: MatrixMr32State;
+  outputDevices?: ScannedOutputDevice[];
+  multiOutputRoutes?: MultiOutputRoute[];
   onToggleMuteGroup: (idx: number) => void;
   onAllMuteToggle: () => void;
   onClearSolo: () => void;
@@ -41,6 +45,7 @@ interface InOutPatchbayViewProps {
     updater: (bus: MatrixOutputBus) => Partial<MatrixOutputBus>,
   ) => void;
   onOpenEffectsSlot?: (slotId: 1 | 2 | 3 | 4) => void;
+  onOpenConnect?: () => void;
   registerTick?: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
@@ -194,6 +199,8 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
   usbAudioActive = false,
   muteGroups,
   matrixMr32,
+  outputDevices,
+  multiOutputRoutes,
   onToggleMuteGroup,
   onAllMuteToggle,
   onClearSolo,
@@ -201,6 +208,7 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
   onUpdateChannel,
   onUpdateMatrixBus,
   onOpenEffectsSlot,
+  onOpenConnect,
   registerTick,
 }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -1054,8 +1062,11 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
         channels={channels}
         selectedChId={selectedChId}
         matrixMr32={matrixMr32}
+        outputDevices={outputDevices}
+        multiOutputRoutes={multiOutputRoutes}
         onSelectChannel={onSelectChannel}
         onOpenEffectsSlot={onOpenEffectsSlot}
+        onOpenConnect={onOpenConnect}
         onSwitchToClassicPatchbay={() => setShowLinkFlow(false)}
         onRegisterLiveTick={(cb) => {
           signalFlowTickRef.current = cb;

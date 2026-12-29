@@ -46,6 +46,7 @@ interface InOutPatchbayViewProps {
   ) => void;
   onOpenEffectsSlot?: (slotId: 1 | 2 | 3 | 4) => void;
   onOpenConnect?: () => void;
+  onNavigatePage?: (page: 'HOME' | 'AUTOFBE' | 'EFFECTS' | 'MATRIX' | 'CONNECT' | 'SETUP') => void;
   registerTick?: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
@@ -209,6 +210,7 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
   onUpdateMatrixBus,
   onOpenEffectsSlot,
   onOpenConnect,
+  onNavigatePage,
   registerTick,
 }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -1067,6 +1069,7 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
         onSelectChannel={onSelectChannel}
         onOpenEffectsSlot={onOpenEffectsSlot}
         onOpenConnect={onOpenConnect}
+        onNavigatePage={onNavigatePage}
         onSwitchToClassicPatchbay={() => setShowLinkFlow(false)}
         onRegisterLiveTick={(cb) => {
           signalFlowTickRef.current = cb;

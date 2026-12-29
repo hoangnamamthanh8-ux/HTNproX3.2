@@ -62,6 +62,7 @@ export interface ChannelDspChain {
   eqHigh: BiquadFilterNode;
   eq15Filters: BiquadFilterNode[];
   fbeNotches: BiquadFilterNode[];
+  dynEq: BiquadFilterNode;
   deEsser: BiquadFilterNode;
   xtecLowBoost: BiquadFilterNode;
   xtecLowAtt: BiquadFilterNode;
@@ -142,6 +143,7 @@ export class MixerAudioEngine {
   private duganMaxAttenDb = -12;
   private duganChannels: number[] = [1, 2, 3, 4, 5, 6, 7, 8];
   private duganGainMap: Record<number, number> = {};
+  private channelDynTelemetry = new Map<number, { dynEqGrDb: number; deEsserGrDb: number }>();
   masterAnalyser: AnalyserNode | null = null;
   masterSplitter: ChannelSplitterNode | null = null;
   masterAnalyserL: AnalyserNode | null = null;
@@ -671,6 +673,7 @@ export class MixerAudioEngine {
           };
           this.masterWorklet = node;
           this.masterWorkletActive = true;
+          this.hydratePersistedConsoleDsp();
         })
         .catch(() => {
           URL.revokeObjectURL(workletUrl);
@@ -973,6 +976,12 @@ export class MixerAudioEngine {
           return nf;
         });
 
+        const dynEq = ctx.createBiquadFilter();
+        dynEq.type = 'peaking';
+        dynEq.frequency.value = 2800;
+        dynEq.Q.value = 2.2;
+        dynEq.gain.value = 0;
+
         const deEsser = ctx.createBiquadFilter();
         deEsser.type = 'peaking';
         deEsser.frequency.value = 6500;
@@ -1033,7 +1042,8 @@ export class MixerAudioEngine {
           tail.connect(nf);
           tail = nf;
         });
-        tail.connect(deEsser);
+        tail.connect(dynEq);
+        dynEq.connect(deEsser);
         deEsser.connect(xtecLowBoost);
         xtecLowBoost.connect(xtecLowAtt);
         xtecLowAtt.connect(xtecHigh);
@@ -1076,6 +1086,7 @@ export class MixerAudioEngine {
           eqHigh,
           eq15Filters,
           fbeNotches,
+          dynEq,
           deEsser,
           xtecLowBoost,
           xtecLowAtt,
@@ -1744,9 +1755,17 @@ export class MixerAudioEngine {
 
     const cleanOn = opts.licenseActivated && hd.stages?.cleaner;
     const totalDeEssCut = (cleanOn ? Math.min(12, (hd.deEss || 0) * 1.7) : 0) + insDeEssCut;
-    d.deEsser.frequency.setTargetAtTime(insDeEssCut > 0 ? insDeEssFreq : 6500, now, 0.02);
-    d.deEsser.Q.setTargetAtTime(Math.max(0.4, Math.min(4.0, insDeEssQ)), now, 0.02);
-    d.deEsser.gain.setTargetAtTime(totalDeEssCut > 0 ? -Math.min(16, totalDeEssCut) : 0, now, 0.02);
+    if (!ch.deEsserOn) {
+      d.deEsser.frequency.setTargetAtTime(insDeEssCut > 0 ? insDeEssFreq : 6500, now, 0.02);
+      d.deEsser.Q.setTargetAtTime(Math.max(0.4, Math.min(4.0, insDeEssQ)), now, 0.02);
+      d.deEsser.gain.setTargetAtTime(totalDeEssCut > 0 ? -Math.min(16, totalDeEssCut) : 0, now, 0.02);
+    }
+    if (!ch.dynEqOn) {
+      d.dynEq.gain.setTargetAtTime(0, now, 0.03);
+    } else {
+      d.dynEq.frequency.setTargetAtTime(Math.max(120, Math.min(12000, ch.dynEqFreq ?? 2800)), now, 0.02);
+      d.dynEq.Q.setTargetAtTime(Math.max(0.5, Math.min(8, ch.dynEqQ ?? 2.2)), now, 0.02);
+    }
 
     const xSide = ch.id === 5 ? opts.xtec.B : opts.xtec.A;
     const xtecMixGain = opts.xtec.transformer ? 1.5 : 1.15;
@@ -3554,6 +3573,216 @@ export class MixerAudioEngine {
     };
   }
 
+  hydratePersistedConsoleDsp() {
+    try {
+      const limRaw = localStorage.getItem('htnprox_speaker_lim_v1');
+      if (limRaw) {
+        const p = JSON.parse(limRaw);
+        this.setSpeakerProtection({
+          enabled: typeof p.enabled === 'boolean' ? p.enabled : undefined,
+          ceilingDb: typeof p.ceilingDb === 'number' ? p.ceilingDb : undefined,
+        });
+      }
+      const duganRaw = localStorage.getItem('htnprox_dugan_automix_v1');
+      if (duganRaw) {
+        const p = JSON.parse(duganRaw);
+        this.setDuganConfig({
+          enabled: typeof p.enabled === 'boolean' ? p.enabled : undefined,
+          strengthPct: typeof p.strengthPct === 'number' ? p.strengthPct : undefined,
+          maxAttenDb: typeof p.maxAttenDb === 'number' ? p.maxAttenDb : undefined,
+          channelIds: Array.isArray(p.channelIds) ? p.channelIds : undefined,
+        });
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  getChannelDynTelemetry(chId: number): { dynEqGrDb: number; deEsserGrDb: number } {
+    return this.channelDynTelemetry.get(chId) ?? { dynEqGrDb: 0, deEsserGrDb: 0 };
+  }
+
+  async measureSpeakerAlignment(opts: {
+    crossFreqHz: number;
+    chId?: number;
+    useMic?: boolean;
+  }): Promise<{
+    ok: boolean;
+    message: string;
+    delayMs: number;
+    distanceM: number;
+    phaseOffsetDeg: number;
+    coherencePct: number;
+    invertPolarity: boolean;
+    impulseTrace: number[];
+  }> {
+    if (!this.ctx || !this.isAudioRunning) {
+      return {
+        ok: false,
+        message: 'Hãy bật nguồn âm thanh (START AUDIO) trước khi đo xung.',
+        delayMs: 0,
+        distanceM: 0,
+        phaseOffsetDeg: 0,
+        coherencePct: 0,
+        invertPolarity: false,
+        impulseTrace: [],
+      };
+    }
+
+    const ctx = this.ctx;
+    const sr = ctx.sampleRate;
+    const chirpLen = Math.floor(sr * 0.06);
+    const refBuf = ctx.createBuffer(1, chirpLen, sr);
+    const refData = refBuf.getChannelData(0);
+    const f0 = 120;
+    const f1 = Math.min(4800, sr * 0.25);
+    for (let i = 0; i < chirpLen; i++) {
+      const t = i / sr;
+      const win = Math.sin((Math.PI * i) / chirpLen);
+      const phase = 2 * Math.PI * (f0 * t + ((f1 - f0) / (2 * 0.06)) * t * t);
+      refData[i] = Math.sin(phase) * win * 0.14;
+    }
+
+    let micStream: MediaStream | null = null;
+    let micAnalyser: AnalyserNode | null = null;
+    let micSource: MediaStreamAudioSourceNode | null = null;
+
+    try {
+      let targetAnalyser: AnalyserNode | null = null;
+      if (opts.useMic && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        });
+        micSource = ctx.createMediaStreamSource(micStream);
+        micAnalyser = ctx.createAnalyser();
+        micAnalyser.fftSize = 2048;
+        micSource.connect(micAnalyser);
+        targetAnalyser = micAnalyser;
+      } else if (opts.chId && this.chains.has(opts.chId)) {
+        targetAnalyser = this.chains.get(opts.chId)!.preAnalyser;
+      } else {
+        targetAnalyser = this.masterAnalyser;
+      }
+
+      if (!targetAnalyser) {
+        return {
+          ok: false,
+          message: 'Không tìm thấy ngõ thu tín hiệu để đo pha.',
+          delayMs: 0,
+          distanceM: 0,
+          phaseOffsetDeg: 0,
+          coherencePct: 0,
+          invertPolarity: false,
+          impulseTrace: [],
+        };
+      }
+
+      const captureChunks: Float32Array[] = [];
+      const captureLen = 1024;
+      const src = ctx.createBufferSource();
+      src.buffer = refBuf;
+      src.connect(ctx.destination);
+      src.start();
+
+      // Sample ~120ms window in small slices
+      for (let k = 0; k < 6; k++) {
+        await new Promise((r) => window.setTimeout(r, 20));
+        const buf = new Float32Array(captureLen);
+        targetAnalyser.getFloatTimeDomainData(buf);
+        captureChunks.push(buf);
+      }
+
+      // Flatten captured samples
+      const cap = new Float32Array(captureChunks.length * captureLen);
+      captureChunks.forEach((c, idx) => cap.set(c, idx * captureLen));
+
+      // Compute signal energy check
+      let capEnergy = 0;
+      for (let i = 0; i < cap.length; i++) capEnergy += cap[i] * cap[i];
+      if (capEnergy < 1e-6) {
+        return {
+          ok: false,
+          message: 'Chưa thu được tín hiệu phản hồi. Hãy kiểm tra micro đo hoặc kênh đầu vào.',
+          delayMs: 0,
+          distanceM: 0,
+          phaseOffsetDeg: 0,
+          coherencePct: 0,
+          invertPolarity: false,
+          impulseTrace: [],
+        };
+      }
+
+      // Downsample cross-correlation (step 4) for fast accurate lag detection (0..45 ms)
+      const step = 4;
+      const maxLagSamples = Math.min(Math.floor(sr * 0.045), cap.length - chirpLen);
+      let refE = 0;
+      for (let j = 0; j < chirpLen; j += step) refE += refData[j] * refData[j];
+
+      let bestLag = 0;
+      let bestSigned = 0;
+      let bestAbs = 0;
+      const traceBins = 64;
+      const impulseTrace = new Array<number>(traceBins).fill(0);
+
+      for (let lag = 0; lag < maxLagSamples; lag += step) {
+        let dot = 0;
+        let segE = 0;
+        for (let j = 0; j < chirpLen; j += step) {
+          const s = cap[lag + j] ?? 0;
+          dot += refData[j] * s;
+          segE += s * s;
+        }
+        const denom = Math.sqrt(Math.max(1e-12, refE * segE));
+        const corr = dot / denom;
+        const absCorr = Math.abs(corr);
+        const bin = Math.min(traceBins - 1, Math.floor((lag / Math.max(1, maxLagSamples)) * traceBins));
+        if (absCorr > impulseTrace[bin]) impulseTrace[bin] = Math.min(1, absCorr);
+        if (absCorr > bestAbs) {
+          bestAbs = absCorr;
+          bestSigned = corr;
+          bestLag = lag;
+        }
+      }
+
+      const delayMs = Math.round(((bestLag / sr) * 1000) * 10) / 10;
+      const distanceM = Math.round(delayMs * 0.343 * 100) / 100;
+      const rawPhase = ((delayMs / 1000) * opts.crossFreqHz * 360 + (bestSigned < 0 ? 180 : 0)) % 360;
+      const phaseOffsetDeg = Math.round(rawPhase > 180 ? rawPhase - 360 : rawPhase);
+      const coherencePct = Math.round(Math.min(100, bestAbs * 140));
+      const invertPolarity = Math.abs(phaseOffsetDeg) > 90;
+
+      return {
+        ok: true,
+        message: `Đo xong: lệch ${delayMs.toFixed(1)} ms (${distanceM.toFixed(2)} m) · Coherence ${coherencePct}%`,
+        delayMs,
+        distanceM,
+        phaseOffsetDeg,
+        coherencePct,
+        invertPolarity,
+        impulseTrace,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? `Không thể mở micro đo: ${err.message}` : 'Lỗi đo xung âm học.',
+        delayMs: 0,
+        distanceM: 0,
+        phaseOffsetDeg: 0,
+        coherencePct: 0,
+        invertPolarity: false,
+        impulseTrace: [],
+      };
+    } finally {
+      try {
+        micSource?.disconnect();
+        micAnalyser?.disconnect();
+        micStream?.getTracks().forEach((t) => t.stop());
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+  }
+
   processRealtimeDynamics(
     channels: MixerChannel[],
     nowMs: number,
@@ -3668,6 +3897,44 @@ export class MixerAudioEngine {
       if (ch.gateOn || isPotentialVocal || isDuganCh) {
         d.preAnalyser.getFloatTimeDomainData(d.preTimeData);
         st = computeWaveformPeakRms(d.preTimeData);
+      }
+
+      // Per-channel real-time Dynamic EQ & De-Esser band energy modulation
+      if ((ch.dynEqOn || ch.deEsserOn) && !ch.mute && this.ctx) {
+        d.preAnalyser.getFloatFrequencyData(d.preFftData);
+        const nyquist = this.ctx.sampleRate * 0.5;
+        const binCount = d.preFftData.length;
+        const readBandDb = (hz: number) => {
+          const idx = Math.max(1, Math.min(binCount - 2, Math.round((hz / nyquist) * binCount)));
+          return Math.max(d.preFftData[idx - 1], d.preFftData[idx], d.preFftData[idx + 1]);
+        };
+        let dynGr = 0;
+        if (ch.dynEqOn) {
+          const f = Math.max(120, Math.min(12000, ch.dynEqFreq ?? 2800));
+          const thr = ch.dynEqThreshDb ?? -24;
+          const maxCut = Math.max(1, Math.abs(ch.dynEqMaxCutDb ?? -9));
+          const bandDb = readBandDb(f);
+          const over = Math.max(0, bandDb - thr);
+          dynGr = -Math.min(maxCut, over * 0.72);
+          d.dynEq.frequency.setTargetAtTime(f, now, 0.02);
+          d.dynEq.Q.setTargetAtTime(Math.max(0.5, Math.min(8, ch.dynEqQ ?? 2.2)), now, 0.02);
+          d.dynEq.gain.setTargetAtTime(dynGr, now, dynGr < d.dynEq.gain.value ? 0.012 : 0.085);
+        }
+        let deEssGr = 0;
+        if (ch.deEsserOn) {
+          const sf = Math.max(3500, Math.min(11000, ch.deEsserFreq ?? 6800));
+          const sthr = ch.deEsserThreshDb ?? -26;
+          const sMaxCut = Math.max(1, Math.abs(ch.deEsserMaxCutDb ?? -10));
+          const sibDb = readBandDb(sf);
+          const over = Math.max(0, sibDb - sthr);
+          deEssGr = -Math.min(sMaxCut, over * 0.85);
+          d.deEsser.frequency.setTargetAtTime(sf, now, 0.015);
+          d.deEsser.Q.setTargetAtTime(3.0, now, 0.02);
+          d.deEsser.gain.setTargetAtTime(deEssGr, now, deEssGr < d.deEsser.gain.value ? 0.008 : 0.065);
+        }
+        this.channelDynTelemetry.set(ch.id, { dynEqGrDb: dynGr, deEsserGrDb: deEssGr });
+      } else if (this.channelDynTelemetry.has(ch.id)) {
+        this.channelDynTelemetry.delete(ch.id);
       }
 
       if (isDuganCh && st) {

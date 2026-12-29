@@ -28,6 +28,7 @@ import {
 } from '../../utils/dspMath';
 import { LiveSignalMatrixGrid } from './LiveSignalMatrixGrid';
 import { MeterTickPayload } from './MetersHomeView';
+import { SpeakerAlignView } from './SpeakerAlignView';
 
 interface MatrixMr32ViewProps {
   channels: MixerChannel[];
@@ -74,7 +75,7 @@ interface MatrixMr32ViewProps {
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
-type MatrixViewMode = 'LIVE_LEDS' | 'MATRIX_MR32' | 'ZONE_DSP' | 'METERS_TOOLS';
+type MatrixViewMode = 'LIVE_LEDS' | 'MATRIX_MR32' | 'ZONE_DSP' | 'ALIGN_PHA' | 'METERS_TOOLS';
 type UtilityMeterTab = 'CH1-16' | 'CH17-32' | 'MIXBUS' | 'AUXFX' | 'INOUT';
 
 const DEFAULT_XP: MatrixCrosspoint = {
@@ -371,6 +372,7 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
               ['LIVE_LEDS', 'MATRIX LED LIVE'],
               ['MATRIX_MR32', 'ROUTING 32×6'],
               ['ZONE_DSP', 'ZONE DSP & DELAY'],
+              ['ALIGN_PHA', 'ALIGN / PHA'],
               ['METERS_TOOLS', 'METERS & TOOLS'],
             ] as [MatrixViewMode, string][]
           ).map(([mode, lbl]) => (
@@ -1392,6 +1394,13 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {viewMode === 'ALIGN_PHA' && (
+        <SpeakerAlignView
+          matrixMr32={matrixMr32}
+          onUpdateMatrixBus={onUpdateMatrixBus}
+        />
       )}
     </div>
   );

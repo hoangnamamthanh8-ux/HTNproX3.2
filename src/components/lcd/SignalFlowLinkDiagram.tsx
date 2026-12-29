@@ -12,6 +12,7 @@ export interface SignalFlowLinkDiagramProps {
   onSelectChannel?: (chId: number) => void;
   onOpenEffectsSlot?: (slotId: 1 | 2 | 3 | 4) => void;
   onOpenConnect?: () => void;
+  onNavigatePage?: (page: 'HOME' | 'AUTOFBE' | 'EFFECTS' | 'MATRIX' | 'CONNECT' | 'SETUP') => void;
   onSwitchToClassicPatchbay?: () => void;
   onRegisterLiveTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
@@ -35,6 +36,7 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
   onSelectChannel,
   onOpenEffectsSlot,
   onOpenConnect,
+  onNavigatePage,
   onSwitchToClassicPatchbay,
   onRegisterLiveTick,
 }) => {
@@ -231,6 +233,81 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
           )}
         </div>
       </div>
+
+      {/* Unified Live Console Status & One-Click Navigation Strip */}
+      {onNavigatePage && (() => {
+        const dynCount = channels.filter((c) => c.dynEqOn).length;
+        const deEssCount = channels.filter((c) => c.deEsserOn).length;
+        const notchCount = channels.reduce(
+          (acc, c) => acc + (c.fbeNotches?.filter((n) => n.active).length ?? 0),
+          0,
+        );
+        const mtxActiveCount = matrixMr32
+          ? Object.values(matrixMr32.buses).filter((b) => !b.mute).length
+          : 0;
+        let duganOn = false;
+        let limOn = true;
+        try {
+          const dRaw = localStorage.getItem('htnprox_dugan_automix_v1');
+          if (dRaw) duganOn = Boolean(JSON.parse(dRaw).enabled);
+          const lRaw = localStorage.getItem('htnprox_speaker_lim_v1');
+          if (lRaw) limOn = JSON.parse(lRaw).enabled !== false;
+        } catch {
+          // ignore
+        }
+        return (
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0 text-[6.8px] font-mono-tech">
+            <span className="text-slate-500 font-bold uppercase tracking-wider mr-0.5">LIÊN KẾT NHANH:</span>
+            <button
+              type="button"
+              onClick={() => onNavigatePage('AUTOFBE')}
+              className={`px-2 py-0.5 rounded border font-extrabold cursor-pointer transition ${
+                duganOn || notchCount > 0
+                  ? 'border-cyan-400/60 bg-cyan-950/50 text-cyan-200 hover:border-cyan-300'
+                  : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500'
+              }`}
+            >
+              FBE / DUGAN · {notchCount} Cắt {duganOn ? '· AUTO-MIX ON' : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigatePage('HOME')}
+              className={`px-2 py-0.5 rounded border font-extrabold cursor-pointer transition ${
+                dynCount > 0 || deEssCount > 0
+                  ? 'border-fuchsia-400/60 bg-fuchsia-950/50 text-fuchsia-200 hover:border-fuchsia-300'
+                  : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500'
+              }`}
+            >
+              EQ / DYN EQ · {dynCount} Dyn · {deEssCount} De-Ess
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigatePage('EFFECTS')}
+              className="px-2 py-0.5 rounded border border-orange-400/50 bg-orange-950/40 text-orange-200 hover:border-orange-300 font-extrabold cursor-pointer transition"
+            >
+              IQ REVERB 3D / FX 1–4
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigatePage('MATRIX')}
+              className="px-2 py-0.5 rounded border border-emerald-400/50 bg-emerald-950/40 text-emerald-200 hover:border-emerald-300 font-extrabold cursor-pointer transition"
+            >
+              MATRIX &amp; ALIGN PHA · {mtxActiveCount} Zone
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenConnect?.()}
+              className={`px-2 py-0.5 rounded border font-extrabold cursor-pointer transition ${
+                limOn
+                  ? 'border-amber-400/60 bg-amber-950/40 text-amber-200 hover:border-amber-300'
+                  : 'border-rose-500/60 bg-rose-950/50 text-rose-200'
+              }`}
+            >
+              {limOn ? 'LIMITER ON' : 'LIM BYP'} → SOUND CARD
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Main Left-to-Right Signal Flow Grid */}
       <div className="flex-1 min-h-[260px] flex flex-col justify-between gap-2 min-w-[920px]">

@@ -4,6 +4,7 @@ import { CH_15_EQ_FREQS } from '../../data/consolePresets';
 import { EqBandKey, MixerChannel } from '../../types/mixer';
 import { computeLogRtaSpectrum, evalCombinedChannelEqDb } from '../../utils/dspMath';
 import { MeterTickPayload } from './MetersHomeView';
+import { DynEqDeEsserStrip } from './DynEqDeEsserStrip';
 
 interface ChEqViewProps {
   channel: MixerChannel;
@@ -16,6 +17,7 @@ interface ChEqViewProps {
   onToggleLpf: () => void;
   onResetEqFlat: () => void;
   onUpdateBand: (band: EqBandKey, freq: number, gain: number) => void;
+  onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
   onOpenEqRta?: () => void;
   registerTick?: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
@@ -38,6 +40,7 @@ export const ChEqView: React.FC<ChEqViewProps> = ({
   onToggleLpf,
   onResetEqFlat,
   onUpdateBand,
+  onUpdateChannel,
   onOpenEqRta,
   registerTick,
 }) => {
@@ -368,6 +371,14 @@ export const ChEqView: React.FC<ChEqViewProps> = ({
           );
         })}
       </div>
+
+      {onUpdateChannel && (
+        <DynEqDeEsserStrip
+          channel={ch}
+          onUpdateChannel={onUpdateChannel}
+          compact
+        />
+      )}
     </div>
   );
 };

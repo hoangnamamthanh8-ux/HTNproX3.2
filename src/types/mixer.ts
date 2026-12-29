@@ -196,6 +196,15 @@ export interface MixerChannel {
   fbeNotches: FbeNotch[];
   fbeActive?: boolean;
   vocalAssistActive?: boolean;
+  dynEqOn?: boolean;
+  dynEqFreq?: number;
+  dynEqQ?: number;
+  dynEqThreshDb?: number;
+  dynEqMaxCutDb?: number;
+  deEsserOn?: boolean;
+  deEsserFreq?: number;
+  deEsserThreshDb?: number;
+  deEsserMaxCutDb?: number;
   heater: HeaterState;
   recallSafe?: boolean;
   isMaster?: boolean;

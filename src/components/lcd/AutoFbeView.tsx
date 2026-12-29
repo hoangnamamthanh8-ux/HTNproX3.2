@@ -1355,6 +1355,28 @@ export const AutoFbeView: React.FC<AutoFbeViewProps> = ({
                 {formatHzCompact(b.freq)}:{b.gain.toFixed(1)}dB
               </span>
             ))}
+            {onUpdateChannel && (
+              <button
+                type="button"
+                onClick={() => {
+                  const hottest =
+                    ch.fbeNotches.find((n) => n.active) || ch.fbeNotches[0];
+                  const targetHz = hottest ? Math.max(200, Math.min(8000, Math.round(hottest.freq))) : 2800;
+                  onUpdateChannel(ch.id, {
+                    dynEqOn: true,
+                    dynEqFreq: targetHz,
+                    dynEqQ: 3.0,
+                    dynEqThreshDb: -24,
+                    dynEqMaxCutDb: -9,
+                  });
+                  setFeedbackAlert(`Đã chuyển ${formatHzCompact(targetHz)}Hz → Dynamic EQ (${ch.code})`);
+                  window.setTimeout(() => setFeedbackAlert(null), 2600);
+                }}
+                className="hw-btn px-2 py-0.5 rounded text-[7px] font-extrabold text-fuchsia-300 border-fuchsia-500/50 cursor-pointer"
+              >
+                → Đưa sang Dyn EQ
+              </button>
+            )}
             {onOpenEqRtaForChannel && (
               <button
                 type="button"

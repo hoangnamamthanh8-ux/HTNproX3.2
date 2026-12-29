@@ -8,6 +8,7 @@ import {
 } from '../types/mixer';
 import { getContrastInkForHex, normalizeHexColor } from '../utils/dspMath';
 import { StripIconSvg, resolveChannelIconKey } from './StripIcons';
+import { DynEqDeEsserStrip } from './lcd/DynEqDeEsserStrip';
 
 const RECENT_COLORS_KEY = 'htnprox_recent_strip_colors_v1';
 
@@ -830,6 +831,13 @@ export const FaderChannelPopup: React.FC<FaderChannelPopupProps> = ({
             })}
           </div>
         </div>
+
+        {/* Unified Dynamic EQ & De-Esser Control */}
+        <DynEqDeEsserStrip
+          channel={ch}
+          onUpdateChannel={onUpdateChannel}
+          compact
+        />
 
         {/* Quick Footer Actions */}
         <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-slate-700/60">

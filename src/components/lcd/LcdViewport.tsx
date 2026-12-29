@@ -837,6 +837,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onToggleLpf={props.onToggleLpf}
             onResetEqFlat={props.onResetEqFlat}
             onUpdateBand={props.onUpdateEqBand}
+            onUpdateChannel={props.onUpdateChannel}
             onOpenEqRta={props.onOpenEqRta}
             registerTick={props.registerTick}
           />
@@ -1029,6 +1030,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
               onSelectLcdPage('EFFECTS');
             }}
             onOpenConnect={() => onSelectLcdPage('CONNECT')}
+            onNavigatePage={(page) => onSelectLcdPage(page)}
             registerTick={props.registerTick}
           />
         )}

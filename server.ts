@@ -60,6 +60,23 @@ async function startServer() {
     });
   });
 
+  app.get('/api/app/version', (_req, res) => {
+    res.json({
+      ok: true,
+      version: '2.1.0',
+      label: 'v2.1 Pro DSP',
+      channel: 'stable',
+      buildDate: new Date().toISOString().slice(0, 10),
+      offlineZipUrl: '/downloads/HTNproX-X32-Offline.zip',
+      notes: [
+        'Khắc phục trễ tiếng, rè nghẹt & fallback kết nối cho Roland/Edirol UA-25EX (USB 1.1)',
+        'Hỗ trợ OSC & hồ sơ tự động cho X32 / M32 / XR12 / MR12 / XR18 / MR18',
+        'Nâng cấp màn hình EQ với sóng RTA xanh dương & đỉnh giữ Peak-Hold',
+        'Thêm chức năng kiểm tra & tải bản cập nhật Offline trong hộp thoại Giới thiệu',
+      ],
+    });
+  });
+
   // Live LAN / Wi-Fi Remote Control Sync (iPad / Phone companion)
   type RemoteClient = { id: number; res: express.Response };
   let remoteClients: RemoteClient[] = [];

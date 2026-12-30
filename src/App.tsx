@@ -9,6 +9,7 @@ import {
   MIDI_CONTROLLER_PRESETS,
   MidiPresetId,
 } from './utils/consoleUpgrades';
+import { detectSoundcardSpec } from './utils/hardwareProfiles';
 import type {
   LocalNetInterface,
   RemoteSyncRole,
@@ -2356,14 +2357,22 @@ export default function App() {
       }
       try {
         const ctx = ensureAudio();
+        const cardSpec = detectSoundcardSpec(labelHint || '');
+        const isLegacyUsb = Boolean(cardSpec.isLegacyUsb);
         const idealCh = effectiveSplit === 'MULTI_CH' ? 8 : effectiveSplit === 'STEREO_SPLIT' ? 2 : 1;
-        const idealSr = winAudioProfile === 'WASAPI_44K' ? 44100 : 48000;
-        const idealLatency = winAudioProfile === 'LOW_LATENCY' ? 0.005 : 0.01;
+        const idealSr = isLegacyUsb
+          ? winAudioProfile === 'WASAPI_48K'
+            ? 48000
+            : 44100
+          : winAudioProfile === 'WASAPI_44K'
+            ? 44100
+            : 48000;
+        const idealLatency = isLegacyUsb ? 0.02 : winAudioProfile === 'LOW_LATENCY' ? 0.005 : 0.015;
         const rawConstraints: MediaTrackConstraints & Record<string, unknown> = {
           deviceId: deviceId ? { exact: deviceId } : undefined,
           channelCount: { ideal: idealCh },
           sampleRate: { ideal: idealSr },
-          sampleSize: { ideal: 24 },
+          sampleSize: { ideal: isLegacyUsb ? 16 : 24 },
           latency: { ideal: idealLatency },
           echoCancellation: false,
           noiseSuppression: false,
@@ -2377,14 +2386,22 @@ export default function App() {
         try {
           stream = await navigator.mediaDevices.getUserMedia({ audio: rawConstraints });
         } catch {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              deviceId: deviceId ? { exact: deviceId } : undefined,
-              echoCancellation: false,
-              noiseSuppression: false,
-              autoGainControl: false,
-            },
-          });
+          try {
+            // Stage 2: relax sampleRate/channelCount/latency and use ideal deviceId for legacy USB 1.1 drivers (e.g. Edirol/Roland UA-25EX)
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                deviceId: deviceId ? { ideal: deviceId } : undefined,
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false,
+              },
+            });
+          } catch {
+            // Stage 3: bare minimum constraint for strict OS/legacy USB drivers
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: deviceId ? { deviceId: { ideal: deviceId } } : true,
+            });
+          }
         }
 
         const resolvedDeviceId =
@@ -2429,18 +2446,28 @@ export default function App() {
               : c,
           ),
         );
+        if (isLegacyUsb && routed.sampleRate === 44100 && winAudioProfile !== 'WASAPI_44K') {
+          setWinAudioProfile('WASAPI_44K');
+          audioEngine.setWinAudioProfile('WASAPI_44K');
+        }
         const chSpanLabel =
           routed.routedChannels.length > 1
             ? `CH${String(routed.routedChannels[0]).padStart(2, '0')}-CH${String(routed.routedChannels[routed.routedChannels.length - 1]).padStart(2, '0')}`
             : targetCh.code;
         pushPacketLog(
           'RX',
-          'WIN-USB',
-          `Routed ${labelHint || 'USB Audio'} (${Math.round(routed.sampleRate / 1000)}kHz • ${routed.channelCount}CH • ${routed.latencyMs}ms) -> ${chSpanLabel} [SR:${ctx.sampleRate}]`,
+          isLegacyUsb ? 'USB-1.1' : 'WIN-USB',
+          `Routed ${labelHint || 'USB Audio'} (${(routed.sampleRate / 1000).toFixed(1)}kHz • ${routed.channelCount}CH • ${routed.latencyMs}ms) -> ${chSpanLabel} [SR:${ctx.sampleRate}]${routed.sampleRateMismatch ? ' [MISMATCH]' : ''}`,
         );
-        showToast(
-          `Đã kết nối ${labelHint || 'USB Audio'} (${Math.round(routed.sampleRate / 1000)}kHz • ${routed.channelCount}CH → ${chSpanLabel})`,
-        );
+        if (routed.sampleRateMismatch) {
+          showToast(
+            `Đã nối ${labelHint || 'USB Audio'} nhưng lệch tần số (${(routed.sampleRate / 1000).toFixed(1)}kHz ≠ ${(ctx.sampleRate / 1000).toFixed(1)}kHz) — hãy chỉnh công tắc mặt sau ${isLegacyUsb ? 'UA-25EX ' : ''}khớp nhau để hết rè nghẹt!`,
+          );
+        } else {
+          showToast(
+            `Đã kết nối ${labelHint || 'USB Audio'} (${(routed.sampleRate / 1000).toFixed(1)}kHz • ${routed.channelCount}CH → ${chSpanLabel}${isLegacyUsb ? ' • Chống rè' : ''})`,
+          );
+        }
         return {
           ok: routed.routedChannels.length > 0,
           routedChannels: routed.routedChannels,
@@ -2448,7 +2475,7 @@ export default function App() {
           sampleRate: routed.sampleRate,
         };
       } catch {
-        showToast('Không thể mở USB Soundcard / Micro (kiểm tra quyền Windows Privacy & Sample Rate)');
+        showToast('Không thể mở USB Soundcard / Micro (kiểm tra quyền Micro, cáp USB & công tắc 44.1/48kHz mặt sau)');
         return { ok: false, routedChannels: [], channelCount: 1, sampleRate: 48000 };
       }
     },

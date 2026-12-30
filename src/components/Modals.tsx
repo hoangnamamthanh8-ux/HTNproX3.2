@@ -31,6 +31,8 @@ interface ConsoleModalsProps {
     baseLatencyMs: number;
     activeInputCount: number;
     activeOutputCount: number;
+    sampleRateMismatch?: boolean;
+    inputSampleRate?: number | null;
   };
   onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
   onChangeWinSplitMode: (mode: WinSoundcardMode) => void;
@@ -92,6 +94,66 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
     release: string;
     electronVersion: string;
   } | null>(null);
+  const CURRENT_APP_VERSION = '2.1.0';
+  const [updateState, setUpdateState] = useState<{
+    status: 'idle' | 'checking' | 'up-to-date' | 'available' | 'offline';
+    remoteVersion?: string;
+    remoteLabel?: string;
+    buildDate?: string;
+    offlineZipUrl?: string;
+    notes: string[];
+    message?: string;
+  }>({ status: 'idle', notes: [] });
+
+  const compareSemver = (a: string, b: string): number => {
+    const pa = a.split('.').map((n) => Number.parseInt(n, 10) || 0);
+    const pb = b.split('.').map((n) => Number.parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const diff = (pa[i] || 0) - (pb[i] || 0);
+      if (diff !== 0) return diff;
+    }
+    return 0;
+  };
+
+  const handleCheckForUpdates = async () => {
+    setUpdateState((prev) => ({ ...prev, status: 'checking', message: 'Đang kiểm tra máy chủ...' }));
+    try {
+      const res = await fetch(`/api/app/version?t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP error');
+      const data = (await res.json()) as {
+        ok?: boolean;
+        version?: string;
+        label?: string;
+        buildDate?: string;
+        offlineZipUrl?: string;
+        notes?: string[];
+      };
+      if (!data.ok || !data.version) throw new Error('Invalid payload');
+      const isNewer = compareSemver(data.version, CURRENT_APP_VERSION) > 0;
+      setUpdateState({
+        status: isNewer ? 'available' : 'up-to-date',
+        remoteVersion: data.version,
+        remoteLabel: data.label || `v${data.version}`,
+        buildDate: data.buildDate,
+        offlineZipUrl: data.offlineZipUrl || '/downloads/HTNproX-X32-Offline.zip',
+        notes: Array.isArray(data.notes) ? data.notes.slice(0, 4) : [],
+        message: isNewer
+          ? `Có bản cập nhật mới: ${data.label || `v${data.version}`}`
+          : `Đang dùng phiên bản mới nhất (${data.label || `v${data.version}`})`,
+      });
+    } catch {
+      setUpdateState({
+        status: 'offline',
+        offlineZipUrl: '/downloads/HTNproX-X32-Offline.zip',
+        notes: [
+          'Không kết nối được máy chủ kiểm tra phiên bản (chế độ Offline/Desktop).',
+          'Bạn vẫn có thể tải gói cài đặt Offline mới nhất hoặc làm mới ứng dụng.',
+        ],
+        message: 'Chế độ Offline — không kiểm tra trực tuyến được',
+      });
+    }
+  };
+
   const fp = computeMachineFingerprint();
   const isMacHost =
     desktopInfo?.platform === 'darwin' ||
@@ -573,12 +635,17 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
           <div className="w-full grid grid-cols-2 gap-1.5 text-[11px] text-left bg-[#080c14] border border-slate-800 rounded-lg p-2.5">
             <div>
               <span className="text-slate-500 block">Phiên bản</span>
-              <span className="font-mono-tech font-bold text-slate-100">v2.0 Pro DSP</span>
+              <span className="font-mono-tech font-bold text-slate-100">v2.1 Pro DSP</span>
             </div>
             <div>
               <span className="text-slate-500 block">Sample Rate</span>
-              <span className="font-mono-tech font-bold text-emerald-300">
+              <span
+                className={`font-mono-tech font-bold ${
+                  audioTelemetry.sampleRateMismatch ? 'text-amber-300' : 'text-emerald-300'
+                }`}
+              >
                 {(audioTelemetry.sampleRate / 1000).toFixed(1)} kHz
+                {audioTelemetry.sampleRateMismatch ? ' (Lệch!)' : ''}
               </span>
             </div>
             <div>
@@ -597,6 +664,83 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                 {audioTelemetry.activeInputCount} IN / {audioTelemetry.activeOutputCount} OUT
               </span>
             </div>
+          </div>
+          <div className="w-full text-left bg-[#080c14] border border-sky-900/60 rounded-lg p-2.5 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-sky-400 font-extrabold block">
+                  Cập nhật phần mềm
+                </span>
+                <span
+                  className={`text-[11px] font-semibold ${
+                    updateState.status === 'available'
+                      ? 'text-amber-300'
+                      : updateState.status === 'up-to-date'
+                        ? 'text-emerald-300'
+                        : updateState.status === 'offline'
+                          ? 'text-slate-300'
+                          : 'text-slate-400'
+                  }`}
+                >
+                  {updateState.message || `Hiện tại: v${CURRENT_APP_VERSION} (Nhấn để kiểm tra)`}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={updateState.status === 'checking'}
+                onClick={() => void handleCheckForUpdates()}
+                className={`hw-btn px-2.5 py-1 rounded text-[11px] font-bold shrink-0 ${
+                  updateState.status === 'checking'
+                    ? 'opacity-60 cursor-wait text-slate-400'
+                    : 'text-sky-200 hover:text-white active-blue'
+                }`}
+              >
+                {updateState.status === 'checking' ? 'Đang kiểm...' : '↻ Kiểm tra mới'}
+              </button>
+            </div>
+            {updateState.notes.length > 0 && (
+              <ul className="text-[10.5px] leading-snug text-slate-300 space-y-0.5 pl-3.5 list-disc border-t border-slate-800/80 pt-1.5">
+                {updateState.notes.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            )}
+            {(updateState.status === 'available' ||
+              updateState.status === 'up-to-date' ||
+              updateState.status === 'offline') && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <a
+                  href={updateState.offlineZipUrl || '/downloads/HTNproX-X32-Offline.zip'}
+                  download="HTNproX-X32-Offline.zip"
+                  className="hw-btn px-2.5 py-1 rounded text-[10.5px] font-bold text-emerald-300 no-underline"
+                >
+                  ↓ Tải gói Offline (.zip)
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof caches !== 'undefined') {
+                      void caches
+                        .keys()
+                        .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+                        .finally(() => window.location.reload());
+                    } else {
+                      window.location.reload();
+                    }
+                  }}
+                  className={`hw-btn px-2.5 py-1 rounded text-[10.5px] font-bold ${
+                    updateState.status === 'available' ? 'text-amber-300 active-amber' : 'text-sky-300'
+                  }`}
+                >
+                  ⟲ {updateState.status === 'available' ? 'Cập nhật & Tải lại' : 'Làm mới ứng dụng'}
+                </button>
+                {updateState.buildDate && (
+                  <span className="ml-auto text-[10px] font-mono-tech text-slate-500">
+                    Build {updateState.buildDate}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
           <div className="w-full flex flex-wrap items-center justify-center gap-1.5 pt-1">
             {onOpenModal && (

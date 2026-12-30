@@ -292,7 +292,7 @@ export class MixerAudioEngine {
   usbAudioSourceNode: MediaStreamAudioSourceNode | null = null;
   usbAudioSplitter: ChannelSplitterNode | null = null;
   preferredSampleRate: 44100 | 48000 = 48000;
-  preferredLatencyHint: AudioContextLatencyCategory | number = 'interactive';
+  preferredLatencyHint: AudioContextLatencyCategory | number = 'balanced';
   defaultOutGain: GainNode | null = null;
   defaultDestinationMuted = false;
   driveOutSum: GainNode | null = null;
@@ -2995,11 +2995,12 @@ export class MixerAudioEngine {
 
   setWinAudioProfile(profile: WinAudioProfile) {
     if (profile === 'WASAPI_44K') {
+      // Balanced buffer prevents crackling/underruns on USB 1.1 cards (e.g. Edirol/Roland UA-25EX)
       this.preferredSampleRate = 44100;
-      this.preferredLatencyHint = 'interactive';
+      this.preferredLatencyHint = 'balanced';
     } else if (profile === 'LOW_LATENCY') {
       this.preferredSampleRate = 48000;
-      this.preferredLatencyHint = 0.002;
+      this.preferredLatencyHint = 0.005;
     } else {
       this.preferredSampleRate = 48000;
       this.preferredLatencyHint = 'balanced';
@@ -3140,8 +3141,12 @@ export class MixerAudioEngine {
       sampleRate: r.sampleRate,
       routedChannels: r.routedChannels,
     }));
+    const ctxSr = this.ctx ? this.ctx.sampleRate : this.preferredSampleRate;
+    const firstInputSr = splitSummary.length > 0 ? splitSummary[0].sampleRate : null;
+    const sampleRateMismatch =
+      firstInputSr !== null && Math.abs(firstInputSr - ctxSr) > 200;
     return {
-      sampleRate: this.ctx ? this.ctx.sampleRate : this.preferredSampleRate,
+      sampleRate: ctxSr,
       baseLatencyMs: Number((baseMs + outMs).toFixed(1)),
       state: this.ctx ? this.ctx.state : 'uninitialized',
       activeInputCount: this.micStreams.size,
@@ -3150,6 +3155,8 @@ export class MixerAudioEngine {
       setSinkIdSupported,
       midiSupported,
       defaultOutputMuted: this.defaultDestinationMuted,
+      inputSampleRate: firstInputSr,
+      sampleRateMismatch,
       splitSummary,
     };
   }
@@ -3163,18 +3170,25 @@ export class MixerAudioEngine {
       splitMode: WinSoundcardMode;
       onEnded?: (deviceId: string, label: string) => void;
     },
-  ): { routedChannels: number[]; channelCount: number; sampleRate: number; latencyMs: number } {
+  ): { routedChannels: number[]; channelCount: number; sampleRate: number; latencyMs: number; sampleRateMismatch: boolean } {
     if (!this.ctx) {
-      return { routedChannels: [], channelCount: 1, sampleRate: this.preferredSampleRate, latencyMs: 10 };
+      return {
+        routedChannels: [],
+        channelCount: 1,
+        sampleRate: this.preferredSampleRate,
+        latencyMs: 10,
+        sampleRateMismatch: false,
+      };
     }
     const track = stream.getAudioTracks()[0];
     const settings = track?.getSettings ? track.getSettings() : {};
     const detectedCh = Math.max(1, Math.min(32, Number(settings.channelCount) || 2));
     const sampleRate = Number(settings.sampleRate) || this.ctx.sampleRate || 48000;
+    const sampleRateMismatch = Math.abs(sampleRate - this.ctx.sampleRate) > 200;
     const latencyMs =
       typeof (settings as MediaTrackSettings & { latency?: number }).latency === 'number'
-        ? Math.round(((settings as MediaTrackSettings & { latency?: number }).latency || 0.01) * 1000)
-        : 10;
+        ? Math.round(((settings as MediaTrackSettings & { latency?: number }).latency || 0.015) * 1000)
+        : 15;
 
     this.stopInputDeviceByDeviceId(opts.deviceId);
     const maxRouteCount =
@@ -3193,7 +3207,7 @@ export class MixerAudioEngine {
       }
     }
     if (routedChannels.length === 0) {
-      return { routedChannels: [], channelCount: detectedCh, sampleRate, latencyMs };
+      return { routedChannels: [], channelCount: detectedCh, sampleRate, latencyMs, sampleRateMismatch };
     }
 
     const source = this.ctx.createMediaStreamSource(stream);
@@ -3249,7 +3263,7 @@ export class MixerAudioEngine {
       latencyMs,
     });
 
-    return { routedChannels, channelCount: detectedCh, sampleRate, latencyMs };
+    return { routedChannels, channelCount: detectedCh, sampleRate, latencyMs, sampleRateMismatch };
   }
 
   stopInputOnChannel(chId: number) {

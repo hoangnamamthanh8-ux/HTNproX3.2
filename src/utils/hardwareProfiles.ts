@@ -79,6 +79,7 @@ export interface DetectedSoundcardSpec {
   recommendedProfile: WinAudioProfile;
   recommendedSplit: WinSoundcardMode;
   hint: string;
+  isLegacyUsb?: boolean;
 }
 
 const SOUNDCARD_MATCH_RULES: {
@@ -88,7 +89,17 @@ const SOUNDCARD_MATCH_RULES: {
   recommendedProfile: WinAudioProfile;
   recommendedSplit: WinSoundcardMode;
   hint: string;
+  isLegacyUsb?: boolean;
 }[] = [
+  {
+    pattern: /\b(ua-?25\s*ex|ua-?25|edirol|ua-?55|ua-?101|ua-?1ex|quad-?capture|duo-?capture|tri-?capture)\b/i,
+    brand: 'EDIROL/UA',
+    tier: 'interface_stereo',
+    recommendedProfile: 'WASAPI_44K',
+    recommendedSplit: 'STEREO_SPLIT',
+    hint: 'USB 1.1 • Khớp công tắc mặt sau 44.1/48kHz • Buffer ổn định chống rè nghẹt',
+    isLegacyUsb: true,
+  },
   {
     pattern: /\b(x-usb|x-live|x32|m32|m32r|m32c|dn32|x-uf|wing)\b/i,
     brand: 'X32/M32',
@@ -149,6 +160,7 @@ export function detectSoundcardSpec(label: string): DetectedSoundcardSpec {
         recommendedProfile: rule.recommendedProfile,
         recommendedSplit: rule.recommendedSplit,
         hint: rule.hint,
+        isLegacyUsb: rule.isLegacyUsb,
       };
     }
   }

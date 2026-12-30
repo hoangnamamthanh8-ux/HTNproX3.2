@@ -1288,7 +1288,11 @@ test('detectSoundcardSpec identifies major USB soundcards and digital mixers acc
   assert.equal(detectSoundcardSpec('Icon Upod Nano').brand, 'LIVE USB');
   assert.equal(detectSoundcardSpec('Alctron U16K MK3').brand, 'LIVE USB');
   assert.equal(detectSoundcardSpec('Steinberg UR22C').brand, 'STUDIO USB');
+  assert.equal(detectSoundcardSpec('EDIROL UA-25EX').brand, 'EDIROL/UA');
+  assert.equal(detectSoundcardSpec('EDIROL UA-25EX').recommendedProfile, 'WASAPI_44K');
+  assert.equal(detectSoundcardSpec('EDIROL UA-25EX').recommendedSplit, 'STEREO_SPLIT');
+  assert.equal(detectSoundcardSpec('EDIROL UA-25EX').isLegacyUsb, true);
+  assert.equal(detectSoundcardSpec('Roland UA25EX USB Audio').brand, 'EDIROL/UA');
   assert.equal(detectSoundcardSpec('Unknown USB Audio Device').brand, 'GENERIC');
 });
-
 

@@ -10,6 +10,11 @@ import {
   freqToMusicalNote,
 } from '../../utils/dspMath';
 import { audioEngine } from '../../audio/audioEngine';
+import {
+  ChannelAbSlotState,
+  copyActiveAbSlotToInactive,
+  swapChannelAbSlot,
+} from '../../utils/consoleUpgrades';
 import { CompGateTransferView } from './CompGateTransferView';
 import { ProQ4FloatingHud } from './ProQ4FloatingHud';
 
@@ -114,6 +119,8 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const [eqRangeDb, setEqRangeDb] = useState<6 | 12 | 18 | 30>(12);
   const [hudOpen, setHudOpen] = useState<boolean>(false);
   const [eqShapeIdx, setEqShapeIdx] = useState<number>(0);
+  const abStoreRef = useRef<Record<number, ChannelAbSlotState>>({});
+  const [abTick, setAbTick] = useState<number>(0);
   const compGateTickRef = useRef<((info: MeterTickPayload) => void) | null>(null);
 
   const homeLevelLRef = useRef<HTMLDivElement | null>(null);
@@ -1651,6 +1658,42 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
               >
                 FLAT
               </button>
+              {onUpdateChannel && (() => {
+                const activeSlot = abStoreRef.current[selectedChannel.id]?.active ?? 'A';
+                void abTick;
+                return (
+                  <div className="flex items-center gap-0.5 bg-black/40 border border-white/[0.07] rounded px-0.5 py-0.2">
+                    <button
+                      type="button"
+                      data-testid="eq-ab-toggle"
+                      onClick={() => {
+                        const res = swapChannelAbSlot(abStoreRef.current[selectedChannel.id], selectedChannel);
+                        abStoreRef.current[selectedChannel.id] = res.nextState;
+                        onUpdateChannel(selectedChannel.id, res.patch);
+                        setAbTick((v) => v + 1);
+                      }}
+                      title={`So sánh thật cấu hình EQ/Dyn A & B trên ${selectedChannel.code} (đang dùng ${activeSlot})`}
+                      className="px-1 py-0.2 rounded text-[6.5px] font-extrabold cursor-pointer"
+                    >
+                      <span className={activeSlot === 'A' ? 'text-amber-300' : 'text-neutral-500'}>A</span>
+                      <span className="text-neutral-600 mx-0.5">/</span>
+                      <span className={activeSlot === 'B' ? 'text-sky-300' : 'text-neutral-500'}>B</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = copyActiveAbSlotToInactive(abStoreRef.current[selectedChannel.id], selectedChannel);
+                        abStoreRef.current[selectedChannel.id] = res.nextState;
+                        setAbTick((v) => v + 1);
+                      }}
+                      title={`Sao chép cấu hình ${activeSlot} sang ${activeSlot === 'A' ? 'B' : 'A'} để so sánh tinh chỉnh`}
+                      className="px-1 py-0.2 rounded text-[6px] font-bold text-neutral-400 hover:text-white cursor-pointer"
+                    >
+                      {activeSlot}→{activeSlot === 'A' ? 'B' : 'A'}
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="flex items-center gap-1.5 text-[6.5px] font-mono-tech shrink-0">

@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { MidiPresetId } from '../../utils/consoleUpgrades';
 import {
   APP_LOGO_URL,
   APP_THEME_PRESETS,
@@ -45,16 +46,23 @@ import {
   XtecSideState,
   XtecState,
 } from '../../types/mixer';
-import { AutoFbeView } from './AutoFbeView';
-import { ChEqView } from './ChEqView';
-import { EffectsView } from './EffectsView';
-import { HeaterDynView } from './HeaterDynView';
-import { InOutPatchbayView } from './InOutPatchbayView';
-import { MatrixMr32View } from './MatrixMr32View';
 import { MeterTickPayload, MetersHomeView } from './MetersHomeView';
-import { SetupView } from './SetupView';
 import { ConsoleStripLinkBar } from './ConsoleStripLinkBar';
 import { audioEngine } from '../../audio/audioEngine';
+
+const AutoFbeView = React.lazy(() => import('./AutoFbeView').then((m) => ({ default: m.AutoFbeView })));
+const ChEqView = React.lazy(() => import('./ChEqView').then((m) => ({ default: m.ChEqView })));
+const EffectsView = React.lazy(() => import('./EffectsView').then((m) => ({ default: m.EffectsView })));
+const HeaterDynView = React.lazy(() => import('./HeaterDynView').then((m) => ({ default: m.HeaterDynView })));
+const InOutPatchbayView = React.lazy(() => import('./InOutPatchbayView').then((m) => ({ default: m.InOutPatchbayView })));
+const MatrixMr32View = React.lazy(() => import('./MatrixMr32View').then((m) => ({ default: m.MatrixMr32View })));
+const SetupView = React.lazy(() => import('./SetupView').then((m) => ({ default: m.SetupView })));
+
+const LcdLazyFallback = (
+  <div className="flex-1 flex items-center justify-center text-[10px] font-mono-tech text-slate-400">
+    Đang tải màn hình...
+  </div>
+);
 
 interface LcdViewportProps {
   activeLcdPage: LcdPageId;
@@ -72,6 +80,9 @@ interface LcdViewportProps {
   isRecordingWav: boolean;
   lcdPeakTextRef?: React.RefObject<HTMLSpanElement | null>;
   lcdClipBadgeRef?: React.RefObject<HTMLButtonElement | null>;
+  lcdLufsTextRef?: React.RefObject<HTMLSpanElement | null>;
+  lcdPhaseTextRef?: React.RefObject<HTMLSpanElement | null>;
+  lcdLimGrTextRef?: React.RefObject<HTMLSpanElement | null>;
   onResetPeakHold?: () => void;
   onStepChannel?: (delta: -1 | 1) => void;
   onOpenEqRta?: () => void;
@@ -219,6 +230,11 @@ interface LcdViewportProps {
   onChangeMidiLearnTarget: (target: 'fader' | 'mute' | 'pan') => void;
   onDeleteMidiBinding: (idx: number) => void;
   onClearMidiBindings: () => void;
+  onApplyMidiPreset?: (presetId: MidiPresetId) => void;
+  sidechainKeyChId?: number | null;
+  duckDepthDb?: number;
+  onChangeSidechainKeyChId?: (chId: number | null) => void;
+  onChangeDuckDepthDb?: (db: number) => void;
   onResumeAudio: () => void;
   muteDefaultOut: boolean;
   onToggleMuteDefaultOut: () => void;
@@ -483,6 +499,30 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                 PK <span ref={props.lcdPeakTextRef}>-36.0 dB</span>
               </button>
             )}
+            {props.lcdLufsTextRef && (
+              <span
+                title="Độ lớn âm thanh Master LUFS (tính theo thời gian thực)"
+                className="hidden sm:inline-flex px-1 py-0 rounded border border-slate-800 bg-slate-950/80 text-[6.8px] font-mono-tech text-sky-300 whitespace-nowrap tabular-nums"
+              >
+                LUFS <span ref={props.lcdLufsTextRef} className="ml-0.5 font-bold">-38.4</span>
+              </span>
+            )}
+            {props.lcdPhaseTextRef && (
+              <span
+                title="Tương quan pha Stereo L/R (+1 đồng pha, <0 lệch pha)"
+                className="hidden lg:inline-flex px-1 py-0 rounded border border-slate-800 bg-slate-950/80 text-[6.8px] font-mono-tech text-slate-300 whitespace-nowrap tabular-nums"
+              >
+                Φ <span ref={props.lcdPhaseTextRef} className="ml-0.5 font-bold text-emerald-400">+1.00</span>
+              </span>
+            )}
+            {props.lcdLimGrTextRef && (
+              <span
+                title="Mức nén Master Limiter (Gain Reduction)"
+                className="hidden xl:inline-flex px-1 py-0 rounded border border-slate-800 bg-slate-950/80 text-[6.8px] font-mono-tech text-slate-300 whitespace-nowrap tabular-nums"
+              >
+                GR <span ref={props.lcdLimGrTextRef} className="ml-0.5 font-bold text-slate-400">0.0dB</span>
+              </span>
+            )}
             {isRecordingWav && (
               <span className="px-1 rounded bg-rose-600 text-white font-extrabold whitespace-nowrap">
                 ● REC WAV
@@ -507,13 +547,22 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
                 type="button"
                 disabled={!props.canRedoConsole}
                 onClick={props.onRedoConsole}
-                title="Làm lại (Ctrl+Shift+Z)"
+                title="Làm lại (Ctrl+Y / Ctrl+Shift+Z)"
                 aria-label="Làm lại thao tác mixer"
                 className={`hw-btn px-1.5 py-0.5 rounded text-[7px] font-extrabold ${props.canRedoConsole ? 'text-sky-300' : 'opacity-40 cursor-not-allowed'}`}
               >
                 ↷
               </button>
             )}
+            <a
+              href="?view=eq"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Mở cửa sổ EQ/RTA toàn màn hình cho màn hình phụ thứ 2"
+              className="hw-btn hidden md:inline-flex items-center px-1.5 py-0.5 rounded text-[6.8px] font-extrabold text-sky-200 no-underline"
+            >
+              2ND
+            </a>
             <button
               type="button"
               onClick={props.onToggleEcoCpu}
@@ -852,6 +901,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
           />
         )}
 
+        <Suspense fallback={LcdLazyFallback}>
         {activeLcdPage === 'HOME' && (
           <ChEqView
             channel={selectedChannel}
@@ -898,6 +948,11 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onChangeMidiLearnTarget={props.onChangeMidiLearnTarget}
             onDeleteMidiBinding={props.onDeleteMidiBinding}
             onClearMidiBindings={props.onClearMidiBindings}
+            onApplyMidiPreset={props.onApplyMidiPreset}
+            sidechainKeyChId={props.sidechainKeyChId}
+            duckDepthDb={props.duckDepthDb}
+            onChangeSidechainKeyChId={props.onChangeSidechainKeyChId}
+            onChangeDuckDepthDb={props.onChangeDuckDepthDb}
             onResumeAudio={props.onResumeAudio}
             onToggleMuteDefaultOut={props.onToggleMuteDefaultOut}
             onTestOutputDevice={props.onTestOutputDevice}
@@ -1111,6 +1166,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             registerTick={props.registerTick}
           />
         )}
+        </Suspense>
       </div>
 
       {/* Right Hardware Bezel Column (8 Screen Buttons) */}

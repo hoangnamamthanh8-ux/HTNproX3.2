@@ -2,6 +2,13 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { audioEngine } from './audio/audioEngine';
 import { midiController } from './audio/midiEngine';
 import { wifiOscClient } from './audio/oscClient';
+import {
+  buildMidiPresetBindings,
+  clampFineFaderStep,
+  isEqPopoutQuery,
+  MIDI_CONTROLLER_PRESETS,
+  MidiPresetId,
+} from './utils/consoleUpgrades';
 import type {
   LocalNetInterface,
   RemoteSyncRole,
@@ -284,7 +291,25 @@ export default function App() {
   const [activeLcdPage, setActiveLcdPage] = useState<LcdPageId>('METERS');
   const [setupSubTab, setSetupSubTab] = useState<SetupSubTab>('connect');
   const [setupSubTabSignal, setSetupSubTabSignal] = useState<number>(0);
-  const [lcdExpanded, setLcdExpanded] = useState(false);
+  const [lcdExpanded, setLcdExpanded] = useState<boolean>(() => isEqPopoutQuery());
+  const [sidechainKeyChId, setSidechainKeyChId] = useState<number | null>(() => {
+    try {
+      const raw = localStorage.getItem('htnprox_sc_key_v1');
+      const n = raw ? Number(raw) : NaN;
+      return Number.isInteger(n) && n >= 1 && n <= 32 ? n : null;
+    } catch {
+      return null;
+    }
+  });
+  const [duckDepthDb, setDuckDepthDb] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('htnprox_duck_depth_v1');
+      const n = raw ? Number(raw) : 10;
+      return Number.isFinite(n) ? Math.max(3, Math.min(18, n)) : 10;
+    } catch {
+      return 10;
+    }
+  });
   const [activeEqBand, setActiveEqBand] = useState<EqBandKey>('low');
   const [sendsOnFaderIdx, setSendsOnFaderIdx] = useState<number | null>(null);
   const [currentSceneSlot, setCurrentSceneSlot] = useState<number>(1);
@@ -517,6 +542,9 @@ export default function App() {
   const lcdTickCbRef = useRef<((info: MeterTickPayload) => void) | null>(null);
   const lcdPeakTextRef = useRef<HTMLSpanElement | null>(null);
   const lcdClipBadgeRef = useRef<HTMLButtonElement | null>(null);
+  const lcdLufsTextRef = useRef<HTMLSpanElement | null>(null);
+  const lcdPhaseTextRef = useRef<HTMLSpanElement | null>(null);
+  const lcdLimGrTextRef = useRef<HTMLSpanElement | null>(null);
   const masterPeakHoldDbRef = useRef<number>(-60);
 
   const showToast = useCallback((msg: string) => {
@@ -554,6 +582,8 @@ export default function App() {
     fbeScanMode,
     fbeSubTab,
     autoDucking,
+    sidechainKeyChId,
+    duckDepthDb,
     ecoCpuMode,
     matrixMr32State,
     hwState,
@@ -579,6 +609,8 @@ export default function App() {
     fbeScanMode,
     fbeSubTab,
     autoDucking,
+    sidechainKeyChId,
+    duckDepthDb,
     ecoCpuMode,
     matrixMr32State,
     hwState,
@@ -977,7 +1009,8 @@ export default function App() {
       const rtDyn = running
         ? audioEngine.processRealtimeDynamics(s.channels, ts, {
             autoDucking: s.autoDucking,
-            duckDepthDb: 10,
+            duckDepthDb: s.duckDepthDb,
+            sidechainKeyChId: s.sidechainKeyChId,
           })
         : {
             peakDb: -36,
@@ -1032,6 +1065,26 @@ export default function App() {
       if (lcdClipBadgeRef.current) {
         const clipped = running && masterPeakHoldDbRef.current > -0.3;
         lcdClipBadgeRef.current.dataset.clip = clipped ? '1' : '0';
+      }
+      if (lcdLufsTextRef.current) {
+        const lStr = lufsNum.toFixed(1);
+        if (lcdLufsTextRef.current.textContent !== lStr) lcdLufsTextRef.current.textContent = lStr;
+      }
+      if (lcdPhaseTextRef.current) {
+        const pVal = running ? rtDyn.correlation : 1;
+        const pStr = `${pVal >= 0 ? '+' : ''}${pVal.toFixed(2)}`;
+        if (lcdPhaseTextRef.current.textContent !== pStr) {
+          lcdPhaseTextRef.current.textContent = pStr;
+          lcdPhaseTextRef.current.style.color = pVal < 0 ? '#f87171' : pVal < 0.35 ? '#fbbf24' : '#34d399';
+        }
+      }
+      if (lcdLimGrTextRef.current) {
+        const gVal = running ? rtDyn.masterLimiterGrDb : 0;
+        const gStr = `${gVal <= -0.1 ? gVal.toFixed(1) : '0.0'}dB`;
+        if (lcdLimGrTextRef.current.textContent !== gStr) {
+          lcdLimGrTextRef.current.textContent = gStr;
+          lcdLimGrTextRef.current.style.color = gVal <= -4 ? '#fb7185' : gVal <= -0.2 ? '#fbbf24' : '#94a3b8';
+        }
       }
 
       const mtxTel =
@@ -2124,6 +2177,21 @@ export default function App() {
     showToast('Đã xóa toàn bộ ánh xạ MIDI');
   }, [showToast]);
 
+  const handleApplyMidiPreset = useCallback(
+    (presetId: MidiPresetId) => {
+      const bindings = buildMidiPresetBindings(presetId);
+      setMidiBindings(bindings);
+      try {
+        localStorage.setItem(MIDI_BINDINGS_KEY, JSON.stringify(bindings));
+      } catch {
+        // ignore
+      }
+      const meta = MIDI_CONTROLLER_PRESETS.find((p) => p.id === presetId);
+      showToast(`Đã nạp preset MIDI ${meta?.label || presetId} (${bindings.length} ánh xạ)`);
+    },
+    [showToast],
+  );
+
   // Sync default output mute state and Windows audio driver profile to audioEngine
   useEffect(() => {
     audioEngine.setMuteDefaultDestination(muteDefaultOut);
@@ -3092,12 +3160,20 @@ export default function App() {
         handleLoadScene(Number(e.key));
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && e.shiftKey) {
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
         e.preventDefault();
         handleRedoConsole();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         handleUndoConsole();
+      } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.shiftKey && role !== 'slider') {
+        e.preventDefault();
+        updateChannelWithLink(selectedChId, (c) => ({
+          fader: clampFineFaderStep(c.fader, e.key === 'ArrowUp' ? 2.5 : -2.5, true),
+        }));
+      } else if (e.key === ' ' && tag !== 'BUTTON' && role !== 'slider' && role !== 'button') {
+        e.preventDefault();
+        handleTapTempo();
       } else if (e.key === 'm' || e.key === 'M') {
         updateChannelWithLink(selectedChId, (c) => ({ mute: !c.mute }));
       } else if (e.key === 's' && !e.ctrlKey && !e.metaKey) {
@@ -3118,7 +3194,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeModal, lcdExpanded, handleSaveCurrentScene, handleLoadScene, handleToggleWavRecord, handleUndoConsole, handleRedoConsole, requireLicense, selectedChId, updateChannelWithLink]);
+  }, [activeModal, lcdExpanded, handleSaveCurrentScene, handleLoadScene, handleToggleWavRecord, handleUndoConsole, handleRedoConsole, handleTapTempo, requireLicense, selectedChId, updateChannelWithLink]);
 
   const refreshRemoteInfo = useCallback(async () => {
     try {
@@ -3612,6 +3688,9 @@ export default function App() {
           isRecordingWav={isRecordingWav}
           lcdPeakTextRef={lcdPeakTextRef}
           lcdClipBadgeRef={lcdClipBadgeRef}
+          lcdLufsTextRef={lcdLufsTextRef}
+          lcdPhaseTextRef={lcdPhaseTextRef}
+          lcdLimGrTextRef={lcdLimGrTextRef}
           onResetPeakHold={() => {
             masterPeakHoldDbRef.current = -60;
             if (lcdPeakTextRef.current) lcdPeakTextRef.current.textContent = '-∞ dB';
@@ -4266,6 +4345,27 @@ export default function App() {
           }}
           onDeleteMidiBinding={handleDeleteMidiBinding}
           onClearMidiBindings={handleClearMidiBindings}
+          onApplyMidiPreset={handleApplyMidiPreset}
+          sidechainKeyChId={sidechainKeyChId}
+          duckDepthDb={duckDepthDb}
+          onChangeSidechainKeyChId={(chId) => {
+            setSidechainKeyChId(chId);
+            try {
+              if (chId === null) localStorage.removeItem('htnprox_sc_key_v1');
+              else localStorage.setItem('htnprox_sc_key_v1', String(chId));
+            } catch {
+              // ignore
+            }
+            showToast(chId === null ? 'Sidechain Ducking: Auto Vocal' : `Sidechain Key: CH${String(chId).padStart(2, '0')}`);
+          }}
+          onChangeDuckDepthDb={(db) => {
+            setDuckDepthDb(db);
+            try {
+              localStorage.setItem('htnprox_duck_depth_v1', String(db));
+            } catch {
+              // ignore
+            }
+          }}
           onResumeAudio={() => {
             ensureAudio();
             void audioEngine.resumeAudio().then((state) => {

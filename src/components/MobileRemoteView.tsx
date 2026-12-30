@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Monitor, Wifi, Volume2, VolumeX } from 'lucide-react';
+import { Lock, Monitor, Unlock, Wifi, Volume2, VolumeX } from 'lucide-react';
 import { DriveRackState, DriveWayId, MixerChannel } from '../types/mixer';
 import { faderToDbLabel } from '../utils/dspMath';
 import { RemoteSyncStatus } from './RemoteSyncModal';
@@ -47,6 +47,7 @@ export const MobileRemoteView: React.FC<MobileRemoteViewProps> = ({
   onOpenFullConsole,
 }) => {
   const [bank, setBank] = useState<RemoteBank>('CH1');
+  const [safeLock, setSafeLock] = useState<boolean>(false);
 
   const masterCh = useMemo(() => channels.find((c) => c.isMaster), [channels]);
 
@@ -83,8 +84,11 @@ export const MobileRemoteView: React.FC<MobileRemoteViewProps> = ({
             <button
               key={slot}
               type="button"
-              onClick={() => onLoadScene(slot)}
-              className={`w-7 h-7 rounded-md text-[10px] font-mono-tech font-extrabold border cursor-pointer shrink-0 ${
+              disabled={safeLock}
+              onClick={() => { if (!safeLock) onLoadScene(slot); }}
+              className={`w-7 h-7 rounded-md text-[10px] font-mono-tech font-extrabold border shrink-0 ${
+                safeLock ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+              } ${
                 activeScene === slot
                   ? 'bg-amber-500/30 border-amber-400 text-amber-200'
                   : 'bg-slate-900 border-slate-700 text-slate-400'
@@ -95,14 +99,30 @@ export const MobileRemoteView: React.FC<MobileRemoteViewProps> = ({
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenFullConsole}
-          className="px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-600 text-[10px] font-bold text-slate-100 flex items-center gap-1 cursor-pointer"
-        >
-          <Monitor size={12} />
-          Bàn đầy đủ
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSafeLock((v) => !v)}
+            aria-pressed={safeLock}
+            title={safeLock ? 'Mở khóa điều khiển cảm ứng' : 'Khóa chống chạm nhầm khi đang diễn'}
+            className={`px-2.5 py-1.5 rounded-lg border text-[10px] font-extrabold flex items-center gap-1 cursor-pointer ${
+              safeLock
+                ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                : 'bg-slate-800 border-slate-600 text-slate-200'
+            }`}
+          >
+            {safeLock ? <Lock size={12} /> : <Unlock size={12} />}
+            {safeLock ? 'ĐÃ KHÓA' : 'KHÓA CHẠM'}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenFullConsole}
+            className="px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-600 text-[10px] font-bold text-slate-100 flex items-center gap-1 cursor-pointer"
+          >
+            <Monitor size={12} />
+            Bàn đầy đủ
+          </button>
+        </div>
       </div>
 
       {/* Bank Tabs */}
@@ -143,8 +163,11 @@ export const MobileRemoteView: React.FC<MobileRemoteViewProps> = ({
                     <div className="flex gap-1 w-full">
                       <button
                         type="button"
-                        onClick={() => onDriveToggleMute(wayId)}
-                        className={`flex-1 py-2 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                        disabled={safeLock}
+                        onClick={() => { if (!safeLock) onDriveToggleMute(wayId); }}
+                        className={`flex-1 py-2 rounded-lg text-[10px] font-extrabold border ${
+                          safeLock ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                        } ${
                           w.mute ? 'bg-rose-600 border-rose-400 text-white' : 'bg-slate-900 border-slate-700 text-slate-300'
                         }`}
                       >
@@ -152,8 +175,11 @@ export const MobileRemoteView: React.FC<MobileRemoteViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => onDriveTogglePolarity(wayId)}
-                        className={`px-2 py-2 rounded-lg text-[9px] font-mono-tech font-bold border cursor-pointer ${
+                        disabled={safeLock}
+                        onClick={() => { if (!safeLock) onDriveTogglePolarity(wayId); }}
+                        className={`px-2 py-2 rounded-lg text-[9px] font-mono-tech font-bold border ${
+                          safeLock ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                        } ${
                           w.polarity ? 'bg-amber-500/30 border-amber-400 text-amber-200' : 'bg-slate-900 border-slate-700 text-slate-400'
                         }`}
                       >
@@ -166,10 +192,11 @@ export const MobileRemoteView: React.FC<MobileRemoteViewProps> = ({
                         min={0}
                         max={100}
                         step={1}
+                        disabled={safeLock}
                         value={w.faderPct}
                         aria-label={`Fader ${w.label}`}
-                        onChange={(e) => onDriveFaderChange(wayId, Number(e.target.value))}
-                        className="w-[210px] h-7 -rotate-90 origin-center accent-amber-400 cursor-pointer touch-none"
+                        onChange={(e) => { if (!safeLock) onDriveFaderChange(wayId, Number(e.target.value)); }}
+                        className={`w-[210px] h-7 -rotate-90 origin-center accent-amber-400 touch-none ${safeLock ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
                       />
                     </div>
                     <div className="text-[9px] font-mono-tech text-slate-400">
@@ -193,8 +220,11 @@ export const MobileRemoteView: React.FC<MobileRemoteViewProps> = ({
                   <div className="flex gap-1 w-full">
                     <button
                       type="button"
-                      onClick={() => onToggleMute(ch.id)}
-                      className={`flex-1 py-2 rounded-lg text-[9.5px] font-extrabold border cursor-pointer ${
+                      disabled={safeLock}
+                      onClick={() => { if (!safeLock) onToggleMute(ch.id); }}
+                      className={`flex-1 py-2 rounded-lg text-[9.5px] font-extrabold border ${
+                        safeLock ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                      } ${
                         ch.mute ? 'bg-rose-600 border-rose-400 text-white' : 'bg-slate-900 border-slate-700 text-slate-300'
                       }`}
                     >
@@ -202,8 +232,11 @@ export const MobileRemoteView: React.FC<MobileRemoteViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onToggleSolo(ch.id)}
-                      className={`flex-1 py-2 rounded-lg text-[9.5px] font-extrabold border cursor-pointer ${
+                      disabled={safeLock}
+                      onClick={() => { if (!safeLock) onToggleSolo(ch.id); }}
+                      className={`flex-1 py-2 rounded-lg text-[9.5px] font-extrabold border ${
+                        safeLock ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                      } ${
                         ch.solo ? 'bg-amber-500 border-amber-300 text-black' : 'bg-slate-900 border-slate-700 text-slate-300'
                       }`}
                     >
@@ -216,10 +249,11 @@ export const MobileRemoteView: React.FC<MobileRemoteViewProps> = ({
                       min={0}
                       max={100}
                       step={1}
+                      disabled={safeLock}
                       value={ch.fader}
                       aria-label={`Fader ${ch.code} ${ch.name}`}
-                      onChange={(e) => onFaderChange(ch.id, Number(e.target.value))}
-                      className="w-[210px] h-7 -rotate-90 origin-center accent-sky-400 cursor-pointer touch-none"
+                      onChange={(e) => { if (!safeLock) onFaderChange(ch.id, Number(e.target.value)); }}
+                      className={`w-[210px] h-7 -rotate-90 origin-center accent-sky-400 touch-none ${safeLock ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
                     />
                   </div>
                 </div>
@@ -235,8 +269,11 @@ export const MobileRemoteView: React.FC<MobileRemoteViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onToggleMute(masterCh.id)}
-              className={`w-full py-2 rounded-lg text-[10px] font-extrabold border flex items-center justify-center gap-1 cursor-pointer ${
+              disabled={safeLock}
+              onClick={() => { if (!safeLock) onToggleMute(masterCh.id); }}
+              className={`w-full py-2 rounded-lg text-[10px] font-extrabold border flex items-center justify-center gap-1 ${
+                safeLock ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+              } ${
                 masterCh.mute ? 'bg-rose-600 border-rose-400 text-white' : 'bg-emerald-700/80 border-emerald-400 text-white'
               }`}
             >
@@ -249,10 +286,11 @@ export const MobileRemoteView: React.FC<MobileRemoteViewProps> = ({
                 min={0}
                 max={100}
                 step={1}
+                disabled={safeLock}
                 value={masterCh.fader}
                 aria-label="Master Fader"
-                onChange={(e) => onFaderChange(masterCh.id, Number(e.target.value))}
-                className="w-[210px] h-7 -rotate-90 origin-center accent-rose-400 cursor-pointer touch-none"
+                onChange={(e) => { if (!safeLock) onFaderChange(masterCh.id, Number(e.target.value)); }}
+                className={`w-[210px] h-7 -rotate-90 origin-center accent-rose-400 touch-none ${safeLock ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
               />
             </div>
           </div>

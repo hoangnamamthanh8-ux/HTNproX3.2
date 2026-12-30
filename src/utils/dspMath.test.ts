@@ -1175,3 +1175,89 @@ test('consoleLink mirrors full stereo-link DSP/routing safely and summarizes sig
   assert.equal(summary.fxSendCount, 2);
   assert.equal(summary.busLabel, 'G1·D2');
 });
+
+import {
+  buildMidiPresetBindings,
+  clampFineFaderStep,
+  computeDuckTargetLinear,
+  copyActiveAbSlotToInactive,
+  isSidechainTriggerChannel,
+  MIDI_CONTROLLER_PRESETS,
+  swapChannelAbSlot,
+  validateShowFilePayload,
+} from './consoleUpgrades';
+
+test('swapChannelAbSlot preserves independent A and B EQ/Dyn snapshots and switches live patch', () => {
+  const chA = { ...createInitialChannels()[0], eqOn: true, compThr: -18, eq15Gains: Array(15).fill(2) };
+  const swap1 = swapChannelAbSlot(undefined, chA);
+  assert.equal(swap1.targetSlot, 'B');
+  assert.equal(swap1.nextState.A.eq15Gains[0], 2);
+
+  const chB = { ...chA, eqOn: false, compThr: -30, eq15Gains: Array(15).fill(-3) };
+  const swap2 = swapChannelAbSlot(swap1.nextState, chB);
+  assert.equal(swap2.targetSlot, 'A');
+  assert.equal(swap2.patch.eqOn, true);
+  assert.equal(swap2.patch.compThr, -18);
+  assert.equal(swap2.patch.eq15Gains?.[0], 2);
+  assert.equal(swap2.nextState.B.eq15Gains[0], -3);
+});
+
+test('copyActiveAbSlotToInactive clones current live EQ/Dyn baseline into both A and B slots', () => {
+  const ch = { ...createInitialChannels()[1], hpfOn: true, hpfFreq: 110, eq15Gains: Array(15).fill(1.5) };
+  const res = copyActiveAbSlotToInactive(undefined, ch);
+  assert.equal(res.copiedTo, 'B');
+  assert.equal(res.nextState.A.hpfFreq, 110);
+  assert.equal(res.nextState.B.hpfFreq, 110);
+  assert.notEqual(res.nextState.A.eq15Gains, res.nextState.B.eq15Gains);
+});
+
+test('buildMidiPresetBindings generates valid unique mappings for X-Touch, nanoKONTROL2, and Launchpad', () => {
+  assert.equal(MIDI_CONTROLLER_PRESETS.length, 3);
+  const xtouch = buildMidiPresetBindings('xtouch_compact');
+  assert.equal(xtouch.length, 25); // 8*3 + master
+  assert.ok(xtouch.some((b) => b.chId === 49 && b.target === 'fader' && b.cc === 9));
+
+  const nano = buildMidiPresetBindings('nanokontrol2');
+  assert.equal(nano.length, 24);
+  assert.ok(nano.every((b) => b.cc >= 0 && b.cc <= 127));
+
+  const lp = buildMidiPresetBindings('launchpad_mute');
+  assert.equal(lp.length, 16);
+  assert.ok(lp.every((b) => b.target === 'mute'));
+});
+
+test('isSidechainTriggerChannel respects explicit key channel and falls back cleanly to auto vocal', () => {
+  const channels = createInitialChannels();
+  const ch1 = channels[0];
+  const ch12 = { ...channels[11], mute: false, inputSource: 'LINE' };
+  const ch12Muted = { ...ch12, mute: true };
+
+  // Explicit key channel CH12
+  assert.equal(isSidechainTriggerChannel(ch12, 12, true), true);
+  assert.equal(isSidechainTriggerChannel(ch1, 12, false), false);
+  assert.equal(isSidechainTriggerChannel(ch12Muted, 12, false), false);
+
+  // Auto vocal mode (null key)
+  assert.equal(isSidechainTriggerChannel({ ...ch1, mute: false }, null, false), true);
+  assert.equal(isSidechainTriggerChannel(ch12, null, true), false);
+});
+
+test('computeDuckTargetLinear clamps duck depth safely and returns unity when inactive', () => {
+  assert.equal(computeDuckTargetLinear(false, 12), 1.0);
+  assert.ok(Math.abs(computeDuckTargetLinear(true, 6) - Math.pow(10, -6 / 20)) < 1e-6);
+  assert.ok(Math.abs(computeDuckTargetLinear(true, 40, 0, 24) - Math.pow(10, -24 / 20)) < 1e-6);
+});
+
+test('clampFineFaderStep and validateShowFilePayload enforce safe bounds and payload shape', () => {
+  assert.equal(clampFineFaderStep(50, 2.5, true), 50.5);
+  assert.equal(clampFineFaderStep(99.8, 2.5, false), 100);
+  assert.equal(clampFineFaderStep(0.2, -2.5, false), 0);
+
+  assert.equal(validateShowFilePayload(null).ok, false);
+  assert.equal(validateShowFilePayload({ version: '1.0' }).ok, false);
+  const okRes = validateShowFilePayload({ version: '2.1', channels: [{ id: 1 }] });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.channelCount, 1);
+  assert.equal(okRes.version, '2.1');
+});
+

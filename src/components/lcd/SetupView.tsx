@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from '../../audio/audioEngine';
+import { MIDI_CONTROLLER_PRESETS, MidiPresetId } from '../../utils/consoleUpgrades';
 import {
   APP_LOGO_URL,
   CHANNEL_INPUT_SOURCES,
@@ -58,6 +59,11 @@ interface SetupViewProps {
   onChangeMidiLearnTarget: (target: 'fader' | 'mute' | 'pan') => void;
   onDeleteMidiBinding: (idx: number) => void;
   onClearMidiBindings: () => void;
+  onApplyMidiPreset?: (presetId: MidiPresetId) => void;
+  sidechainKeyChId?: number | null;
+  duckDepthDb?: number;
+  onChangeSidechainKeyChId?: (chId: number | null) => void;
+  onChangeDuckDepthDb?: (db: number) => void;
   onResumeAudio: () => void;
   onToggleMuteDefaultOut: () => void;
   onTestOutputDevice: (deviceId: string, label: string) => void;
@@ -146,6 +152,11 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onChangeMidiLearnTarget,
   onDeleteMidiBinding,
   onClearMidiBindings,
+  onApplyMidiPreset,
+  sidechainKeyChId = null,
+  duckDepthDb = 10,
+  onChangeSidechainKeyChId,
+  onChangeDuckDepthDb,
   onResumeAudio,
   onToggleMuteDefaultOut,
   onTestOutputDevice,
@@ -927,6 +938,59 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     >
                       Xóa hết MIDI Map
                     </button>
+                  </div>
+                )}
+                {onApplyMidiPreset && (
+                  <div className="flex items-center gap-1 pt-1 border-t border-slate-800/80 flex-wrap">
+                    <span className="text-[6.2px] text-slate-400 font-bold">Preset:</span>
+                    {MIDI_CONTROLLER_PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => onApplyMidiPreset(p.id)}
+                        title={p.desc}
+                        className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-emerald-400 text-[6.5px] font-bold text-emerald-200 cursor-pointer"
+                      >
+                        {p.shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {onChangeSidechainKeyChId && (
+                  <div className="flex items-center justify-between gap-1 pt-1 border-t border-slate-800/80 text-[6.5px] font-mono-tech">
+                    <span className="text-amber-300 font-bold whitespace-nowrap">SC KEY:</span>
+                    <select
+                      aria-label="Kênh kích Sidechain Ducking"
+                      value={sidechainKeyChId ?? ''}
+                      onChange={(e) =>
+                        onChangeSidechainKeyChId(e.target.value ? Number(e.target.value) : null)
+                      }
+                      className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[6.5px] text-slate-200 min-w-0 flex-1"
+                    >
+                      <option value="">Auto Vocal</option>
+                      {channels
+                        .filter((c) => c.kind === 'input')
+                        .slice(0, 16)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.code} · {c.name}
+                          </option>
+                        ))}
+                    </select>
+                    {onChangeDuckDepthDb && (
+                      <select
+                        aria-label="Độ giảm Sidechain Ducking"
+                        value={duckDepthDb}
+                        onChange={(e) => onChangeDuckDepthDb(Number(e.target.value))}
+                        className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[6.5px] text-amber-200 shrink-0"
+                      >
+                        {[3, 6, 9, 10, 12, 15, 18].map((db) => (
+                          <option key={db} value={db}>
+                            -{db}dB
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                 )}
               </div>

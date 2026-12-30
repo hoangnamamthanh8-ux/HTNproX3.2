@@ -1,4 +1,8 @@
 import {
+  computeDuckTargetLinear,
+  isSidechainTriggerChannel,
+} from '../utils/consoleUpgrades';
+import {
   CH_15_EQ_FREQS,
   DRIVE_CROSSOVER_HZ,
   DRIVE_WAY_IDS,
@@ -3786,7 +3790,7 @@ export class MixerAudioEngine {
   processRealtimeDynamics(
     channels: MixerChannel[],
     nowMs: number,
-    opts?: { autoDucking?: boolean; duckDepthDb?: number },
+    opts?: { autoDucking?: boolean; duckDepthDb?: number; sidechainKeyChId?: number | null },
   ): {
     peakDb: number;
     rmsDb: number;
@@ -3888,9 +3892,7 @@ export class MixerAudioEngine {
 
       const isPotentialVocal =
         autoDuckEnabled &&
-        !ch.mute &&
-        !isMusicDuckTargetChannel(ch) &&
-        (ch.id <= 10 || ch.id === 13 || ch.inputSource === 'MIC' || /VOX|MIC|MC|LEAD|BGV/i.test(ch.name));
+        isSidechainTriggerChannel(ch, opts?.sidechainKeyChId, isMusicDuckTargetChannel(ch));
       const isDuganCh = this.duganEnabled && !ch.mute && duganActiveSet.has(ch.id);
 
       let st: { peakDb: number; rmsDb: number } | null = null;
@@ -3967,7 +3969,7 @@ export class MixerAudioEngine {
     }
 
     const duckingActive = autoDuckEnabled && vocalEnergyActive;
-    const duckLinear = duckingActive ? Math.pow(10, -(opts?.duckDepthDb ?? 10) / 20) : 1.0;
+    const duckLinear = computeDuckTargetLinear(duckingActive, opts?.duckDepthDb ?? 10);
     const duganNoiseFloor = 0.00018;
     const duganMinGain = Math.pow(10, this.duganMaxAttenDb / 20);
     const duganBlend = this.duganStrengthPct / 100;
@@ -3991,7 +3993,8 @@ export class MixerAudioEngine {
         continue;
       }
 
-      const shouldDuck = duckingActive && isMusicDuckTargetChannel(ch);
+      const isKeySelf = typeof opts?.sidechainKeyChId === 'number' && ch.id === opts.sidechainKeyChId;
+      const shouldDuck = duckingActive && !isKeySelf && isMusicDuckTargetChannel(ch);
       const target = shouldDuck ? duckLinear : 1.0;
       if (d.lastDuckTarget !== target) {
         d.lastDuckTarget = target;

@@ -1,7 +1,7 @@
 import React from 'react';
 import { APP_LOGO_URL } from '../data/consolePresets';
 import { EqBandKey, GlobalParams, MixerChannel } from '../types/mixer';
-import { RotaryKnob } from './Knob';
+import { X32GainLedKnob } from './X32GainLedKnob';
 
 interface LeftConsoleDeckProps {
   selectedChannel: MixerChannel;
@@ -86,11 +86,11 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
         : `R${Math.round(ch.pan)}`;
 
   return (
-    <div className="xl:w-[402px] xl:shrink-0 flex flex-col sm:flex-row items-stretch gap-1.5 h-full">
+    <div className="xl:w-[434px] xl:shrink-0 flex flex-col sm:flex-row items-stretch gap-1.5 h-full">
       {/* Left Module Group: Talkback/Preamp/Gate + DSP/EQ */}
-      <div className="xl:w-[318px] xl:shrink-0 flex flex-col sm:flex-row gap-1 h-full">
+      <div className="xl:w-[346px] xl:shrink-0 flex flex-col sm:flex-row gap-1 h-full">
         {/* Sub-Column 1: Talkback/Mon + Config/Preamp + Gate/Dynamics */}
-        <div className="sm:w-[186px] sm:shrink-0 flex flex-col justify-between gap-1 h-full">
+        <div className="sm:w-[202px] sm:shrink-0 flex flex-col justify-between gap-1 h-full">
           {/* TALKBACK / MONITOR */}
           <div className="mixer-module p-1.5">
             <div className="flex items-center justify-between border-b border-slate-800/80 pb-0.5 mb-1">
@@ -119,32 +119,32 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                 </button>
               </div>
               <div className="flex flex-col items-center">
-                <RotaryKnob
+                <X32GainLedKnob
                   label="MON LVL"
                   value={globalParams.monLevel}
                   min={0}
                   max={100}
                   defVal={80}
-                  size="md"
-                  ringColor="cyan"
+                  step={1}
+                  palette="cyan"
                   onChange={(v) => onUpdateGlobalParam('monLevel', v)}
                 />
-                <span className="text-[7px] font-bold text-slate-300 mt-0.5">
+                <span className="text-[6.5px] font-bold text-slate-300 mt-0.5">
                   MON LVL
                 </span>
               </div>
               <div className="flex flex-col items-center">
-                <RotaryKnob
+                <X32GainLedKnob
                   label="PHONES"
                   value={globalParams.talkLevel}
                   min={0}
                   max={100}
                   defVal={55}
-                  size="md"
-                  ringColor="amber"
+                  step={1}
+                  palette="amber"
                   onChange={(v) => onUpdateGlobalParam('talkLevel', v)}
                 />
-                <span className="text-[7px] font-bold text-slate-300 mt-0.5">
+                <span className="text-[6.5px] font-bold text-slate-300 mt-0.5">
                   PHONES
                 </span>
               </div>
@@ -182,17 +182,22 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
             </div>
             <div className="flex items-center justify-between gap-1 my-1">
               <div className="flex flex-col items-center">
-                <RotaryKnob
+                <X32GainLedKnob
                   label="GAIN"
                   value={ch.gain}
                   min={-12}
                   max={40}
                   defVal={12}
-                  size="lg"
-                  ringColor="amber"
+                  step={0.5}
+                  palette="gain"
+                  showStatusLeds
+                  phantomOn={ch.phantom48v}
+                  phaseOn={ch.phase}
+                  signalMeterRef={preampMeterRef}
+                  channelKey={ch.id}
                   onChange={(v) => onUpdateChannelField('gain', v)}
                 />
-                <span className="text-[7.5px] font-mono-tech font-bold text-amber-300 mt-0.5">
+                <span className="text-[7.5px] font-mono-tech font-bold text-amber-300 -mt-0.5 tabular-nums">
                   {ch.gain >= 0 ? '+' : ''}
                   {ch.gain.toFixed(1)}dB
                 </span>
@@ -210,17 +215,18 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
               </div>
 
               <div className="flex flex-col items-center">
-                <RotaryKnob
+                <X32GainLedKnob
                   label="LOW CUT"
                   value={ch.hpfFreq}
                   min={20}
                   max={400}
                   defVal={85}
-                  size="md"
-                  ringColor="cyan"
+                  step={1}
+                  palette="cyan"
+                  channelKey={ch.id}
                   onChange={(v) => onUpdateChannelField('hpfFreq', v)}
                 />
-                <span className="text-[7.5px] font-mono-tech font-bold text-sky-300 mt-0.5">
+                <span className="text-[7.5px] font-mono-tech font-bold text-sky-300 -mt-0.5 tabular-nums">
                   {Math.round(ch.hpfFreq)}Hz
                 </span>
               </div>
@@ -266,17 +272,18 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
             </div>
             <div className="flex items-center justify-between gap-1 my-1">
               <div className="flex flex-col items-center">
-                <RotaryKnob
+                <X32GainLedKnob
                   label="THRESH"
                   value={ch.gateThr}
                   min={-80}
                   max={-5}
                   defVal={-55}
-                  size="md"
-                  ringColor="green"
+                  step={1}
+                  palette="green"
+                  channelKey={ch.id}
                   onChange={(v) => onUpdateChannelField('gateThr', v)}
                 />
-                <span className="text-[7px] font-mono-tech text-emerald-300 mt-0.5">
+                <span className="text-[7px] font-mono-tech text-emerald-300 -mt-0.5 tabular-nums">
                   {Math.round(ch.gateThr)}dB
                 </span>
               </div>
@@ -284,7 +291,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
               <div className="flex items-end gap-1">
                 <div className="flex flex-col items-center">
                   <span className="text-[6px] text-slate-400">GT</span>
-                  <div className="w-1.5 h-8 bg-black border border-slate-800 rounded overflow-hidden flex flex-col justify-start">
+                  <div className="w-1.5 h-10 bg-black border border-slate-800 rounded overflow-hidden flex flex-col justify-start">
                     <div
                       ref={gateGrRef}
                       className="w-full bg-rose-500"
@@ -294,7 +301,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                 </div>
                 <div className="flex flex-col items-center">
                   <span className="text-[6px] text-slate-400">CP</span>
-                  <div className="w-1.5 h-8 bg-black border border-slate-800 rounded overflow-hidden flex flex-col justify-start">
+                  <div className="w-1.5 h-10 bg-black border border-slate-800 rounded overflow-hidden flex flex-col justify-start">
                     <div
                       ref={dynGrRef}
                       className="w-full bg-amber-400"
@@ -305,17 +312,18 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
               </div>
 
               <div className="flex flex-col items-center">
-                <RotaryKnob
+                <X32GainLedKnob
                   label="COMP"
                   value={ch.compThr}
                   min={-50}
                   max={0}
                   defVal={-18}
-                  size="md"
-                  ringColor="amber"
+                  step={1}
+                  palette="amber"
+                  channelKey={ch.id}
                   onChange={(v) => onUpdateChannelField('compThr', v)}
                 />
-                <span className="text-[7px] font-mono-tech text-amber-300 mt-0.5">
+                <span className="text-[7px] font-mono-tech text-amber-300 -mt-0.5 tabular-nums">
                   {Math.round(ch.compThr)}dB
                 </span>
               </div>
@@ -343,7 +351,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
         </div>
 
         {/* Sub-Column 2: DSP Transport + 4-Band Equaliser */}
-        <div className="sm:w-[128px] sm:shrink-0 flex flex-col justify-between gap-1 h-full">
+        <div className="sm:w-[140px] sm:shrink-0 flex flex-col justify-between gap-1 h-full">
           {/* DSP ENGINE + LIVE MIC */}
           <div className="mixer-module p-1.5">
             <div className="flex items-center justify-between mb-1">
@@ -431,32 +439,37 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
 
             <div className="flex items-center justify-around gap-1 my-1">
               <div className="flex flex-col items-center">
-                <RotaryKnob
+                <X32GainLedKnob
                   label="EQ GAIN"
                   value={curEqBand.gain}
                   min={-15}
                   max={15}
                   defVal={0}
-                  size="lg"
-                  ringColor="amber"
+                  step={0.5}
+                  fineStep={0.1}
+                  palette="amber"
+                  bipolar
+                  channelKey={`${ch.id}-${activeEqBand}`}
                   onChange={(v) => onUpdateEqBandParam('gain', v)}
                 />
-                <span className="text-[6.5px] font-bold text-slate-400 mt-0.5">
+                <span className="text-[6.5px] font-bold text-slate-400 -mt-0.5">
                   GAIN
                 </span>
               </div>
               <div className="flex flex-col items-center">
-                <RotaryKnob
+                <X32GainLedKnob
                   label="EQ FREQ"
                   value={curEqBand.freq}
                   min={30}
                   max={18000}
                   defVal={1000}
-                  size="lg"
-                  ringColor="cyan"
+                  step={10}
+                  fineStep={1}
+                  palette="cyan"
+                  channelKey={`${ch.id}-${activeEqBand}`}
                   onChange={(v) => onUpdateEqBandParam('freq', v)}
                 />
-                <span className="text-[6.5px] font-bold text-slate-400 mt-0.5">
+                <span className="text-[6.5px] font-bold text-slate-400 -mt-0.5">
                   FREQ
                 </span>
               </div>
@@ -509,7 +522,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
       </div>
 
       {/* 2. COMPACT MAIN BUS STRIP */}
-      <div className="xl:w-[80px] xl:shrink-0 mixer-module p-1.5 flex flex-col justify-between h-full">
+      <div className="xl:w-[84px] xl:shrink-0 mixer-module p-1.5 flex flex-col justify-between h-full">
         <div className="flex items-center justify-between border-b border-slate-800/80 pb-0.5">
           <span className="text-[8.5px] font-extrabold text-slate-300 uppercase">
             Main Bus
@@ -526,33 +539,36 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
         </button>
 
         <div className="flex flex-col items-center">
-          <RotaryKnob
+          <X32GainLedKnob
             label="PAN"
             value={ch.pan}
             min={-100}
             max={100}
             defVal={0}
-            size="md"
-            ringColor="cyan"
+            step={1}
+            palette="cyan"
+            bipolar
+            channelKey={ch.id}
             onChange={(v) => onUpdateChannelField('pan', v)}
           />
-          <span className="text-[7px] font-mono-tech font-bold text-sky-300 mt-0.5">
+          <span className="text-[7px] font-mono-tech font-bold text-sky-300 -mt-0.5">
             {panDisplay}
           </span>
         </div>
 
         <div className="flex flex-col items-center">
-          <RotaryKnob
+          <X32GainLedKnob
             label="FX SEND"
             value={ch.fxSend}
             min={0}
             max={100}
             defVal={25}
-            size="md"
-            ringColor="purple"
+            step={1}
+            palette="purple"
+            channelKey={ch.id}
             onChange={(v) => onUpdateChannelField('fxSend', v)}
           />
-          <span className="text-[7px] font-mono-tech font-bold text-purple-300 mt-0.5">
+          <span className="text-[7px] font-mono-tech font-bold text-purple-300 -mt-0.5 tabular-nums">
             FX {Math.round(ch.fxSend)}%
           </span>
         </div>

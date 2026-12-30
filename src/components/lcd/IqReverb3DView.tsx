@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { FolderOpen, Heart, Mic, Play, RotateCw, Save, Search, SlidersHorizontal, Trash2, Volume2, X } from 'lucide-react';
 import { audioEngine } from '../../audio/audioEngine';
 import { EchoBpmDivision, EchoParams, FxRackState, FxSlotId, FxSlotState, MixerChannel } from '../../types/mixer';
 import { computeDelayMsFromBpm, countActiveFxSendChannels } from '../../utils/dspMath';
+import { X32LedRingSvg, resolveX32Palette } from '../X32GainLedKnob';
 
 type IrCategory =
   | 'Ambi'
@@ -221,81 +222,75 @@ const OrangeArcKnob: React.FC<ArcKnobProps> = ({
   label,
   valueText,
   pct,
-  size = 64,
+  size = 60,
   accent = '#f59e0b',
   onChange,
   showStep = false,
 }) => {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const dragStartY = useRef<number | null>(null);
   const startPct = useRef<number>(pct);
-  const r = size * 0.41;
-  const cx = size / 2;
-  const cy = size / 2;
-  const circ = 2 * Math.PI * r;
-  const arcLen = circ * 0.75;
+  const [dragging, setDragging] = useState(false);
   const clamped = Math.max(0, Math.min(1, pct));
+  const palette = resolveX32Palette(accent);
 
   const onPointerDown = (e: React.PointerEvent) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStartY.current = e.clientY;
     startPct.current = clamped;
+    setDragging(true);
   };
   const onPointerMove = (e: React.PointerEvent) => {
     if (dragStartY.current === null) return;
     const dy = dragStartY.current - e.clientY;
-    onChange(Math.max(0, Math.min(1, startPct.current + dy / 140)));
+    const sens = e.shiftKey ? 0.3 : 1;
+    onChange(Math.max(0, Math.min(1, startPct.current + (dy / 140) * sens)));
   };
   const onPointerUp = () => {
     dragStartY.current = null;
+    setDragging(false);
   };
 
   return (
-    <div className="flex flex-col items-center select-none">
+    <div className="flex flex-col items-center select-none shrink-0">
       <div
+        role="slider"
+        tabIndex={0}
+        aria-label={label || 'FX Knob'}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(clamped * 100)}
+        title={label ? `${label}: ${valueText} • Kéo/Cuộn (Shift tinh chỉnh)` : `${valueText}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onWheel={(e) => {
           e.preventDefault();
-          onChange(Math.max(0, Math.min(1, clamped + (e.deltaY < 0 ? 0.03 : -0.03))));
+          const s = e.shiftKey ? 0.01 : 0.03;
+          onChange(Math.max(0, Math.min(1, clamped + (e.deltaY < 0 ? s : -s))));
         }}
         style={{ width: size, height: size }}
-        className="relative cursor-ns-resize touch-none flex items-center justify-center"
+        className={`relative cursor-ns-resize touch-none flex items-center justify-center rounded-full shrink-0 outline-none focus-visible:ring-1 focus-visible:ring-amber-400/80 transition-transform duration-150 ${
+          dragging ? 'scale-[1.04]' : ''
+        }`}
       >
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-          <circle
-            cx={cx}
-            cy={cy}
-            r={r}
-            fill="none"
-            stroke="rgba(148,163,184,0.28)"
-            strokeWidth={Math.max(3, size * 0.08)}
-            strokeDasharray={`${arcLen} ${circ}`}
-            strokeLinecap="round"
-            transform={`rotate(135 ${cx} ${cy})`}
-          />
-          <circle
-            cx={cx}
-            cy={cy}
-            r={r}
-            fill="none"
-            stroke={accent}
-            strokeWidth={Math.max(3.5, size * 0.09)}
-            strokeDasharray={`${arcLen * clamped} ${circ}`}
-            strokeLinecap="round"
-            transform={`rotate(135 ${cx} ${cy})`}
-          />
-        </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-          {showStep && <span className="text-[8px] text-slate-300 font-bold leading-none mb-0.5">+</span>}
-          <span className="text-[9.5px] font-mono-tech font-extrabold text-slate-100 leading-tight">
+        <X32LedRingSvg
+          uid={`fxk-${uid}`}
+          norm={clamped}
+          palette={palette}
+          dragging={dragging}
+          hidePointerLine
+        />
+        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none leading-none">
+          {showStep && <span className="text-[7px] text-slate-300 font-bold leading-none mb-0.5">+</span>}
+          <span className="text-[8.5px] font-mono-tech font-extrabold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] tabular-nums leading-tight">
             {valueText}
           </span>
-          {showStep && <span className="text-[8px] text-slate-400 font-bold leading-none mt-0.5">−</span>}
+          {showStep && <span className="text-[7px] text-slate-400 font-bold leading-none mt-0.5">−</span>}
         </div>
       </div>
-      {label && <span className="text-[8.5px] text-slate-400 font-bold mt-0.5">{label}</span>}
+      {label && <span className="text-[8px] text-slate-300 font-bold mt-0.5 leading-none">{label}</span>}
     </div>
   );
 };
@@ -1223,7 +1218,7 @@ export const IqReverb3DView: React.FC<IqReverb3DViewProps> = ({
           label="In"
           valueText={`${inGainDb >= 0 ? '+' : ''}${inGainDb.toFixed(1)}dB`}
           pct={(inGainDb + 24) / 36}
-          size={44}
+          size={60}
           onChange={(v) => setInGainDb(Number((v * 36 - 24).toFixed(1)))}
         />
 
@@ -1322,7 +1317,7 @@ export const IqReverb3DView: React.FC<IqReverb3DViewProps> = ({
           label="Wet Mix"
           valueText={`${Math.round(wetMixPct)}%`}
           pct={wetMixPct / 100}
-          size={44}
+          size={60}
           onChange={(v) => updateRevParam({ mix: Math.round(v * 100) })}
         />
       </div>
@@ -1356,7 +1351,7 @@ export const IqReverb3DView: React.FC<IqReverb3DViewProps> = ({
               label="Delay Time"
               valueText={`${Math.round(echoState.delayMs)}ms`}
               pct={echoState.delayMs / 800}
-              size={72}
+              size={60}
               accent="#38bdf8"
               onChange={(v) => updateDelayEcho({ delayMs: Math.round(40 + v * 760), bpmSync: false })}
             />
@@ -1364,7 +1359,7 @@ export const IqReverb3DView: React.FC<IqReverb3DViewProps> = ({
               label="Feedback"
               valueText={`${Math.round(echoState.repeatPct)}%`}
               pct={echoState.repeatPct / 95}
-              size={72}
+              size={60}
               accent="#f59e0b"
               onChange={(v) => updateDelayEcho({ repeatPct: Math.round(v * 95) })}
             />
@@ -1372,7 +1367,7 @@ export const IqReverb3DView: React.FC<IqReverb3DViewProps> = ({
               label="HPF Cut"
               valueText={`${Math.round(echoState.hpfHz)}Hz`}
               pct={(echoState.hpfHz - 20) / 580}
-              size={72}
+              size={60}
               accent="#34d399"
               onChange={(v) => updateDelayEcho({ hpfHz: Math.round(20 + v * 580) })}
             />
@@ -1380,7 +1375,7 @@ export const IqReverb3DView: React.FC<IqReverb3DViewProps> = ({
               label="LPF Damp"
               valueText={`${(echoState.lpfHz / 1000).toFixed(1)}k`}
               pct={(echoState.lpfHz - 1500) / 14500}
-              size={72}
+              size={60}
               accent="#a855f7"
               onChange={(v) => updateDelayEcho({ lpfHz: Math.round(1500 + v * 14500) })}
             />
@@ -1443,7 +1438,7 @@ export const IqReverb3DView: React.FC<IqReverb3DViewProps> = ({
                   label="Reverb Time"
                   valueText={`${timeScalePct}%`}
                   pct={Math.min(1, decaySec / 5.5)}
-                  size={58}
+                  size={60}
                   showStep
                   onChange={(v) => updateRevParam({ decay: Number(Math.max(0.2, v * 5.5).toFixed(2)) })}
                 />
@@ -1453,16 +1448,16 @@ export const IqReverb3DView: React.FC<IqReverb3DViewProps> = ({
                       label="Size"
                       valueText={`${Math.round(sizePct)}%`}
                       pct={sizePct / 100}
-                      size={40}
-                      accent="#cbd5e1"
+                      size={48}
+                      accent="#22d3ee"
                       onChange={(v) => updateRevParam({ size: Math.round(v * 100) })}
                     />
                     <OrangeArcKnob
                       label="Predelay"
                       valueText={`${Math.round(predelayMs)}ms`}
                       pct={predelayMs / 160}
-                      size={40}
-                      accent="#cbd5e1"
+                      size={48}
+                      accent="#22d3ee"
                       onChange={(v) => updateRevParam({ preDelay: Math.round(v * 160) })}
                     />
                   </div>

@@ -162,6 +162,7 @@ import {
   validateOscPort,
   verifyOfflineLicenseKey,
 } from './utils/dspMath';
+import { buildStereoLinkMirrorPatch } from './utils/consoleLink';
 
 const AUTOSAVE_KEY = 'htnprox_autosave_v1';
 const ECO_KEY = 'htnprox_eco_cpu_v1';
@@ -1334,29 +1335,16 @@ export default function App() {
                 midiController.sendCcFeedback(b, nextCh.mute ? 100 : 0),
               );
             }
+            if (patch.pan !== undefined) {
+              rt.filter((b) => b.chId === chId && b.target === 'pan').forEach((b) =>
+                midiController.sendCcFeedback(b, Math.round((nextCh.pan + 100) / 2)),
+              );
+            }
             return nextCh;
           }
           if (partner && c.id === partner.id) {
             const patch = updater(target!);
-            const mirror: Partial<MixerChannel> = {};
-            if (patch.fader !== undefined) mirror.fader = patch.fader;
-            if (patch.mute !== undefined) mirror.mute = patch.mute;
-            if (patch.solo !== undefined) mirror.solo = patch.solo;
-            if (patch.gain !== undefined) mirror.gain = patch.gain;
-            if (patch.eqOn !== undefined) mirror.eqOn = patch.eqOn;
-            if (patch.eqModel !== undefined) mirror.eqModel = patch.eqModel;
-            if (patch.eqBands !== undefined) mirror.eqBands = patch.eqBands;
-            if (patch.eq15Gains !== undefined) mirror.eq15Gains = patch.eq15Gains;
-            if (patch.hpfOn !== undefined) mirror.hpfOn = patch.hpfOn;
-            if (patch.hpfFreq !== undefined) mirror.hpfFreq = patch.hpfFreq;
-            if (patch.lpfOn !== undefined) mirror.lpfOn = patch.lpfOn;
-            if (patch.lpfFreq !== undefined) mirror.lpfFreq = patch.lpfFreq;
-            if (patch.gateOn !== undefined) mirror.gateOn = patch.gateOn;
-            if (patch.gateThr !== undefined) mirror.gateThr = patch.gateThr;
-            if (patch.compOn !== undefined) mirror.compOn = patch.compOn;
-            if (patch.compThr !== undefined) mirror.compThr = patch.compThr;
-            if (patch.sends !== undefined) mirror.sends = patch.sends;
-            if (patch.fxSend !== undefined) mirror.fxSend = patch.fxSend;
+            const mirror = buildStereoLinkMirrorPatch(patch);
             return { ...c, ...mirror };
           }
           return c;
@@ -1373,15 +1361,45 @@ export default function App() {
       pushPacketLog('RX', transportLabel, `${decoded.address} ${decoded.args.join(',')}`);
       const upd = parseOscParamUpdate(decoded);
       if (!upd) return;
+      const applyRemoteChannelPatch = (chId: number, patch: Partial<MixerChannel>) => {
+        setChannels((prev) => {
+          const target = prev.find((c) => c.id === chId);
+          const partner = target?.linked ? getLinkPartner(prev, target) : null;
+          const mirror = partner ? buildStereoLinkMirrorPatch(patch) : null;
+          return prev.map((c) => {
+            if (c.id === chId) {
+              const nextCh = { ...c, ...patch };
+              const rt = midiRuntimeRef.current.midiBindings;
+              if (patch.fader !== undefined) {
+                rt.filter((b) => b.chId === chId && b.target === 'fader').forEach((b) =>
+                  midiController.sendCcFeedback(b, nextCh.fader),
+                );
+              }
+              if (patch.mute !== undefined) {
+                rt.filter((b) => b.chId === chId && b.target === 'mute').forEach((b) =>
+                  midiController.sendCcFeedback(b, nextCh.mute ? 100 : 0),
+                );
+              }
+              if (patch.pan !== undefined) {
+                rt.filter((b) => b.chId === chId && b.target === 'pan').forEach((b) =>
+                  midiController.sendCcFeedback(b, Math.round((nextCh.pan + 100) / 2)),
+                );
+              }
+              return nextCh;
+            }
+            if (partner && mirror && c.id === partner.id) {
+              return { ...c, ...mirror };
+            }
+            return c;
+          });
+        });
+      };
       if (upd.kind === 'ch_fader' && upd.chId !== undefined && upd.faderPct !== undefined) {
-        const fader = upd.faderPct;
-        setChannels((prev) => prev.map((c) => (c.id === upd.chId ? { ...c, fader } : c)));
+        applyRemoteChannelPatch(upd.chId, { fader: upd.faderPct });
       } else if (upd.kind === 'ch_mute' && upd.chId !== undefined && upd.muted !== undefined) {
-        const mute = upd.muted;
-        setChannels((prev) => prev.map((c) => (c.id === upd.chId ? { ...c, mute } : c)));
+        applyRemoteChannelPatch(upd.chId, { mute: upd.muted });
       } else if (upd.kind === 'ch_pan' && upd.chId !== undefined && upd.pan !== undefined) {
-        const pan = upd.pan;
-        setChannels((prev) => prev.map((c) => (c.id === upd.chId ? { ...c, pan } : c)));
+        applyRemoteChannelPatch(upd.chId, { pan: upd.pan });
       } else if (upd.kind === 'master_fader' && upd.faderPct !== undefined) {
         const fader = upd.faderPct;
         setChannels((prev) => prev.map((c) => (c.isMaster ? { ...c, fader } : c)));
@@ -1822,17 +1840,24 @@ export default function App() {
     [recordUndoSnapshot],
   );
 
-  const handleToggleMuteGroup = useCallback((idx: number) => {
-    recordUndoSnapshot();
-    const ids = new Set(getMuteGroupChannelIds(idx));
-    setMuteGroups((prev) => {
-      const nextVal = !prev[idx];
-      const next = [...prev];
-      next[idx] = nextVal;
-      setChannels((chs) => chs.map((c) => (ids.has(c.id) ? { ...c, mute: nextVal } : c)));
-      return next;
-    });
-  }, [recordUndoSnapshot]);
+  const handleToggleMuteGroup = useCallback(
+    (idx: number) => {
+      recordUndoSnapshot();
+      const targetIds = getMuteGroupChannelIds(idx);
+      const idSet = new Set(targetIds);
+      const nextVal = !muteGroups[idx];
+      setMuteGroups((prev) => prev.map((v, i) => (i === idx ? nextVal : v)));
+      setChannels((chs) => chs.map((c) => (idSet.has(c.id) ? { ...c, mute: nextVal } : c)));
+      const rt = midiRuntimeRef.current.midiBindings;
+      targetIds.forEach((cid) => {
+        rt.filter((b) => b.chId === cid && b.target === 'mute').forEach((b) =>
+          midiController.sendCcFeedback(b, nextVal ? 100 : 0),
+        );
+        sendOscParam(`/ch/${String(cid).padStart(2, '0')}/mix/on`, nextVal ? 0 : 1);
+      });
+    },
+    [muteGroups, recordUndoSnapshot, sendOscParam],
+  );
 
   const handleRenameScene = useCallback((slot: number, rawName: string) => {
     const cleanTyping = String(rawName ?? '').slice(0, 16);
@@ -3633,6 +3658,13 @@ export default function App() {
           canUndoHeater={(heaterUndoMap[selectedChId]?.length || 0) > 0}
           hasCopiedChannel={Boolean(copiedChannel)}
           onSelectLcdPage={setActiveLcdPage}
+          onNavigatePage={(page, sub) => {
+            if (sub) {
+              setSetupSubTab(sub);
+              setSetupSubTabSignal((n) => n + 1);
+            }
+            setActiveLcdPage(page);
+          }}
           onToggleLcdExpanded={() => setLcdExpanded((v) => !v)}
           appTheme={appTheme}
           onChangeAppTheme={setAppTheme}
@@ -4425,6 +4457,14 @@ export default function App() {
         onToggleSolo={handleToggleSolo}
         onClearSolo={handleClearSolo}
         onToggleLink={handleToggleLink}
+        onToggleStripFlag={(chId, flag) =>
+          updateChannelWithLink(chId, (c) => {
+            if (flag === 'phantom48v') {
+              return c.kind === 'input' ? { phantom48v: !c.phantom48v } : {};
+            }
+            return { [flag]: !c[flag] };
+          })
+        }
         onFaderChange={handleFaderChange}
         onDriveFaderChange={handleDriveFaderChange}
         onDriveToggleMute={handleDriveToggleMute}
@@ -4537,6 +4577,12 @@ export default function App() {
             masterChannel={masterCh}
             channels={channels}
             roomEqActive={roomEqActive}
+            proQBands={proQBands}
+            onUpdateProQBands={(nextBands) => {
+              ensureAudio();
+              setRoomEqActive(true);
+              setProQBands(nextBands);
+            }}
             onToggleRoomEq={() => setRoomEqActive((v) => !v)}
             onUpdateMaster={(patch) => updateChannelWithLink(masterCh.id, () => patch)}
             onResetMasterEqFlat={() =>

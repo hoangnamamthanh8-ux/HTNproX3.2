@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { audioEngine } from '../../audio/audioEngine';
 import { CH_15_EQ_FREQS } from '../../data/consolePresets';
-import { EqBandKey, MixerChannel } from '../../types/mixer';
+import { EqBandKey, LcdPageId, MixerChannel } from '../../types/mixer';
 import { computeLogRtaSpectrum, evalCombinedChannelEqDb } from '../../utils/dspMath';
 import { MeterTickPayload } from './MetersHomeView';
 import { DynEqDeEsserStrip } from './DynEqDeEsserStrip';
@@ -19,6 +19,7 @@ interface ChEqViewProps {
   onUpdateBand: (band: EqBandKey, freq: number, gain: number) => void;
   onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
   onOpenEqRta?: () => void;
+  onNavigatePage?: (page: LcdPageId) => void;
   registerTick?: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
@@ -42,6 +43,7 @@ export const ChEqView: React.FC<ChEqViewProps> = ({
   onUpdateBand,
   onUpdateChannel,
   onOpenEqRta,
+  onNavigatePage,
   registerTick,
 }) => {
   const cvsRef = useRef<HTMLCanvasElement | null>(null);
@@ -282,8 +284,26 @@ export const ChEqView: React.FC<ChEqViewProps> = ({
               onClick={onOpenEqRta}
               className="hw-btn px-2 py-0.5 rounded text-[8px] font-extrabold text-cyan-300 border-cyan-500/40"
             >
-              15-Band EQ/RTA →
+              Pro-Q 4 →
             </button>
+          )}
+          {onNavigatePage && (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigatePage('LIBRARY')}
+                className="hw-btn px-2 py-0.5 rounded text-[8px] font-bold text-emerald-300"
+              >
+                Gate/Comp
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigatePage('AUTOFBE')}
+                className="hw-btn px-2 py-0.5 rounded text-[8px] font-bold text-amber-300"
+              >
+                FBE/Dugan
+              </button>
+            </>
           )}
           <button
             type="button"

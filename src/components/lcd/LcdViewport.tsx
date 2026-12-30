@@ -53,6 +53,8 @@ import { InOutPatchbayView } from './InOutPatchbayView';
 import { MatrixMr32View } from './MatrixMr32View';
 import { MeterTickPayload, MetersHomeView } from './MetersHomeView';
 import { SetupView } from './SetupView';
+import { ConsoleStripLinkBar } from './ConsoleStripLinkBar';
+import { audioEngine } from '../../audio/audioEngine';
 
 interface LcdViewportProps {
   activeLcdPage: LcdPageId;
@@ -104,6 +106,7 @@ interface LcdViewportProps {
   canUndoHeater: boolean;
   hasCopiedChannel: boolean;
   onSelectLcdPage: (page: LcdPageId) => void;
+  onNavigatePage?: (page: LcdPageId, setupSub?: SetupSubTab) => void;
   onToggleLcdExpanded: () => void;
   appTheme?: AppThemeId;
   onChangeAppTheme?: (theme: AppThemeId) => void;
@@ -796,6 +799,30 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
           </div>
         </div>
 
+        {/* Persistent Live Per-Channel Signal Chain Bar (Links every console module) */}
+        <ConsoleStripLinkBar
+          channel={selectedChannel}
+          channels={props.channels}
+          activeLcdPage={activeLcdPage}
+          matrixMr32={props.matrixMr32}
+          multiInputRoutes={props.multiInputRoutes}
+          multiOutputRoutes={props.multiOutputRoutes}
+          sendsOnFaderIdx={props.sendsOnFaderIdx}
+          autoFbeActive={props.autoFbeActive}
+          roomEqActive={props.roomEqActive}
+          geqActive={geq.active}
+          duganEnabled={audioEngine.getDuganTelemetry().enabled}
+          speakerLimiterOn={audioEngine.getMasterLoudnessTelemetry().speakerLimitEnabled}
+          autoDucking={props.autoDucking}
+          duckingActive={props.duckingActive}
+          bpm={props.bpm}
+          onNavigatePage={(page, sub) => {
+            if (props.onNavigatePage) props.onNavigatePage(page, sub);
+            else onSelectLcdPage(page);
+          }}
+          onTapTempo={props.onTapTempo}
+        />
+
         {/* Active LCD View */}
         {(activeLcdPage === 'METERS' || activeLcdPage === 'ROUTING') && (
           <MetersHomeView
@@ -839,6 +866,10 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onUpdateBand={props.onUpdateEqBand}
             onUpdateChannel={props.onUpdateChannel}
             onOpenEqRta={props.onOpenEqRta}
+            onNavigatePage={(page) => {
+              if (props.onNavigatePage) props.onNavigatePage(page);
+              else onSelectLcdPage(page);
+            }}
             registerTick={props.registerTick}
           />
         )}
@@ -1029,8 +1060,14 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
               props.onSelectFxSlot(slotId);
               onSelectLcdPage('EFFECTS');
             }}
-            onOpenConnect={() => onSelectLcdPage('CONNECT')}
-            onNavigatePage={(page) => onSelectLcdPage(page)}
+            onOpenConnect={() => {
+              if (props.onNavigatePage) props.onNavigatePage('SETUP', 'connect');
+              else onSelectLcdPage('CONNECT');
+            }}
+            onNavigatePage={(page) => {
+              if (props.onNavigatePage) props.onNavigatePage(page);
+              else onSelectLcdPage(page);
+            }}
             registerTick={props.registerTick}
           />
         )}

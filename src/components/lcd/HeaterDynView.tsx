@@ -456,9 +456,9 @@ export const HeaterDynView: React.FC<HeaterDynViewProps> = ({
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-1 overflow-y-auto pr-0.5 bg-[#11141b] rounded p-1">
       {/* Top Section: Input Meter + Spectrum/Dynamic Graph + Output Meter */}
-      <div className="flex items-stretch gap-1.5 h-[122px] shrink-0">
+      <div className="flex items-stretch gap-1.5 min-h-[128px] shrink-0">
         {/* Left Input Meter + Trim */}
-        <div className="w-14 bg-[#0d1016] border border-[#232937] rounded px-1 py-1 flex flex-col items-center justify-between gap-0.5">
+        <div className="w-[62px] bg-[#0d1016] border border-[#232937] rounded px-1 py-1 flex flex-col items-center justify-between gap-0.5 shrink-0">
           <span className="text-[7px] font-bold text-slate-300 leading-none">Input</span>
           <div className="flex items-center gap-0.5 h-11 shrink-0">
             <div className="flex flex-col justify-between h-full text-[5.5px] font-mono-tech text-slate-500 pr-0.5 leading-none">
@@ -513,7 +513,7 @@ export const HeaterDynView: React.FC<HeaterDynViewProps> = ({
         </div>
 
         {/* Right Output Meter + Trim */}
-        <div className="w-14 bg-[#0d1016] border border-[#232937] rounded px-1 py-1 flex flex-col items-center justify-between gap-0.5">
+        <div className="w-[62px] bg-[#0d1016] border border-[#232937] rounded px-1 py-1 flex flex-col items-center justify-between gap-0.5 shrink-0">
           <span className="text-[7px] font-bold text-slate-300 leading-none">Output</span>
           <div className="flex items-center gap-0.5 h-11 shrink-0">
             <div className="w-1.5 h-full bg-black rounded-sm overflow-hidden flex flex-col justify-end">

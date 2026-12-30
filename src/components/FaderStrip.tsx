@@ -13,6 +13,8 @@ export interface StripMeterHandles {
   slot: HTMLDivElement | null;
 }
 
+export type StripToggleFlag = 'eqOn' | 'gateOn' | 'compOn' | 'phantom48v';
+
 interface FaderStripProps {
   channel: MixerChannel;
   partner: MixerChannel | null;
@@ -22,6 +24,7 @@ interface FaderStripProps {
   onToggleMute: (chId: number) => void;
   onToggleSolo: (chId: number) => void;
   onToggleLink: (chId: number) => void;
+  onToggleStripFlag?: (chId: number, flag: StripToggleFlag) => void;
   onFaderChange: (chId: number, pct: number) => void;
   onRegisterMeterRef: (chId: number, handles: StripMeterHandles | null) => void;
   onOpenPopup?: (chId: number) => void;
@@ -37,6 +40,7 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
     onToggleMute,
     onToggleSolo,
     onToggleLink,
+    onToggleStripFlag,
     onFaderChange,
     onRegisterMeterRef,
     onOpenPopup,
@@ -126,13 +130,27 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
         ? 'MAIN LR'
         : 'FX BUS';
 
-    const customLcdStyle: React.CSSProperties | undefined = ch.customColor
-      ? {
-          background: `linear-gradient(180deg, ${ch.customColor} 0%, ${shadeHexColor(ch.customColor, 0.74)} 100%)`,
-          color: getContrastInkForHex(ch.customColor),
-          borderColor: shadeHexColor(ch.customColor, 0.55),
-        }
-      : undefined;
+    const isGreenishCustom = (() => {
+      if (!ch.customColor) return false;
+      const m = /^#?([0-9a-f]{6})$/i.exec(ch.customColor.trim());
+      if (!m) return false;
+      const r = parseInt(m[1].slice(0, 2), 16);
+      const g = parseInt(m[1].slice(2, 4), 16);
+      const b = parseInt(m[1].slice(4, 6), 16);
+      return g > r + 28 && g > b + 20;
+    })();
+    const useAltCyanSelected = ch.color === 'green' || isGreenishCustom;
+
+    const customLcdStyle: React.CSSProperties | undefined =
+      !isSelected && ch.customColor
+        ? {
+            background: `linear-gradient(180deg, ${ch.customColor} 0%, ${shadeHexColor(ch.customColor, 0.74)} 100%)`,
+            color: getContrastInkForHex(ch.customColor),
+            borderColor: shadeHexColor(ch.customColor, 0.55),
+          }
+        : undefined;
+
+    const isInputCh = ch.kind === 'input';
 
     const pctFromClientY = (clientY: number) => {
       const rect = trackRef.current?.getBoundingClientRect();
@@ -148,7 +166,7 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
         className={stripCls}
         onDoubleClick={(e) => {
           const target = e.target as HTMLElement;
-          if (target.closest('button[id^="btn-mute-"], button[id^="btn-solo-"], button[id^="btn-link-"]')) {
+          if (target.closest('button[id^="btn-mute-"], button[id^="btn-solo-"], button[id^="btn-link-"], .strip-ch-flag-btn')) {
             return;
           }
           onSelect(ch.id);
@@ -168,20 +186,88 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
           }
         }}
       >
-        <button
-          type="button"
-          onClick={() => onSelect(ch.id)}
+        {/* Unified Top CH Tile (replaces SELECT button + separate EQ/DY/CP bar + lower LCD) */}
+        <div
+          role="button"
+          tabIndex={0}
           aria-pressed={isSelected}
           aria-label={`Select ${ch.code} ${ch.name}`}
-          className={`strip-select-key ${isSelected ? 'is-active' : ''}`}
+          onClick={() => onSelect(ch.id)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onSelect(ch.id);
+            }
+          }}
+          style={customLcdStyle}
+          className={`strip-ch-tile ${
+            !isSelected && !ch.customColor ? `scribble-${ch.color}` : ''
+          } ${isSelected ? `is-selected-ch${useAltCyanSelected ? ' is-alt-cyan' : ''}` : ''}`}
+          title={`Chọn ${ch.code} ${ch.name} • Nhấn đúp mở chi tiết kênh`}
         >
-          SELECT
-        </button>
-
-        <div className="strip-eqdy-bar" aria-hidden="true">
-          <span className={`strip-eqdy-flag ${ch.eqOn ? 'on-eq' : ''}`}>EQ</span>
-          <span className={`strip-eqdy-flag ${ch.gateOn ? 'on-dy' : ''}`}>DY</span>
-          <span className={`strip-eqdy-flag ${ch.compOn ? 'on-cp' : ''}`}>CP</span>
+          <span className="strip-ch-sel-led" aria-hidden="true" />
+          <div className="text-[6.5px] font-mono-tech font-extrabold leading-tight flex items-center justify-between whitespace-nowrap opacity-95">
+            <span>{ch.code}</span>
+            <StripIconSvg iconKey={resolveChannelIconKey(ch)} size={9} />
+          </div>
+          <div className="text-[8.5px] font-extrabold leading-tight truncate text-left">
+            {ch.name}
+          </div>
+          <div className="strip-ch-flags" aria-label={`Trạng thái ${ch.code}`}>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleStripFlag?.(ch.id, 'eqOn');
+              }}
+              aria-pressed={ch.eqOn}
+              title={`Bật/Tắt EQ (${ch.code})`}
+              className={`strip-ch-flag-btn ${ch.eqOn ? 'on-eq' : ''}`}
+            >
+              EQ
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleStripFlag?.(ch.id, 'gateOn');
+              }}
+              aria-pressed={ch.gateOn}
+              title={`Bật/Tắt Gate/Dyn (${ch.code})`}
+              className={`strip-ch-flag-btn ${ch.gateOn ? 'on-dy' : ''}`}
+            >
+              DY
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleStripFlag?.(ch.id, 'compOn');
+              }}
+              aria-pressed={ch.compOn}
+              title={`Bật/Tắt Comp (${ch.code})`}
+              className={`strip-ch-flag-btn ${ch.compOn ? 'on-cp' : ''}`}
+            >
+              CP
+            </button>
+            <button
+              type="button"
+              disabled={!isInputCh}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isInputCh) onToggleStripFlag?.(ch.id, 'phantom48v');
+              }}
+              aria-pressed={Boolean(ch.phantom48v)}
+              title={
+                isInputCh
+                  ? `Bật/Tắt nguồn Phantom 48V (${ch.code})`
+                  : 'Nguồn 48V chỉ áp dụng cho kênh Input'
+              }
+              className={`strip-ch-flag-btn ${ch.phantom48v ? 'on-48v' : ''}`}
+            >
+              48V
+            </button>
+          </div>
         </div>
 
         <div className="strip-tel-row">
@@ -226,24 +312,6 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
           className={`strip-solo-key ${ch.solo ? 'is-active' : ''}`}
         >
           SOLO
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onSelect(ch.id)}
-          className={`scribble-lcd ${ch.customColor ? '' : `scribble-${ch.color}`} w-full rounded px-1 py-0.5 cursor-pointer text-left`}
-          style={customLcdStyle}
-          aria-label={`${ch.code} ${ch.name}`}
-        >
-          <div className="text-[6.5px] font-mono-tech font-extrabold leading-tight flex items-center justify-between whitespace-nowrap opacity-90">
-            <span>{ch.code}</span>
-            <span>
-              <StripIconSvg iconKey={resolveChannelIconKey(ch)} size={9} />
-            </span>
-          </div>
-          <div className="text-[8.5px] font-extrabold leading-tight truncate text-left">
-            {ch.name}
-          </div>
         </button>
 
         <button

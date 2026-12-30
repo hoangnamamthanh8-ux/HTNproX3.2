@@ -240,6 +240,114 @@ body {
 .scribble-red    { background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%); color: #fff5f5; border-color: #7f1d1d; }
 .scribble-green  { background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%); color: #041208; border-color: #166534; }
 
+/* Unified Top CH Select Tile (replaces separate SELECT button + EQ/DY/CP bar + lower LCD) */
+.strip-ch-tile {
+  width: 100%;
+  border-radius: 3px;
+  padding: 2.5px 2px 2px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5px;
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  border: 1px solid rgba(0, 0, 0, 0.72);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.3), inset 0 -1px 2px rgba(0, 0, 0, 0.35);
+  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, filter 0.12s ease;
+}
+.strip-ch-tile:hover {
+  filter: brightness(1.08);
+}
+.strip-ch-tile:focus-visible {
+  outline: 1.5px solid #fef08a;
+  outline-offset: 0;
+}
+.strip-ch-tile.is-selected-ch {
+  background: linear-gradient(180deg, #a7f3d0 0%, #22c55e 52%, #15803d 100%) !important;
+  color: #022010 !important;
+  border-color: #bbf7d0 !important;
+  box-shadow:
+    0 0 10px rgba(34, 197, 94, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.25) !important;
+}
+.strip-ch-tile.is-selected-ch.is-alt-cyan {
+  background: linear-gradient(180deg, #cffafe 0%, #06b6d4 52%, #0e7490 100%) !important;
+  color: #041d26 !important;
+  border-color: #a5f3fc !important;
+  box-shadow:
+    0 0 10px rgba(34, 211, 238, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.25) !important;
+}
+.strip-ch-sel-led {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: transparent;
+  pointer-events: none;
+}
+.strip-ch-tile.is-selected-ch .strip-ch-sel-led {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.4), #ffffff, rgba(255, 255, 255, 0.4));
+  box-shadow: 0 0 6px #ffffff;
+}
+.strip-ch-flags {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  padding: 1px;
+  border-radius: 2px;
+  background: rgba(5, 8, 14, 0.78);
+  border: 1px solid rgba(0, 0, 0, 0.45);
+}
+.strip-ch-flag-btn {
+  border: none;
+  border-radius: 1.5px;
+  padding: 1px 0;
+  background: rgba(30, 41, 59, 0.55);
+  color: #64748b;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 5.5px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.1s ease, color 0.1s ease, box-shadow 0.1s ease;
+}
+.strip-ch-flag-btn:hover:not(:disabled) {
+  color: #e2e8f0;
+  background: rgba(51, 65, 85, 0.85);
+}
+.strip-ch-flag-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.strip-ch-flag-btn.on-eq {
+  background: rgba(234, 179, 8, 0.25);
+  color: #fde047;
+  box-shadow: inset 0 0 0 0.5px rgba(250, 204, 21, 0.65);
+}
+.strip-ch-flag-btn.on-dy {
+  background: rgba(34, 197, 94, 0.25);
+  color: #4ade80;
+  box-shadow: inset 0 0 0 0.5px rgba(74, 222, 128, 0.65);
+}
+.strip-ch-flag-btn.on-cp {
+  background: rgba(56, 189, 248, 0.25);
+  color: #38bdf8;
+  box-shadow: inset 0 0 0 0.5px rgba(56, 189, 248, 0.65);
+}
+.strip-ch-flag-btn.on-48v {
+  background: rgba(239, 68, 68, 0.34);
+  color: #fca5a5;
+  box-shadow: inset 0 0 0 0.5px rgba(248, 113, 113, 0.85), 0 0 4px rgba(239, 68, 68, 0.45);
+}
+
 /* Hardware Fader Bay & Flush Channel Strips */
 .fader-bay-unified {
   background: #0a0c10;
@@ -614,8 +722,8 @@ body {
 }
 .meters-home-right-col {
   display: grid;
-  grid-template-rows: minmax(0, 1.18fr) minmax(0, 0.92fr);
-  gap: 5px;
+  grid-template-rows: minmax(0, 1.78fr) minmax(0, 0.68fr);
+  gap: 4px;
   flex: 1 1 0%;
   min-height: 0;
   min-width: 0;

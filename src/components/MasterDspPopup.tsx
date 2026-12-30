@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MixerChannel } from '../types/mixer';
+import { MixerChannel, ProQBand } from '../types/mixer';
 import { audioEngine } from '../audio/audioEngine';
 import { CompGateTransferView } from './lcd/CompGateTransferView';
 import { MeterTickPayload } from './lcd/MetersHomeView';
+import { DynamicEq6BandRack } from './DynamicEq6BandRack';
 
 const SPEAKER_LIM_STORAGE_KEY = 'htnprox_speaker_lim_v1';
 
@@ -10,6 +11,8 @@ export interface MasterDspPopupProps {
   masterChannel: MixerChannel;
   channels: MixerChannel[];
   roomEqActive: boolean;
+  proQBands?: ProQBand[];
+  onUpdateProQBands?: (bands: ProQBand[]) => void;
   onToggleRoomEq: () => void;
   onUpdateMaster: (patch: Partial<MixerChannel>) => void;
   onResetMasterEqFlat: () => void;
@@ -26,12 +29,15 @@ export const MasterDspPopup: React.FC<MasterDspPopupProps> = ({
   masterChannel: m,
   channels,
   roomEqActive,
+  proQBands,
+  onUpdateProQBands,
   onToggleRoomEq,
   onUpdateMaster,
   onResetMasterEqFlat,
   onClose,
   onRegisterLiveTick,
 }) => {
+  const [activeTab, setActiveTab] = useState<'dyneq6' | 'dynamics'>('dyneq6');
   const compGateTickRef = useRef<((info: MeterTickPayload) => void) | null>(null);
   const [limEnabled, setLimEnabled] = useState<boolean>(() => {
     try {
@@ -122,35 +128,74 @@ export const MasterDspPopup: React.FC<MasterDspPopupProps> = ({
       onClick={onClose}
     >
       <div
-        className="app-popup-surface w-full max-w-2xl max-h-[90vh] rounded-2xl border border-sky-500/45 bg-gradient-to-b from-[#101829] via-[#0a0f1c] to-[#060911] shadow-[0_28px_80px_rgba(0,0,0,0.9)] flex flex-col overflow-hidden"
+        className="app-popup-surface w-full max-w-5xl max-h-[92vh] rounded-2xl border border-sky-500/45 bg-gradient-to-b from-[#101829] via-[#0a0f1c] to-[#060911] shadow-[0_28px_80px_rgba(0,0,0,0.9)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800/90 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800/90 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="px-2.5 py-1 rounded-lg bg-sky-600/30 border border-sky-400/70 text-xs font-extrabold text-sky-100">
               MASTER L/R
             </div>
             <div>
               <div className="text-sm font-extrabold text-white leading-tight">
-                Master DSP — EQ · COMP · GATE · LIMITER
+                Master DSP — 6-Band Dynamic EQ · Limiter · Comp
               </div>
               <div className="text-[10px] font-mono-tech text-slate-400">
                 Chỉnh trực tiếp tổng âm thanh đầu ra &amp; bảo vệ loa sân khấu
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Đóng Master DSP"
-            className="w-8 h-8 rounded-full bg-slate-900 border border-slate-700 text-slate-300 hover:text-white cursor-pointer"
-          >
-            ✕
-          </button>
+
+          <div className="flex items-center gap-2">
+            <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+              <button
+                type="button"
+                onClick={() => setActiveTab('dyneq6')}
+                className={`px-2.5 py-1 rounded-md text-[10px] font-extrabold cursor-pointer transition ${
+                  activeTab === 'dyneq6'
+                    ? 'bg-emerald-500/25 border border-emerald-400/80 text-emerald-200'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                6-BAND DYN EQ
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('dynamics')}
+                className={`px-2.5 py-1 rounded-md text-[10px] font-extrabold cursor-pointer transition ${
+                  activeTab === 'dynamics'
+                    ? 'bg-amber-500/25 border border-amber-400/80 text-amber-200'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                LOUDNESS / COMP / GATE
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Đóng Master DSP"
+              className="w-8 h-8 rounded-full bg-slate-900 border border-slate-700 text-slate-300 hover:text-white cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
         <div className="p-3 flex flex-col gap-2.5 overflow-y-auto flex-1 min-h-0">
+          {activeTab === 'dyneq6' && (
+            <DynamicEq6BandRack
+              storageKey="htnprox_master_dyneq6_v1"
+              seedProQBands={proQBands}
+              bypassed={!roomEqActive}
+              onSyncProQBands={onUpdateProQBands}
+              titleLabel="Master L/R — 6-Band Dynamic Mastering EQ (Live RTA)"
+            />
+          )}
+
+          {activeTab === 'dynamics' && (
+          <>
           {/* Master Loudness & Stage Speaker Protection Card */}
           <div className="rounded-xl border border-amber-500/35 bg-[#0b101b] p-2.5 flex flex-col gap-2 shrink-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -367,6 +412,8 @@ export const MasterDspPopup: React.FC<MasterDspPopupProps> = ({
               }}
             />
           </div>
+          </>
+          )}
         </div>
 
         <div className="flex items-center justify-end px-4 py-2.5 border-t border-slate-800/90 bg-[#070a12] shrink-0">

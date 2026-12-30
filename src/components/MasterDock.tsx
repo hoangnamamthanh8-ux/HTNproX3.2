@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { BANK_LAYERS, DRIVE_WAY_IDS, SOF_LABELS } from '../data/consolePresets';
 import { BankLayerId, DriveRackState, DriveWayId, DriveWayState, MixerChannel } from '../types/mixer';
 import { faderToDbLabel, getActiveBankLayout, getLinkPartner } from '../utils/dspMath';
-import { FaderStrip, StripMeterHandles } from './FaderStrip';
+import { FaderStrip, StripMeterHandles, StripToggleFlag } from './FaderStrip';
 
 export interface DriveMeterHandles {
   rail: HTMLDivElement | null;
@@ -241,6 +241,7 @@ interface MasterDockProps {
   onToggleSolo: (chId: number) => void;
   onClearSolo?: () => void;
   onToggleLink: (chId: number) => void;
+  onToggleStripFlag?: (chId: number, flag: StripToggleFlag) => void;
   onFaderChange: (chId: number, pct: number) => void;
   onDriveFaderChange: (wayId: DriveWayId, pct: number) => void;
   onDriveToggleMute: (wayId: DriveWayId) => void;
@@ -275,6 +276,7 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
   onToggleSolo,
   onClearSolo,
   onToggleLink,
+  onToggleStripFlag,
   onFaderChange,
   onDriveFaderChange,
   onDriveToggleMute,
@@ -324,6 +326,7 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
       onToggleMute={onToggleMute}
       onToggleSolo={onToggleSolo}
       onToggleLink={onToggleLink}
+      onToggleStripFlag={onToggleStripFlag}
       onFaderChange={onFaderChange}
       onRegisterMeterRef={onRegisterMeterRef}
       onOpenPopup={onOpenChannelPopup}

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { buildStereoLinkMirrorPatch, buildChannelSignalSummary } from './consoleLink';
 import {
   faderPctToLinearGain,
   faderToDbLabel,
@@ -1116,4 +1117,61 @@ test('analyzeRoomFxCapture detects echo delayMs, reverb decay time, and 15-band 
   assert.equal(modePreset.echoDelayMs, res.echoDelayMs);
   assert.equal(modePreset.reverbTimeSec, res.reverbTimeSec);
   assert.equal(modePreset.capturedAt, '12:05:10');
+});
+
+test('consoleLink mirrors full stereo-link DSP/routing safely and summarizes signal chain accurately', () => {
+  const mirror = buildStereoLinkMirrorPatch({
+    fader: 76,
+    pan: -80,
+    eqOn: true,
+    dynEqOn: true,
+    dynEqFreq: 320,
+    deEsserOn: true,
+    deEsserFreq: 6800,
+    phase: true,
+    phantom48v: true,
+    grpIdx: 2,
+    dcaIdx: 1,
+    recallSafe: true,
+    sends: [40, 25, 0, 0, 50, 50, 50],
+  });
+  assert.equal(mirror.fader, 76);
+  assert.equal(mirror.pan, 80);
+  assert.equal(mirror.dynEqOn, true);
+  assert.equal(mirror.dynEqFreq, 320);
+  assert.equal(mirror.deEsserOn, true);
+  assert.equal(mirror.deEsserFreq, 6800);
+  assert.equal(mirror.phase, true);
+  assert.equal(mirror.phantom48v, true);
+  assert.equal(mirror.grpIdx, 2);
+  assert.equal(mirror.dcaIdx, 1);
+  assert.equal(mirror.recallSafe, true);
+  assert.deepEqual(mirror.sends, [40, 25, 0, 0, 50, 50, 50]);
+
+  const channels = createInitialChannels();
+  const ch1 = {
+    ...channels[0],
+    eqOn: true,
+    hpfOn: true,
+    hpfFreq: 95,
+    dynEqOn: true,
+    deEsserOn: true,
+    gateOn: true,
+    compOn: true,
+    grpIdx: 0,
+    dcaIdx: 1,
+    sends: [55, 30, 0, 0, 45, 45, 50],
+    fbeNotches: [{ freq: 2400, q: 12, gain: -6, active: true }],
+  };
+  const summary = buildChannelSignalSummary(ch1, channels, {
+    inputRouteLabel: 'USB IN',
+    autoFbeActive: true,
+  });
+  assert.equal(summary.inputLabel, 'USB IN');
+  assert.equal(summary.eqLabel, 'EQ 95');
+  assert.equal(summary.dynLabel, 'DYN+DS');
+  assert.equal(summary.fbeNotchCount, 1);
+  assert.equal(summary.gateCompLabel, 'G+C');
+  assert.equal(summary.fxSendCount, 2);
+  assert.equal(summary.busLabel, 'G1·D2');
 });

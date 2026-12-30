@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { DriveHardwareOutPair, DriveRackState, DriveRouteTarget, DriveWayId } from '../types/mixer';
 import { faderToDbLabel, formatHzCompact } from '../utils/dspMath';
+import { DynamicEq6BandRack } from './DynamicEq6BandRack';
 
 export interface DriveCrossoverPopupProps {
   driveRack: DriveRackState;
@@ -67,6 +68,7 @@ export const DriveCrossoverPopup: React.FC<DriveCrossoverPopupProps> = ({
   onEnsureAudio,
 }) => {
   const [selectedWay, setSelectedWay] = useState<DriveWayId>(initialWayId);
+  const [viewMode, setViewMode] = useState<'crossover' | 'dyneq6'>('crossover');
   const [hoverTarget, setHoverTarget] = useState<string | null>(null);
   const [activeHint, setActiveHint] = useState<string | null>(null);
   const [phaseReadout, setPhaseReadout] = useState(() =>
@@ -495,7 +497,7 @@ export const DriveCrossoverPopup: React.FC<DriveCrossoverPopupProps> = ({
       onClick={onClose}
     >
       <div
-        className="app-popup-surface w-full max-w-4xl rounded-2xl border border-amber-500/45 bg-gradient-to-b from-[#0f131f] via-[#090b12] to-[#05060a] shadow-[0_28px_80px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col"
+        className="app-popup-surface w-full max-w-5xl max-h-[92vh] rounded-2xl border border-amber-500/45 bg-gradient-to-b from-[#0f131f] via-[#090b12] to-[#05060a] shadow-[0_28px_80px_rgba(0,0,0,0.9)] overflow-y-auto flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header + Direct Synced Pills */}
@@ -588,9 +590,30 @@ export const DriveCrossoverPopup: React.FC<DriveCrossoverPopupProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-[9px] font-mono-tech text-slate-400 hidden md:inline">
-              Kéo đường dọc = cắt tần • Kéo vùng = Gain • Đúp chuột = Đảo pha • Shift+Cuộn = Delay
-            </span>
+            <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode('crossover')}
+                className={`px-2 py-0.5 rounded text-[9px] font-extrabold cursor-pointer transition ${
+                  viewMode === 'crossover'
+                    ? 'bg-amber-500/25 border border-amber-400/80 text-amber-200'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                CROSSOVER 3-WAY
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('dyneq6')}
+                className={`px-2 py-0.5 rounded text-[9px] font-extrabold cursor-pointer transition ${
+                  viewMode === 'dyneq6'
+                    ? 'bg-emerald-500/25 border border-emerald-400/80 text-emerald-200'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                6-BAND DYN EQ
+              </button>
+            </div>
             <button
               type="button"
               onClick={onClose}
@@ -602,27 +625,37 @@ export const DriveCrossoverPopup: React.FC<DriveCrossoverPopupProps> = ({
           </div>
         </div>
 
-        {/* Clean Unobstructed Direct-Edit Crossover Graph */}
-        <div className="relative h-[280px] sm:h-[320px] w-full bg-[#05070c]">
-          <canvas
-            ref={canvasRef}
-            onPointerDown={(e) => handleCanvasPointer(e, 'down')}
-            onPointerMove={(e) => handleCanvasPointer(e, 'move')}
-            onPointerUp={(e) => handleCanvasPointer(e, 'up')}
-            onPointerCancel={(e) => handleCanvasPointer(e, 'up')}
-            onPointerLeave={() => {
-              if (!dragRef.current) setHoverTarget(null);
-            }}
-            onWheel={handleCanvasWheel}
-            onDoubleClick={handleCanvasDoubleClick}
-            className={`w-full h-full block touch-none ${cursorClass}`}
-          />
-          {activeHint && (
-            <div className="pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-slate-900/95 border border-amber-400/70 text-[10px] font-mono-tech font-extrabold text-amber-200 shadow-lg">
-              {activeHint}
-            </div>
-          )}
-        </div>
+        {/* Main Graph: 3-Way Crossover OR 6-Band Dynamic EQ per Drive Way */}
+        {viewMode === 'crossover' ? (
+          <div className="relative h-[280px] sm:h-[320px] w-full bg-[#05070c]">
+            <canvas
+              ref={canvasRef}
+              onPointerDown={(e) => handleCanvasPointer(e, 'down')}
+              onPointerMove={(e) => handleCanvasPointer(e, 'move')}
+              onPointerUp={(e) => handleCanvasPointer(e, 'up')}
+              onPointerCancel={(e) => handleCanvasPointer(e, 'up')}
+              onPointerLeave={() => {
+                if (!dragRef.current) setHoverTarget(null);
+              }}
+              onWheel={handleCanvasWheel}
+              onDoubleClick={handleCanvasDoubleClick}
+              className={`w-full h-full block touch-none ${cursorClass}`}
+            />
+            {activeHint && (
+              <div className="pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-slate-900/95 border border-amber-400/70 text-[10px] font-mono-tech font-extrabold text-amber-200 shadow-lg">
+                {activeHint}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="p-2.5 bg-[#060911]">
+            <DynamicEq6BandRack
+              storageKey={`htnprox_drive_dyneq6_${selectedWay}_v1`}
+              bypassed={driveRack[selectedWay].mute}
+              titleLabel={`DRIVE ${selectedWay.toUpperCase()} (${driveRack[selectedWay].label}) — 6-Band Dynamic EQ`}
+            />
+          </div>
+        )}
 
         {/* Compact 3 Synced Way Control Cards BELOW Graph (never covering the curve!) */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 border-t border-slate-800/90 bg-[#080b14]">

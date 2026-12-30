@@ -4037,6 +4037,14 @@ export class MixerAudioEngine {
     return true;
   }
 
+  readMasterSpectrum(outBuf: Uint8Array<ArrayBuffer>): { ok: boolean; sampleRate: number } {
+    if (!this.isAudioRunning || !this.masterAnalyser) {
+      return { ok: false, sampleRate: this.ctx?.sampleRate || 48000 };
+    }
+    this.masterAnalyser.getByteFrequencyData(outBuf);
+    return { ok: true, sampleRate: this.ctx?.sampleRate || 48000 };
+  }
+
   async decodeAndPlayFile(chId: number, arrayBuf: ArrayBuffer, fileName?: string): Promise<boolean> {
     if (!this.ctx) return false;
     const chain = this.chains.get(chId);

@@ -99,12 +99,12 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   registerTick,
 }) => {
   const [topRightMode, setTopRightMode] = useState<'room_rta' | 'ir_phase' | 'vectorscope'>('room_rta');
-  const [rtaSource, setRtaSource] = useState<'post' | 'pre' | 'ch'>('ch');
-  const [rtaStyle, setRtaStyle] = useState<'wave' | 'bars' | 'dual'>('dual');
-  const [rtaSpeed, setRtaSpeed] = useState<'fast' | 'med' | 'slow'>('med');
-  const [showProblems, setShowProblems] = useState<boolean>(true);
+  const [rtaSource] = useState<'post' | 'pre' | 'ch'>('ch');
+  const [rtaStyle] = useState<'wave' | 'bars' | 'dual'>('dual');
+  const [rtaSpeed] = useState<'fast' | 'med' | 'slow'>('med');
+  const [showProblems] = useState<boolean>(true);
   const [showBandsOverlay, setShowBandsOverlay] = useState<boolean>(true);
-  const [showSplitGhost, setShowSplitGhost] = useState<boolean>(true);
+  const [showSplitGhost] = useState<boolean>(true);
   const [spotFreqHz, setSpotFreqHz] = useState<number>(1000);
   const [rtaHoldOn, setRtaHoldOn] = useState<boolean>(true);
   const [showBottomRta, setShowBottomRta] = useState<boolean>(true);
@@ -112,20 +112,14 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const [selected15Idx, setSelected15Idx] = useState<number>(8);
   const [hudBandQ, setHudBandQ] = useState<number>(1.4);
   const [eqRangeDb, setEqRangeDb] = useState<6 | 12 | 18 | 30>(12);
-  const [phaseMode, setPhaseMode] = useState<'Natural Phase' | 'Zero Latency'>('Natural Phase');
-  const [hudOpen, setHudOpen] = useState<boolean>(true);
+  const [hudOpen, setHudOpen] = useState<boolean>(false);
   const [eqShapeIdx, setEqShapeIdx] = useState<number>(0);
-  const [abCompareSlot, setAbCompareSlot] = useState<'A' | 'B'>('A');
   const compGateTickRef = useRef<((info: MeterTickPayload) => void) | null>(null);
 
   const homeLevelLRef = useRef<HTMLDivElement | null>(null);
   const homeLevelRRef = useRef<HTMLDivElement | null>(null);
   const homePeakRef = useRef<HTMLSpanElement | null>(null);
-  const homeRmsRef = useRef<HTMLSpanElement | null>(null);
   const tpRef = useRef<HTMLSpanElement | null>(null);
-  const lufsRef = useRef<HTMLSpanElement | null>(null);
-  const corrRef = useRef<HTMLSpanElement | null>(null);
-  const limGrRef = useRef<HTMLSpanElement | null>(null);
   const lastLimGrRef = useRef<number>(0);
   const clipBadgeRef = useRef<HTMLSpanElement | null>(null);
   const clipLatchRef = useRef<boolean>(false);
@@ -1395,11 +1389,6 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
 
   useEffect(() => {
     let lastTp = '';
-    let lastLufs = '';
-    let lastCorr = '';
-    let lastCorrColor = '';
-    let lastLimText = '';
-    let lastLimColor = '';
     let lastClipWritten: boolean | null = null;
     let lastLvlL = -1;
     let lastLvlR = -1;
@@ -1410,37 +1399,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
         lastTp = info.tpDb;
         tpRef.current.textContent = info.tpDb;
       }
-      if (lufsRef.current && info.lufsStr !== lastLufs) {
-        lastLufs = info.lufsStr;
-        lufsRef.current.textContent = info.lufsStr;
-      }
-      const grVal = info.masterGrDb ?? 0;
-      lastLimGrRef.current = grVal;
-      if (limGrRef.current) {
-        const limTxt = `${grVal <= -0.1 ? grVal.toFixed(1) : '0.0'}dB`;
-        const limCol = grVal <= -4 ? '#fb7185' : grVal <= -0.2 ? '#fbbf24' : '#64748b';
-        if (limTxt !== lastLimText) {
-          lastLimText = limTxt;
-          limGrRef.current.textContent = limTxt;
-        }
-        if (limCol !== lastLimColor) {
-          lastLimColor = limCol;
-          limGrRef.current.style.color = limCol;
-        }
-      }
-      if (corrRef.current) {
-        const corrText = `${info.phaseCorr >= 0 ? '+' : ''}${info.phaseCorr.toFixed(2)}`;
-        const corrColor =
-          info.phaseCorr < 0 ? '#f87171' : info.phaseCorr < 0.35 ? '#fbbf24' : '#34d399';
-        if (corrText !== lastCorr) {
-          lastCorr = corrText;
-          corrRef.current.textContent = corrText;
-        }
-        if (corrColor !== lastCorrColor) {
-          lastCorrColor = corrColor;
-          corrRef.current.style.color = corrColor;
-        }
-      }
+      lastLimGrRef.current = info.masterGrDb ?? 0;
       if (info.isClip && !clipLatchRef.current) {
         clipLatchRef.current = true;
       }
@@ -1466,9 +1425,6 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       if (homePeakRef.current && peakShort !== lastPeakTxt) {
         lastPeakTxt = peakShort;
         homePeakRef.current.textContent = peakShort;
-      }
-      if (homeRmsRef.current && homeRmsRef.current.textContent !== info.lufsStr) {
-        homeRmsRef.current.textContent = info.lufsStr;
       }
 
       if (audioEngine.isAudioRunning) {
@@ -1638,60 +1594,66 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
           className="studio-lcd-panel flex-1 min-h-0 overflow-hidden !p-0 flex flex-col border-[#323036]"
           style={{ background: 'linear-gradient(180deg, #1b1a1e 0%, #141316 100%)' }}
         >
-          {/* Minimalist Pro-Q 4 Top Header Bar */}
-          <div className="flex items-center justify-between gap-2 px-2.5 py-1 border-b border-white/[0.06] bg-gradient-to-b from-[#252329] to-[#1a191d] shrink-0">
-            {/* Left: HTNproX Pro•Q4 Brand + A/B Compare */}
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[11px] font-extrabold tracking-tight text-neutral-100 whitespace-nowrap leading-none">
-                HTNproX <span className="text-amber-300 font-black">Pro•Q</span>
-                <sup className="text-[7px] text-amber-200 ml-0.5">4</sup>
-              </span>
+          {/* Ultra-Slim EQ Toolbar */}
+          <div className="h-[24px] flex items-center justify-between gap-2 px-2 border-b border-white/[0.06] bg-[#1d1b21] shrink-0">
+            <div className="flex items-center gap-1 min-w-0 font-mono-tech">
+              <div className="flex items-center gap-0.5 bg-black/40 border border-white/[0.07] rounded px-0.5 py-0.2">
+                {(
+                  [
+                    ['room_rta', 'RTA'],
+                    ['ir_phase', 'IR/PHA'],
+                    ['vectorscope', 'VEC'],
+                  ] as const
+                ).map(([modeId, label]) => (
+                  <button
+                    key={modeId}
+                    type="button"
+                    onClick={() => setTopRightMode(modeId)}
+                    aria-pressed={topRightMode === modeId}
+                    className={`px-1.5 py-0.2 rounded text-[6.5px] font-extrabold cursor-pointer ${
+                      topRightMode === modeId ? 'bg-amber-400/20 text-amber-200' : 'text-neutral-500 hover:text-neutral-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {onToggleRoomEq && (
+                <button
+                  type="button"
+                  onClick={onToggleRoomEq}
+                  aria-pressed={roomEqActive}
+                  className={`px-1.5 py-0.2 rounded border text-[6.5px] font-bold cursor-pointer ${
+                    roomEqActive
+                      ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                      : 'border-white/[0.08] text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  ROOM EQ
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setAbCompareSlot((s) => (s === 'A' ? 'B' : 'A'))}
-                className="px-1.5 py-0.5 rounded bg-black/40 border border-white/10 text-[6.5px] font-mono-tech font-bold text-neutral-300 hover:text-white cursor-pointer"
-                title="Chuyển nhanh cấu hình so sánh A / B"
+                onClick={() => setHudOpen((v) => !v)}
+                aria-pressed={hudOpen}
+                className={`px-1.5 py-0.2 rounded border text-[6.5px] font-bold cursor-pointer ${
+                  hudOpen ? 'border-amber-400/50 bg-amber-400/15 text-amber-200' : 'border-white/[0.08] text-neutral-400 hover:text-white'
+                }`}
+                title="Ẩn/Hiện bảng núm xoay nổi EQ"
               >
-                <span className={abCompareSlot === 'A' ? 'text-amber-300' : 'text-neutral-500'}>A</span>
-                <span className="text-neutral-600 mx-0.5">/</span>
-                <span className={abCompareSlot === 'B' ? 'text-amber-300' : 'text-neutral-500'}>B</span>
+                HUD
               </button>
               <button
                 type="button"
                 onClick={() => onResetCh15Flat(selectedChannel.id)}
                 title="Đưa toàn bộ EQ kênh về phẳng 0 dB"
-                className="text-[6.5px] font-bold text-neutral-400 hover:text-neutral-100 cursor-pointer"
+                className="px-1.5 py-0.2 rounded text-[6.5px] font-bold text-neutral-400 hover:text-white cursor-pointer"
               >
                 FLAT
               </button>
             </div>
 
-            {/* Center: Channel Preset Stepper */}
-            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-black/30 border border-white/[0.06] text-[7.5px] font-semibold text-neutral-200">
-              <button
-                type="button"
-                onClick={() => onSelectChannel(Math.max(1, selectedChannel.id - 1))}
-                className="text-neutral-500 hover:text-white cursor-pointer px-0.5"
-                aria-label="Kênh trước"
-              >
-                ‹
-              </button>
-              <span className="w-1.5 h-1.5 rounded-full bg-lime-400 shrink-0" />
-              <span className="truncate max-w-[140px]">
-                {selectedChannel.code} · {selectedChannel.name}
-              </span>
-              <button
-                type="button"
-                onClick={() => onSelectChannel(Math.min(32, selectedChannel.id + 1))}
-                className="text-neutral-500 hover:text-white cursor-pointer px-0.5"
-                aria-label="Kênh sau"
-              >
-                ›
-              </button>
-            </div>
-
-            {/* Right: Live Telemetry + Yellow 12 dB Range Pill */}
-            <div className="flex items-center gap-2 text-[6.5px] font-mono-tech shrink-0">
+            <div className="flex items-center gap-1.5 text-[6.5px] font-mono-tech shrink-0">
               <span
                 ref={clipBadgeRef}
                 onClick={() => {
@@ -1703,17 +1665,8 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
               >
                 CLIP
               </span>
-              <span className="hidden md:inline text-neutral-400" title="Master Limiter Gain Reduction">
-                LIM <span ref={limGrRef} className="text-neutral-200 font-bold">0.0dB</span>
-              </span>
-              <span className="hidden lg:inline text-neutral-400" title="Tương quan pha Stereo L/R">
-                Φ <span ref={corrRef} className="text-lime-400 font-bold">+1.00</span>
-              </span>
-              <span className="text-lime-300/90">
+              <span className="text-lime-300/90 tabular-nums">
                 <span ref={tpRef}>-14.2 dBTP</span>
-              </span>
-              <span className="hidden sm:inline text-neutral-300">
-                <span ref={lufsRef}>-16.4</span>
               </span>
               <button
                 type="button"
@@ -1721,9 +1674,19 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
                   setEqRangeDb((r) => (r === 6 ? 12 : r === 12 ? 18 : r === 18 ? 30 : 6))
                 }
                 title="Đổi biên độ hiển thị dB (±6 / ±12 / ±18 / ±30 dB)"
-                className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/60 text-amber-300 font-extrabold text-[7px] hover:bg-amber-400/25 cursor-pointer tabular-nums"
+                className="px-1.5 py-0.2 rounded bg-amber-400/15 border border-amber-400/60 text-amber-300 font-extrabold text-[6.8px] hover:bg-amber-400/25 cursor-pointer tabular-nums"
               >
                 {eqRangeDb} dB
+              </button>
+              <button
+                type="button"
+                onClick={() => setRtaHoldOn((v) => !v)}
+                aria-pressed={rtaHoldOn}
+                className={`px-1 py-0.2 rounded text-[6.5px] font-bold cursor-pointer ${
+                  rtaHoldOn ? 'text-amber-300' : 'text-neutral-500 hover:text-neutral-300'
+                }`}
+              >
+                HOLD
               </button>
             </div>
           </div>
@@ -1759,7 +1722,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
                 const activeNotches = (selectedChannel.fbeNotches || []).filter((n) => n.active);
                 const dynTel = audioEngine.getChannelDynTelemetry(selectedChannel.id);
                 return (
-                  <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center px-2 z-10">
+                  <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center px-2 z-10">
                     <ProQ4FloatingHud
                       eqOn={selectedChannel.eqOn}
                       onToggleEqOn={() =>
@@ -1837,151 +1800,10 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
                 </div>
               </div>
               <div className="flex flex-col items-center gap-0.5 text-[5.5px] font-mono-tech leading-none">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateChannel &&
-                    onUpdateChannel(selectedChannel.id, { phantom48v: !selectedChannel.phantom48v })
-                  }
-                  className={`px-1 rounded text-[5px] font-extrabold border cursor-pointer ${
-                    selectedChannel.phantom48v
-                      ? 'bg-rose-600 border-rose-400 text-white'
-                      : 'bg-neutral-900 border-neutral-700 text-neutral-500'
-                  }`}
-                >
-                  48V
-                </button>
                 <span ref={homePeakRef} className="text-lime-300 font-bold tabular-nums">
                   -14
                 </span>
-                <span ref={homeRmsRef} className="text-neutral-500 tabular-nums hidden">
-                  -43
-                </span>
               </div>
-            </div>
-          </div>
-
-          {/* Slim Pro-Q 4 Bottom Status Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1 border-t border-white/[0.06] bg-[#141317] text-[6.8px] font-mono-tech shrink-0">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <button
-                type="button"
-                onClick={() =>
-                  setPhaseMode((m) => (m === 'Natural Phase' ? 'Zero Latency' : 'Natural Phase'))
-                }
-                className="text-neutral-300 hover:text-white font-semibold cursor-pointer"
-                title="Chế độ pha xử lý EQ"
-              >
-                {phaseMode}
-              </button>
-              <span className="text-neutral-600">·</span>
-              <button
-                type="button"
-                onClick={() =>
-                  setRtaSpeed((s) => (s === 'fast' ? 'med' : s === 'med' ? 'slow' : 'fast'))
-                }
-                className="text-amber-300/90 hover:text-amber-200 font-bold cursor-pointer"
-              >
-                {rtaSpeed === 'fast' ? 'High' : rtaSpeed === 'med' ? 'Med' : 'Smooth'}
-              </button>
-              <div className="flex items-center gap-0.5 ml-1 bg-black/40 border border-white/[0.07] rounded px-0.5 py-0.2">
-                {(
-                  [
-                    ['room_rta', 'RTA'],
-                    ['ir_phase', 'IR/PHA'],
-                    ['vectorscope', 'VEC'],
-                  ] as const
-                ).map(([modeId, label]) => (
-                  <button
-                    key={modeId}
-                    type="button"
-                    onClick={() => setTopRightMode(modeId)}
-                    aria-pressed={topRightMode === modeId}
-                    className={`px-1 py-0.2 rounded text-[6px] font-extrabold cursor-pointer ${
-                      topRightMode === modeId ? 'bg-amber-400/20 text-amber-200' : 'text-neutral-500 hover:text-neutral-200'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              {onToggleRoomEq && (
-                <button
-                  type="button"
-                  onClick={onToggleRoomEq}
-                  aria-pressed={roomEqActive}
-                  className={`px-1.5 py-0.2 rounded border text-[6px] font-bold cursor-pointer ${
-                    roomEqActive
-                      ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
-                      : 'border-white/[0.08] text-neutral-400 hover:text-white'
-                  }`}
-                >
-                  ROOM EQ
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setShowSplitGhost((v) => !v)}
-                className={`px-1 py-0.2 rounded text-[6px] font-bold cursor-pointer ${
-                  showSplitGhost ? 'text-purple-300' : 'text-neutral-500'
-                }`}
-              >
-                DYN
-              </button>
-              <button
-                type="button"
-                onClick={() => setHudOpen((v) => !v)}
-                className={`px-1 py-0.2 rounded border text-[6px] font-bold cursor-pointer ${
-                  hudOpen ? 'border-white/20 text-white' : 'border-white/[0.06] text-neutral-500'
-                }`}
-                title="Ẩn/Hiện bảng núm xoay nổi Pro-Q 4"
-              >
-                HUD
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1.5 text-neutral-300">
-              <span className="w-1.5 h-1.5 rounded-full bg-lime-400" />
-              <span className="font-bold">{selectedChannel.name}</span>
-            </div>
-
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setRtaSource((s) => (s === 'ch' ? 'post' : s === 'post' ? 'pre' : 'ch'))}
-                className="text-neutral-300 hover:text-white cursor-pointer"
-                title="Chuyển nguồn phổ Analyzer (CH / Post / Pre)"
-              >
-                Analyzer:{' '}
-                <span className="text-neutral-100 font-bold">
-                  {rtaSource === 'ch' ? 'Pre+Post' : rtaSource === 'post' ? 'Main Post' : 'Main Pre'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setRtaStyle((s) => (s === 'dual' ? 'bars' : 'dual'))}
-                className="text-neutral-400 hover:text-white cursor-pointer"
-              >
-                {rtaStyle === 'bars' ? 'Bars' : 'Curve'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setRtaHoldOn((v) => !v)}
-                className={`cursor-pointer font-bold ${rtaHoldOn ? 'text-amber-300' : 'text-neutral-500'}`}
-              >
-                HOLD
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowProblems((v) => !v)}
-                className={`cursor-pointer font-bold ${showProblems ? 'text-amber-200' : 'text-neutral-500'}`}
-              >
-                PEAKS
-              </button>
-              <span className="text-neutral-400 tabular-nums">
-                100% · {selectedChannel.gain >= 0 ? '+' : ''}
-                {selectedChannel.gain.toFixed(1)} dB
-              </span>
             </div>
           </div>
 
@@ -2016,10 +1838,10 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
         <div className="meters-home-bottom-split">
           {/* PANEL 2: 15-BAND INPUT CHANNEL EQ */}
           <div className="studio-lcd-panel">
-            <div className="flex flex-wrap items-center justify-between gap-1 mb-0.5">
+            <div className="flex items-center justify-between gap-1 mb-0.5">
               <div className="flex items-center gap-1 min-w-0">
-                <span className="text-[7.5px] font-extrabold text-sky-300 uppercase truncate">
-                  PANEL 2: 15-BAND CH EQ ({selectedChannel.code})
+                <span className="text-[7px] font-extrabold text-sky-300 uppercase truncate">
+                  15-BAND · {selectedChannel.code}
                 </span>
                 {onUpdateChannel && (
                   <button
@@ -2033,20 +1855,10 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
                     {selectedChannel.eqOn ? 'ON' : 'BYP'}
                   </button>
                 )}
-                {selectedChannel.fbeActive && (
-                  <span className="px-1 py-0.2 rounded bg-amber-500/20 border border-amber-400/60 text-amber-300 text-[5.5px] font-extrabold">
-                    FBE
-                  </span>
-                )}
-                {selectedChannel.vocalAssistActive && (
-                  <span className="px-1 py-0.2 rounded bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 text-[5.5px] font-extrabold">
-                    VOX
-                  </span>
-                )}
               </div>
               <div className="flex items-center gap-1 text-[6.5px] font-mono-tech shrink-0">
-                <span className="text-amber-300">
-                  B{selected15Idx + 1}:{formatHzCompact(CH_15_EQ_FREQS[selected15Idx])}Hz{' '}
+                <span className="text-amber-300 tabular-nums">
+                  {formatHzCompact(CH_15_EQ_FREQS[selected15Idx])}Hz{' '}
                   {cur15Gain >= 0 ? '+' : ''}
                   {cur15Gain.toFixed(1)}dB
                 </span>

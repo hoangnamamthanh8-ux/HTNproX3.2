@@ -1,4 +1,5 @@
-import React, { useRef } from 'react';
+import React, { useId, useRef, useState } from 'react';
+import { X32LedRingSvg, resolveX32Palette } from '../X32GainLedKnob';
 
 interface ProQRotaryKnobProps {
   label: string;
@@ -17,7 +18,7 @@ export const ProQRotaryKnob: React.FC<ProQRotaryKnobProps> = ({
   label,
   valueText,
   norm,
-  size = 38,
+  size = 54,
   arcColor,
   bipolar = false,
   dynamicTailNorm = 0,
@@ -25,43 +26,11 @@ export const ProQRotaryKnob: React.FC<ProQRotaryKnobProps> = ({
   onReset,
   title,
 }) => {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const dragYRef = useRef<number | null>(null);
+  const [dragging, setDragging] = useState(false);
   const clamped = Math.max(0, Math.min(1, norm));
-  const r = (size - 6) / 2;
-  const cx = size / 2;
-  const cy = size / 2;
-  const startDeg = 135;
-  const sweepDeg = 270;
-  const toRad = (d: number) => (d * Math.PI) / 180;
-  const pt = (deg: number) => ({
-    x: cx + r * Math.cos(toRad(deg)),
-    y: cy + r * Math.sin(toRad(deg)),
-  });
-
-  const describeArc = (a0: number, a1: number) => {
-    const s = pt(a0);
-    const e = pt(a1);
-    const large = Math.abs(a1 - a0) > 180 ? 1 : 0;
-    const sweepFlag = a1 >= a0 ? 1 : 0;
-    return `M ${s.x.toFixed(2)} ${s.y.toFixed(2)} A ${r.toFixed(2)} ${r.toFixed(2)} 0 ${large} ${sweepFlag} ${e.x.toFixed(2)} ${e.y.toFixed(2)}`;
-  };
-
-  const trackPath = describeArc(startDeg, startDeg + sweepDeg);
-  const valDeg = startDeg + clamped * sweepDeg;
-  const midDeg = startDeg + 0.5 * sweepDeg;
-  const activePath = bipolar
-    ? Math.abs(clamped - 0.5) > 0.005
-      ? describeArc(Math.min(midDeg, valDeg), Math.max(midDeg, valDeg))
-      : ''
-    : clamped > 0.005
-      ? describeArc(startDeg, valDeg)
-      : '';
-
-  const dynEndDeg = Math.max(startDeg, Math.min(startDeg + sweepDeg, valDeg + dynamicTailNorm * 65));
-  const dynPath =
-    Math.abs(dynamicTailNorm) > 0.01 ? describeArc(Math.min(valDeg, dynEndDeg), Math.max(valDeg, dynEndDeg)) : '';
-
-  const dotPt = pt(valDeg);
+  const palette = resolveX32Palette(arcColor);
 
   return (
     <div
@@ -75,10 +44,13 @@ export const ProQRotaryKnob: React.FC<ProQRotaryKnobProps> = ({
         aria-valuemin={0}
         aria-valuemax={100}
         tabIndex={0}
-        className="relative cursor-ns-resize touch-none flex items-center justify-center rounded-full"
+        className={`relative cursor-ns-resize touch-none flex items-center justify-center rounded-full shrink-0 outline-none focus-visible:ring-1 focus-visible:ring-amber-400/80 transition-transform duration-150 ${
+          dragging ? 'scale-[1.04]' : ''
+        }`}
         style={{ width: size, height: size }}
         onPointerDown={(e) => {
           dragYRef.current = e.clientY;
+          setDragging(true);
           e.currentTarget.setPointerCapture(e.pointerId);
         }}
         onPointerMove={(e) => {
@@ -91,9 +63,11 @@ export const ProQRotaryKnob: React.FC<ProQRotaryKnobProps> = ({
         }}
         onPointerUp={() => {
           dragYRef.current = null;
+          setDragging(false);
         }}
         onPointerCancel={() => {
           dragYRef.current = null;
+          setDragging(false);
         }}
         onWheel={(e) => {
           e.preventDefault();
@@ -105,50 +79,18 @@ export const ProQRotaryKnob: React.FC<ProQRotaryKnobProps> = ({
           onReset();
         }}
       >
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="overflow-visible">
-          <defs>
-            <radialGradient id={`pqk-${label}-${size}`} cx="38%" cy="32%" r="70%">
-              <stop offset="0%" stopColor="#353438" />
-              <stop offset="55%" stopColor="#1d1c20" />
-              <stop offset="100%" stopColor="#111014" />
-            </radialGradient>
-          </defs>
-          {/* Matte Dark Knob Body */}
-          <circle
-            cx={cx}
-            cy={cy}
-            r={Math.max(6, r - 3.5)}
-            fill={`url(#pqk-${label}-${size})`}
-            stroke="rgba(255,255,255,0.12)"
-            strokeWidth="0.9"
-          />
-          {/* Base track */}
-          <path d={trackPath} fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="2.1" strokeLinecap="round" />
-          {/* Active arc */}
-          {activePath && (
-            <path d={activePath} fill="none" stroke={arcColor} strokeWidth="2.3" strokeLinecap="round" />
-          )}
-          {/* Dynamic range preview arc */}
-          {dynPath && (
-            <path d={dynPath} fill="none" stroke="#ef4444" strokeWidth="3.0" strokeLinecap="round" opacity="0.88" />
-          )}
-          {/* Indicator notch line */}
-          <line
-            x1={cx + (r - 10) * Math.cos(toRad(valDeg))}
-            y1={cy + (r - 10) * Math.sin(toRad(valDeg))}
-            x2={cx + (r - 4.2) * Math.cos(toRad(valDeg))}
-            y2={cy + (r - 4.2) * Math.sin(toRad(valDeg))}
-            stroke="#fef9c3"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-          {/* Active arc end dot */}
-          <circle cx={dotPt.x} cy={dotPt.y} r="1.8" fill="#ffffff" />
-        </svg>
+        <X32LedRingSvg
+          uid={`pqk-${uid}`}
+          norm={clamped}
+          palette={palette}
+          bipolar={bipolar}
+          dragging={dragging}
+          dynamicTailNorm={dynamicTailNorm}
+        />
       </div>
-      <div className="flex flex-col items-center leading-none -mt-0.5">
-        <span className="text-[6px] font-bold tracking-[0.09em] text-neutral-400 uppercase">{label}</span>
-        <span className="text-[6.5px] font-mono-tech font-bold text-neutral-200 tabular-nums">{valueText}</span>
+      <div className="flex flex-col items-center leading-none mt-0.5">
+        <span className="text-[6.2px] font-bold tracking-[0.09em] text-neutral-300 uppercase">{label}</span>
+        <span className="text-[6.8px] font-mono-tech font-bold text-amber-200 tabular-nums">{valueText}</span>
       </div>
     </div>
   );
@@ -334,8 +276,8 @@ export const ProQ4FloatingHud: React.FC<ProQ4FloatingHudProps> = ({
             label="FREQ"
             valueText={`${freqTxt}Hz`}
             norm={freqNorm}
-            size={36}
-            arcColor="#eab308"
+            size={54}
+            arcColor="#22d3ee"
             onDelta={onChangeFreqNorm}
             onReset={onResetFreq}
           />
@@ -343,7 +285,7 @@ export const ProQ4FloatingHud: React.FC<ProQ4FloatingHudProps> = ({
             label="GAIN"
             valueText={`${gainTxt}dB`}
             norm={gainNorm}
-            size={46}
+            size={54}
             arcColor="#facc15"
             bipolar
             dynamicTailNorm={dynEqOn ? Math.max(-0.5, Math.min(0.5, dynGrDb / Math.max(6, rangeDb))) : 0}
@@ -357,8 +299,8 @@ export const ProQ4FloatingHud: React.FC<ProQ4FloatingHudProps> = ({
             label="Q"
             valueText={qVal.toFixed(2)}
             norm={qNorm}
-            size={36}
-            arcColor="#cbd5e1"
+            size={54}
+            arcColor="#a855f7"
             onDelta={(dn) => {
               const next = Math.max(0.4, Math.min(8.0, qVal + dn * 7.6));
               onChangeQ(Math.round(next * 20) / 20);

@@ -1,0 +1,162 @@
+import { WinAudioProfile, WinSoundcardMode } from '../types/mixer';
+
+export type MixerOscProfileId = 'x32_m32' | 'xr12_mr12' | 'xr18_mr18';
+
+export interface MixerOscProfile {
+  id: MixerOscProfileId;
+  shortLabel: string;
+  label: string;
+  udpPort: number;
+  channelCount: number;
+  defaultApIp: string;
+  busCount: number;
+  fxCount: number;
+  desc: string;
+}
+
+export const MIXER_OSC_PROFILES: MixerOscProfile[] = [
+  {
+    id: 'x32_m32',
+    shortLabel: 'X32 / M32',
+    label: 'Behringer X32 / Midas M32 / M32R',
+    udpPort: 10023,
+    channelCount: 32,
+    defaultApIp: '192.168.1.50',
+    busCount: 16,
+    fxCount: 8,
+    desc: 'UDP 10023 · 32CH Input · 16 Bus · 6 Matrix · 8 FX',
+  },
+  {
+    id: 'xr12_mr12',
+    shortLabel: 'XR12 / MR12',
+    label: 'Behringer X Air XR12 / Midas MR12',
+    udpPort: 10024,
+    channelCount: 12,
+    defaultApIp: '192.168.1.1',
+    busCount: 2,
+    fxCount: 4,
+    desc: 'UDP 10024 · 12CH Input · 2 Aux Bus · 4 FX · AP 192.168.1.1',
+  },
+  {
+    id: 'xr18_mr18',
+    shortLabel: 'XR18 / MR18',
+    label: 'Behringer XR16/XR18 / Midas MR18',
+    udpPort: 10024,
+    channelCount: 18,
+    defaultApIp: '192.168.1.1',
+    busCount: 6,
+    fxCount: 4,
+    desc: 'UDP 10024 · 18CH Input · 6 Aux Bus · 4 FX · USB 18x18',
+  },
+];
+
+export function getMixerOscProfile(profileId: MixerOscProfileId): MixerOscProfile {
+  return MIXER_OSC_PROFILES.find((p) => p.id === profileId) || MIXER_OSC_PROFILES[0];
+}
+
+export function inferMixerProfileFromPort(port: number): MixerOscProfileId {
+  if (port === 10024) return 'xr12_mr12';
+  return 'x32_m32';
+}
+
+export function buildMixerOscAddress(
+  profileId: MixerOscProfileId,
+  chId: number,
+  param: 'fader' | 'mute' | 'pan' | 'gain',
+): string {
+  const profile = getMixerOscProfile(profileId);
+  const clampedCh = Math.max(1, Math.min(profile.channelCount, Math.round(chId)));
+  const chStr = String(clampedCh).padStart(2, '0');
+  if (param === 'fader') return `/ch/${chStr}/mix/fader`;
+  if (param === 'mute') return `/ch/${chStr}/mix/on`;
+  if (param === 'pan') return `/ch/${chStr}/mix/pan`;
+  return `/headamp/${chStr}/gain`;
+}
+
+export interface DetectedSoundcardSpec {
+  brand: string;
+  tier: 'mixer_multi' | 'interface_multi' | 'interface_stereo' | 'broadcast_usb' | 'generic';
+  recommendedProfile: WinAudioProfile;
+  recommendedSplit: WinSoundcardMode;
+  hint: string;
+}
+
+const SOUNDCARD_MATCH_RULES: {
+  pattern: RegExp;
+  brand: string;
+  tier: DetectedSoundcardSpec['tier'];
+  recommendedProfile: WinAudioProfile;
+  recommendedSplit: WinSoundcardMode;
+  hint: string;
+}[] = [
+  {
+    pattern: /\b(x-usb|x-live|x32|m32|m32r|m32c|dn32|x-uf|wing)\b/i,
+    brand: 'X32/M32',
+    tier: 'mixer_multi',
+    recommendedProfile: 'LOW_LATENCY',
+    recommendedSplit: 'MULTI_CH',
+    hint: 'Card 32x32 • 48kHz Low-Latency Multi-CH',
+  },
+  {
+    pattern: /\b(xr18|xr-18|mr18|mr-18|x18|x-air|xr16|xr-16)\b/i,
+    brand: 'XR/MR18',
+    tier: 'mixer_multi',
+    recommendedProfile: 'LOW_LATENCY',
+    recommendedSplit: 'MULTI_CH',
+    hint: 'Mixer USB 18x18 • 48kHz Multi-CH',
+  },
+  {
+    pattern: /\b(xr12|xr-12|mr12|mr-12)\b/i,
+    brand: 'XR12/MR12',
+    tier: 'mixer_multi',
+    recommendedProfile: 'WASAPI_48K',
+    recommendedSplit: 'STEREO_SPLIT',
+    hint: 'Dùng OSC Port 10024 • Record/Play USB Stereo',
+  },
+  {
+    pattern: /\b(18i20|18i8|8i6|clarett|saffire|ui24|sq-|qu-|dl32|dl16|dante|soundgrid|madiface|fireface|ufx|ucx|tf1|tf3|tf5|dm3)\b/i,
+    brand: 'PRO MULTI',
+    tier: 'interface_multi',
+    recommendedProfile: 'LOW_LATENCY',
+    recommendedSplit: 'MULTI_CH',
+    hint: 'Đa kênh • Khuyên dùng Low-Latency Multi-CH',
+  },
+  {
+    pattern: /\b(scarlett|focusrite|2i2|4i4|solo|umc|behringer|xenyx|flow\s*8|steinberg|ur22|ur44|ur242|audient|id4|id14|id24|id44|evo\s*(4|8|16)|motu|m2|m4|presonus|studio\s*\d+|audiobox|quantum|rubix|roland|tascam|m-audio|m-track|air\s*192|ssl|solid state|apollo|volt|arturia|minifuse|babyface|rme|apogee|antelope|mackie|yamaha|ag03|ag06|ag08|mg10|mg12|mg16|mg20)\b/i,
+    brand: 'STUDIO USB',
+    tier: 'interface_stereo',
+    recommendedProfile: 'WASAPI_48K',
+    recommendedSplit: 'STEREO_SPLIT',
+    hint: 'Chuẩn 48kHz • Split L/R sang 2 kênh độc lập',
+  },
+  {
+    pattern: /\b(icon|upod|u16k|alctron|maono|fifine|goxlr|wave\s*xlr|elgato|shure|rode|zoom|takstar|sound\s*blaster|creative|blue\s*yeti|k10|xox)\b/i,
+    brand: 'LIVE USB',
+    tier: 'broadcast_usb',
+    recommendedProfile: 'WASAPI_44K',
+    recommendedSplit: 'STEREO_SPLIT',
+    hint: 'USB Livestream/Karaoke • 44.1/48kHz Stereo',
+  },
+];
+
+export function detectSoundcardSpec(label: string): DetectedSoundcardSpec {
+  const raw = (label || '').trim();
+  for (const rule of SOUNDCARD_MATCH_RULES) {
+    if (rule.pattern.test(raw)) {
+      return {
+        brand: rule.brand,
+        tier: rule.tier,
+        recommendedProfile: rule.recommendedProfile,
+        recommendedSplit: rule.recommendedSplit,
+        hint: rule.hint,
+      };
+    }
+  }
+  return {
+    brand: 'GENERIC',
+    tier: 'generic',
+    recommendedProfile: 'WASAPI_48K',
+    recommendedSplit: 'STEREO_SPLIT',
+    hint: 'Tương thích chuẩn USB Class-Compliant / WASAPI / CoreAudio',
+  };
+}

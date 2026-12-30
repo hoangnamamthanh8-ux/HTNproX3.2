@@ -2,6 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { audioEngine } from '../../audio/audioEngine';
 import { MIDI_CONTROLLER_PRESETS, MidiPresetId } from '../../utils/consoleUpgrades';
 import {
+  detectSoundcardSpec,
+  inferMixerProfileFromPort,
+  MIXER_OSC_PROFILES,
+} from '../../utils/hardwareProfiles';
+import {
   APP_LOGO_URL,
   CHANNEL_INPUT_SOURCES,
   OUTPUT_BUS_TARGETS,
@@ -219,6 +224,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
   const [micPermission, setMicPermission] = useState<'granted' | 'prompt' | 'denied' | 'unknown'>('unknown');
   const [liveInSignalMap, setLiveInSignalMap] = useState<Record<number, number>>({});
   const [showMidiList, setShowMidiList] = useState(false);
+  const [selectedOscProfile, setSelectedOscProfile] = useState<'x32_m32' | 'xr12_mr12' | 'xr18_mr18'>(() =>
+    inferMixerProfileFromPort(hwState.lanPort),
+  );
   const [openDrawer, setOpenDrawer] = useState<'none' | 'network' | 'diag' | 'log'>('none');
 
   useEffect(() => {
@@ -657,6 +665,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     const targetChId = route?.chId ?? Math.min(32, idx + 1);
                     const sigDb = enabled ? liveInSignalMap[targetChId] ?? -96 : -96;
                     const sigPct = enabled ? Math.max(0, Math.min(100, Math.round(((sigDb + 66) / 60) * 100))) : 0;
+                    const spec = detectSoundcardSpec(d.label);
                     return (
                       <div
                         key={d.deviceId || `in-${idx}`}
@@ -672,13 +681,26 @@ export const SetupView: React.FC<SetupViewProps> = ({
                           />
                           <span
                             className="text-[8px] font-bold text-slate-200 truncate"
-                            title={`${d.label}${d.usbVidPid ? ` • ${d.usbVidPid}` : ''}`}
+                            title={`${d.label}${d.usbVidPid ? ` • ${d.usbVidPid}` : ''} — ${spec.hint}`}
                           >
                             {d.shortLabel}
                           </span>
-                          <span className="text-[6.5px] font-mono-tech text-slate-500 shrink-0 hidden sm:inline">
-                            {d.driverKind}
+                          <span className="px-1 py-0.2 rounded border border-slate-700 bg-slate-900 text-[5.8px] font-mono-tech font-bold text-sky-300 shrink-0 hidden sm:inline">
+                            {spec.brand}
                           </span>
+                          {spec.tier !== 'generic' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onChangeWinAudioProfile(spec.recommendedProfile);
+                                onChangeWinSplitMode(spec.recommendedSplit);
+                              }}
+                              title={`Tự động tối ưu cho ${d.shortLabel}: ${spec.hint}`}
+                              className="px-1 py-0.2 rounded bg-sky-900/50 border border-sky-500/50 hover:bg-sky-800 text-[5.8px] font-bold text-sky-200 shrink-0 cursor-pointer hidden md:inline"
+                            >
+                              Tối ưu
+                            </button>
+                          )}
                         </div>
                         {enabled && (
                           <div
@@ -995,15 +1017,15 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 )}
               </div>
 
-              {/* LAN UDP OSC Card */}
+              {/* LAN UDP OSC Card (X32 / M32 / XR12 / MR12 / XR18 / MR18) */}
               <div className="bg-[#080c14] border border-slate-800 rounded p-2 flex flex-col gap-1.5">
                 <div className="flex items-center justify-between text-[8px] font-extrabold gap-1">
-                  <span className="text-sky-300 whitespace-nowrap">LAN OSC (X32/XR)</span>
+                  <span className="text-sky-300 whitespace-nowrap">LAN OSC · MIXER</span>
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={onDownloadOscBridge}
-                      title="Tải osc_bridge.js chạy Node.js trên máy kết nối mixer"
+                      title="Tải osc_bridge.js chạy Node.js trên máy kết nối mixer X32/M32/XR12/MR12"
                       className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[7px] font-bold text-amber-300 whitespace-nowrap"
                     >
                       ⬇ Bridge
@@ -1030,13 +1052,39 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     </button>
                   </div>
                 </div>
+                <div className="flex items-center gap-1 flex-wrap">
+                  {MIXER_OSC_PROFILES.map((prof) => {
+                    const isSelected = selectedOscProfile === prof.id && hwState.lanPort === prof.udpPort;
+                    return (
+                      <button
+                        key={prof.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedOscProfile(prof.id);
+                          onUpdateHwState({
+                            lanPort: prof.udpPort,
+                            lanIp: hwState.lanIp?.trim() ? hwState.lanIp : prof.defaultApIp,
+                          });
+                        }}
+                        title={`${prof.label} — ${prof.desc}`}
+                        className={`px-1.5 py-0.5 rounded border text-[6.3px] font-bold cursor-pointer whitespace-nowrap ${
+                          isSelected
+                            ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:border-sky-500/60 hover:text-slate-200'
+                        }`}
+                      >
+                        {prof.shortLabel} ({prof.udpPort})
+                      </button>
+                    );
+                  })}
+                </div>
                 <div className="flex items-center gap-1">
                   <input
                     type="text"
                     aria-label="LAN Mixer IP"
                     value={hwState.lanIp}
                     onChange={(e) => onUpdateHwState({ lanIp: e.target.value })}
-                    placeholder="192.168.1.50"
+                    placeholder={hwState.lanPort === 10024 ? '192.168.1.1 (XR/MR)' : '192.168.1.50 (X32/M32)'}
                     className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2 py-0.5 text-[7.5px] font-mono-tech text-white"
                   />
                   <input
@@ -1046,6 +1094,11 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     onChange={(e) => onUpdateHwState({ lanPort: Number(e.target.value) || 10023 })}
                     className="w-16 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-mono-tech text-sky-300"
                   />
+                </div>
+                <div className="text-[6.2px] font-mono-tech text-slate-400 truncate">
+                  {hwState.lanPort === 10024
+                    ? 'XR12/MR12/XR18/MR18 · UDP 10024 · AP mặc định 192.168.1.1'
+                    : 'X32/M32/M32R · UDP 10023 · 32CH / 16 Bus / 6 MTX'}
                 </div>
                 {hwState.lanError && (
                   <div className="text-[7px] font-mono-tech text-amber-300 truncate" title={hwState.lanError}>

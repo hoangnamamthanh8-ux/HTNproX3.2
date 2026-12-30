@@ -1261,3 +1261,34 @@ test('clampFineFaderStep and validateShowFilePayload enforce safe bounds and pay
   assert.equal(okRes.version, '2.1');
 });
 
+import {
+  buildMixerOscAddress,
+  detectSoundcardSpec,
+  inferMixerProfileFromPort,
+  MIXER_OSC_PROFILES,
+} from './hardwareProfiles';
+
+test('MIXER_OSC_PROFILES configures accurate ports and channel limits for X32/M32, XR12/MR12, and XR18/MR18', () => {
+  assert.equal(MIXER_OSC_PROFILES.length, 3);
+  assert.equal(inferMixerProfileFromPort(10023), 'x32_m32');
+  assert.equal(inferMixerProfileFromPort(10024), 'xr12_mr12');
+
+  assert.equal(buildMixerOscAddress('x32_m32', 24, 'fader'), '/ch/24/mix/fader');
+  assert.equal(buildMixerOscAddress('xr12_mr12', 24, 'fader'), '/ch/12/mix/fader');
+  assert.equal(buildMixerOscAddress('xr18_mr18', 18, 'mute'), '/ch/18/mix/on');
+  assert.equal(buildMixerOscAddress('xr12_mr12', 0, 'gain'), '/headamp/01/gain');
+});
+
+test('detectSoundcardSpec identifies major USB soundcards and digital mixers accurately', () => {
+  assert.equal(detectSoundcardSpec('Midas M32R DN32-Live').recommendedSplit, 'MULTI_CH');
+  assert.equal(detectSoundcardSpec('Behringer XR18 USB Audio').recommendedProfile, 'LOW_LATENCY');
+  assert.equal(detectSoundcardSpec('Midas MR12').brand, 'XR12/MR12');
+  assert.equal(detectSoundcardSpec('Focusrite Scarlett 2i2 4th Gen').recommendedSplit, 'STEREO_SPLIT');
+  assert.equal(detectSoundcardSpec('Focusrite Scarlett 18i20').recommendedSplit, 'MULTI_CH');
+  assert.equal(detectSoundcardSpec('Icon Upod Nano').brand, 'LIVE USB');
+  assert.equal(detectSoundcardSpec('Alctron U16K MK3').brand, 'LIVE USB');
+  assert.equal(detectSoundcardSpec('Steinberg UR22C').brand, 'STUDIO USB');
+  assert.equal(detectSoundcardSpec('Unknown USB Audio Device').brand, 'GENERIC');
+});
+
+

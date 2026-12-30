@@ -595,26 +595,48 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
 
     const botY = padT + plotH;
 
-    // 4) Optional Minimal Gray Bars (only when user explicitly selects BARS)
-    if (styleMode === 'bars') {
-      const barStep = plotW / 31;
-      const barW = Math.max(2, barStep - 2);
-      for (let i = 0; i < 31; i++) {
-        const bx = padL + i * barStep + 1;
-        const val = smoothBars31Ref.current[i] || 0;
-        const bh = Math.max(1, val * plotH * 0.92);
+    // 4) Vibrant Electric-Blue Vertical RTA Bars (matching reference IMG_1107)
+    if (styleMode === 'bars' || styleMode === 'dual') {
+      const barStep = plotW / N_RTA;
+      const barW = Math.max(1.5, barStep - 1.3);
+      const blueBarGrad = ctx.createLinearGradient(0, padT + plotH * 0.04, 0, botY);
+      blueBarGrad.addColorStop(0, '#7dd3fc');
+      blueBarGrad.addColorStop(0.16, '#38bdf8');
+      blueBarGrad.addColorStop(0.45, '#0ea5e9');
+      blueBarGrad.addColorStop(0.78, '#0284c7');
+      blueBarGrad.addColorStop(1, '#0047ab');
+
+      ctx.save();
+      for (let i = 0; i < N_RTA; i++) {
+        const bx = padL + i * barStep + 0.6;
+        const val = Math.min(0.96, smoothRtaRef.current[i] || 0);
+        const bh = Math.max(2, val * plotH * 0.94);
         const by = botY - bh;
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.16)';
+
+        // Solid electric-blue jumping bar
+        ctx.fillStyle = blueBarGrad;
         ctx.fillRect(bx, by, barW, bh);
-        if (holdOn) {
-          const py = botY - (peakBars31Ref.current[i] || 0) * plotH * 0.92;
-          ctx.fillStyle = 'rgba(250, 204, 21, 0.6)';
-          ctx.fillRect(bx, py - 1, barW, 1.2);
+
+        // Crisp bright cyan top lip on active bars
+        if (bh > 4) {
+          ctx.fillStyle = 'rgba(186, 230, 253, 0.85)';
+          ctx.fillRect(bx, by, barW, 1.5);
+        }
+
+        // Subtle dark-blue + white floating peak-hold cap
+        if (holdOn && (peakHoldRef.current[i] || 0) > 0.025) {
+          const pkVal = Math.min(0.97, peakHoldRef.current[i] || 0);
+          const py = botY - pkVal * plotH * 0.94;
+          ctx.fillStyle = 'rgba(12, 74, 110, 0.72)';
+          ctx.fillRect(bx, py - 2.5, barW, 2.2);
+          ctx.fillStyle = 'rgba(224, 242, 254, 0.92)';
+          ctx.fillRect(bx, py - 1.2, barW, 1.2);
         }
       }
+      ctx.restore();
     }
 
-    // 5) Pro-Q 4 Signature Pre+Post Razor-Sharp White/Gray Analyzer Traces
+    // 5) Subtle Pre/Post Analyzer Trace Overlay (keeps harmonic outline sharp on top of blue bars)
     if (styleMode === 'wave' || styleMode === 'dual') {
       const tracePts = (arr: number[]) =>
         arr.map((v, i) => ({
@@ -622,55 +644,30 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
           y: botY - Math.min(0.95, v) * plotH * 0.94,
         }));
 
-      // Softer Pre spectrum fill & faint stroke
       const prePts = tracePts(smoothPreRtaRef.current);
       ctx.save();
       ctx.beginPath();
-      ctx.moveTo(padL, botY);
-      prePts.forEach((p) => ctx.lineTo(p.x, p.y));
-      ctx.lineTo(padL + plotW, botY);
-      ctx.closePath();
-      const preGrad = ctx.createLinearGradient(0, padT + plotH * 0.2, 0, botY);
-      preGrad.addColorStop(0, 'rgba(180, 178, 185, 0.14)');
-      preGrad.addColorStop(1, 'rgba(18, 17, 20, 0.02)');
-      ctx.fillStyle = preGrad;
-      ctx.fill();
-      ctx.beginPath();
       prePts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-      ctx.strokeStyle = 'rgba(160, 160, 170, 0.28)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.22)';
+      ctx.lineWidth = 0.8;
       ctx.stroke();
 
-      // Bright crisp Post spectrum outline + smoky translucent fill
-      const postPts = tracePts(smoothRtaRef.current);
-      ctx.beginPath();
-      ctx.moveTo(padL, botY);
-      postPts.forEach((p) => ctx.lineTo(p.x, p.y));
-      ctx.lineTo(padL + plotW, botY);
-      ctx.closePath();
-      const postGrad = ctx.createLinearGradient(0, padT + plotH * 0.15, 0, botY);
-      postGrad.addColorStop(0, 'rgba(235, 232, 240, 0.22)');
-      postGrad.addColorStop(0.6, 'rgba(120, 118, 128, 0.08)');
-      postGrad.addColorStop(1, 'rgba(15, 14, 18, 0.02)');
-      ctx.fillStyle = postGrad;
-      ctx.fill();
-
-      ctx.beginPath();
-      postPts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-      ctx.strokeStyle = 'rgba(241, 245, 249, 0.56)';
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
-
-      if (holdOn && isRunning) {
+      if (styleMode === 'wave') {
+        const postPts = tracePts(smoothRtaRef.current);
         ctx.beginPath();
-        for (let i = 0; i < N_RTA; i++) {
-          const x = padL + (i / (N_RTA - 1)) * plotW;
-          const y = botY - Math.min(0.95, peakHoldRef.current[i]) * plotH * 0.94;
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.26)';
-        ctx.lineWidth = 0.85;
+        ctx.moveTo(padL, botY);
+        postPts.forEach((p) => ctx.lineTo(p.x, p.y));
+        ctx.lineTo(padL + plotW, botY);
+        ctx.closePath();
+        const postGrad = ctx.createLinearGradient(0, padT + plotH * 0.12, 0, botY);
+        postGrad.addColorStop(0, 'rgba(56, 189, 248, 0.45)');
+        postGrad.addColorStop(1, 'rgba(2, 132, 199, 0.08)');
+        ctx.fillStyle = postGrad;
+        ctx.fill();
+        ctx.beginPath();
+        postPts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.85)';
+        ctx.lineWidth = 1.25;
         ctx.stroke();
       }
       ctx.restore();
@@ -822,9 +819,9 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
         ctx.restore();
       });
 
-      // 6d) Iconic Golden-Yellow (#facc15) Master Composite EQ Curve!
+      // 6d) Iconic Golden-Amber Composite EQ Curve with Warm Translucent Cut/Boost Fill!
       ctx.save();
-      ctx.beginPath();
+      const curvePts: { x: number; y: number }[] = [];
       for (let px = 0; px <= plotW; px += 2) {
         const f = 15 * Math.pow(24000 / 15, px / plotW);
         let eqDb = 0;
@@ -854,15 +851,28 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
             eqDb += evalProQBandDb(pqBands[bi], f);
           }
         }
-        const y = yFromEqDb(eqDb);
-        if (px === 0) ctx.moveTo(padL + px, y);
-        else ctx.lineTo(padL + px, y);
+        curvePts.push({ x: padL + px, y: yFromEqDb(eqDb) });
       }
-      ctx.strokeStyle = selCh.eqOn ? '#facc15' : 'rgba(148, 163, 184, 0.55)';
-      ctx.lineWidth = 2.0;
-      ctx.shadowColor = 'rgba(250, 204, 21, 0.45)';
-      ctx.shadowBlur = selCh.eqOn ? 6 : 0;
-      ctx.stroke();
+      if (curvePts.length > 1) {
+        ctx.beginPath();
+        ctx.moveTo(curvePts[0].x, eqZeroY);
+        for (let i = 0; i < curvePts.length; i++) ctx.lineTo(curvePts[i].x, curvePts[i].y);
+        ctx.lineTo(curvePts[curvePts.length - 1].x, eqZeroY);
+        ctx.closePath();
+        ctx.fillStyle = selCh.eqOn ? 'rgba(217, 119, 6, 0.36)' : 'rgba(148, 163, 184, 0.14)';
+        ctx.fill();
+
+        ctx.beginPath();
+        for (let i = 0; i < curvePts.length; i++) {
+          if (i === 0) ctx.moveTo(curvePts[i].x, curvePts[i].y);
+          else ctx.lineTo(curvePts[i].x, curvePts[i].y);
+        }
+        ctx.strokeStyle = selCh.eqOn ? '#fef3c7' : 'rgba(148, 163, 184, 0.55)';
+        ctx.lineWidth = 2.0;
+        ctx.shadowColor = 'rgba(251, 191, 36, 0.55)';
+        ctx.shadowBlur = selCh.eqOn ? 6 : 0;
+        ctx.stroke();
+      }
       ctx.restore();
 
       // 6e) Clean Glowing Halo Nodes (Pro-Q 4 style dots — no busy text inside dots!)
@@ -883,22 +893,45 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
         const col = PROQ4_PALETTE[bi % PROQ4_PALETTE.length];
 
         ctx.save();
-        // Soft outer halo ring
+        // Subtle vertical colored guide line matching reference IMG_1107
+        ctx.strokeStyle = `${col}${isSel ? 'b0' : '66'}`;
+        ctx.lineWidth = isSel ? 1.4 : 0.9;
         ctx.beginPath();
-        ctx.arc(bx, by, isSel ? 9.5 : 6.8, 0, Math.PI * 2);
-        ctx.fillStyle = `${col}${isSel ? '44' : '28'}`;
-        ctx.fill();
-
-        // Crisp colored center dot with white Pro-Q rim
-        ctx.beginPath();
-        ctx.arc(bx, by, isSel ? 5.6 : 4.2, 0, Math.PI * 2);
-        ctx.fillStyle = isSel ? col : col;
-        ctx.shadowColor = col;
-        ctx.shadowBlur = isSel ? 12 : 5;
-        ctx.fill();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = isSel ? 1.8 : 1.1;
+        ctx.moveTo(bx, padT + 2);
+        ctx.lineTo(bx, botY);
         ctx.stroke();
+
+        // Crisp translucent outer target ring
+        ctx.beginPath();
+        ctx.arc(bx, by, isSel ? 11.5 : 8.5, 0, Math.PI * 2);
+        ctx.fillStyle = `${col}${isSel ? '30' : '1a'}`;
+        ctx.fill();
+        ctx.strokeStyle = `${col}${isSel ? 'ff' : 'cc'}`;
+        ctx.lineWidth = isSel ? 2.0 : 1.4;
+        ctx.stroke();
+
+        // Crisp center crosshair + glowing dot
+        ctx.beginPath();
+        ctx.moveTo(bx - 3.2, by);
+        ctx.lineTo(bx + 3.2, by);
+        ctx.moveTo(bx, by - 3.2);
+        ctx.lineTo(bx, by + 3.2);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.3;
+        ctx.shadowColor = col;
+        ctx.shadowBlur = isSel ? 10 : 4;
+        ctx.stroke();
+
+        // Compact colored frequency badge at top of stem
+        ctx.beginPath();
+        ctx.arc(bx, padT + 7, 5.2, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+        ctx.fillStyle = '#090d16';
+        ctx.font = '800 5.5px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(bi + 1), bx, padT + 9);
+        ctx.textAlign = 'left';
         ctx.restore();
       }
     }

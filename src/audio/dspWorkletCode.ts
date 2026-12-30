@@ -5,7 +5,7 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
   static get parameterDescriptors() {
     return [
       { name: 'limiterOn', defaultValue: 1, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
-      { name: 'limiterCeilingDb', defaultValue: -0.3, minValue: -12, maxValue: 0, automationRate: 'k-rate' },
+      { name: 'limiterCeilingDb', defaultValue: -1.5, minValue: -12, maxValue: 0, automationRate: 'k-rate' },
       { name: 'stereoWidth', defaultValue: 1, minValue: 0, maxValue: 2, automationRate: 'k-rate' },
       { name: 'monoizer', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'trIntensity', defaultValue: 0, minValue: 0, maxValue: 100, automationRate: 'k-rate' },

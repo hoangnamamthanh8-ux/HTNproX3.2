@@ -735,17 +735,17 @@ test('resolveFxSlotCategory maps X32 plugins and legacy names accurately', () =>
 
 test('computeDelaySlotDspParams and computeModulationSlotDspParams derive real stereo Web Audio parameters', () => {
   const rack = createInitialFxRackState();
-  const dly = computeDelaySlotDspParams(rack.slots[3], 120);
+  const dly = computeDelaySlotDspParams(rack.slots[2], 120);
   assert.ok(dly.delayLSec >= 0.2 && dly.delayLSec <= 0.3);
   assert.ok(dly.delayRSec > dly.delayLSec * 0.9);
   assert.ok(dly.feedbackL > 0.3 && dly.wetGain > 0.3);
 
-  const mod = computeModulationSlotDspParams(rack.slots[4]);
+  const mod = computeModulationSlotDspParams({ ...rack.slots[3], power: true });
   assert.ok(mod.rateHz > 0.1 && mod.baseDelaySec > 0.005);
   assert.ok(mod.depthSec > 0 && mod.wetGain > 0.4);
   assert.ok(mod.lfoInvertGain < 0); // default 120 deg phase gives opposite stereo polarity
 
-  const bypassedMod = computeModulationSlotDspParams({ ...rack.slots[4], power: false });
+  const bypassedMod = computeModulationSlotDspParams({ ...rack.slots[3], power: false });
   assert.equal(bypassedMod.wetGain, 0);
   assert.equal(bypassedMod.depthSec, 0);
 });
@@ -1035,7 +1035,9 @@ test('computeChannelFxSendGain and countActiveFxSendChannels ensure live FX1-FX4
 
   const channels = createInitialChannels();
   assert.ok(countActiveFxSendChannels(channels, 0) > 0);
-  assert.ok(countActiveFxSendChannels(channels, 2) > 0);
+  assert.ok(countActiveFxSendChannels(channels, 1) > 0);
+  assert.equal(countActiveFxSendChannels(channels, 2), 0);
+  assert.equal(countActiveFxSendChannels(channels, 3), 0);
 
   const fxReturns = channels.filter((c) => c.kind === 'fx');
   assert.equal(fxReturns.length, 4);
@@ -1294,5 +1296,35 @@ test('detectSoundcardSpec identifies major USB soundcards and digital mixers acc
   assert.equal(detectSoundcardSpec('EDIROL UA-25EX').isLegacyUsb, true);
   assert.equal(detectSoundcardSpec('Roland UA25EX USB Audio').brand, 'EDIROL/UA');
   assert.equal(detectSoundcardSpec('Unknown USB Audio Device').brand, 'GENERIC');
+});
+
+import { createInitialDriveRackState } from '../data/consolePresets';
+
+test('default signal flow prevents comb-filtering, muffled static notches, and over-compressed FX/vocals', () => {
+  const drive = createInitialDriveRackState();
+  assert.equal(drive.sub.delayMs, 0);
+  assert.equal(drive.mid.delayMs, 0);
+  assert.equal(drive.high.delayMs, 0);
+
+  const channels = createInitialChannels();
+  const lead = channels.find((c) => c.id === 8)!;
+  assert.equal(lead.heater.stages.cleaner, false);
+  assert.ok(lead.gateThr <= -60);
+
+  const fxReturns = channels.filter((c) => c.kind === 'fx');
+  assert.equal(fxReturns.length, 4);
+  for (const fx of fxReturns) {
+    assert.equal(fx.eqOn, false);
+    assert.equal(fx.heater.stages.sat, false);
+    assert.equal(fx.heater.stages.comp, false);
+    assert.equal(fx.heater.stages.cleaner, false);
+  }
+
+  const rack = createInitialFxRackState();
+  assert.equal(rack.slots[6].ratio, '4:1');
+  assert.equal(rack.slots[1].power, true);
+  assert.equal(rack.slots[2].power, true);
+  assert.equal(rack.slots[3].power, false);
+  assert.equal(rack.slots[4].power, false);
 });
 

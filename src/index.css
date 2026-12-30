@@ -1736,3 +1736,206 @@ html[data-app-theme="daylight"] .hw-btn:not(.active-green):not(.active-yellow):n
 ::-webkit-scrollbar-thumb:hover {
   background: var(--app-accent);
 }
+
+/* =====================================================================
+   3D Signal Flow Hardware Modules & 3D Tactile Matrix Pad Tiles
+   ===================================================================== */
+@keyframes sfFlowPulse {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+
+.sf3d-stage {
+  background:
+    radial-gradient(ellipse 68% 52% at 18% 12%, rgba(14, 165, 233, 0.14), transparent 60%),
+    radial-gradient(ellipse 52% 45% at 72% 48%, rgba(249, 115, 22, 0.09), transparent 62%),
+    radial-gradient(ellipse 58% 44% at 48% 92%, rgba(16, 185, 129, 0.09), transparent 60%),
+    linear-gradient(180deg, #050a14 0%, #030710 100%);
+  perspective: 1100px;
+}
+
+.sf3d-pipe-anim {
+  stroke-dasharray: 6 6;
+  animation: sfFlowPulse 1.15s linear infinite;
+}
+
+.sf3d-card {
+  position: relative;
+  border-radius: 9px;
+  transform: translateZ(0);
+  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.16s ease, box-shadow 0.16s ease;
+  box-shadow:
+    0 5px 0 rgba(2, 6, 16, 0.92),
+    0 10px 18px rgba(0, 0, 0, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.55);
+}
+
+.sf3d-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.09) 0%, transparent 38%, rgba(0, 0, 0, 0.22) 100%);
+}
+
+.sf3d-card-btn:hover {
+  transform: translateY(-1.5px);
+}
+
+.sf3d-card-btn:active {
+  transform: translateY(2px);
+  box-shadow:
+    0 2px 0 rgba(2, 6, 16, 0.94),
+    0 4px 10px rgba(0, 0, 0, 0.55),
+    inset 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+.sf3d-housing-blue {
+  background: linear-gradient(180deg, rgba(12, 30, 58, 0.92) 0%, rgba(6, 16, 34, 0.96) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  box-shadow:
+    0 5px 0 rgba(2, 8, 22, 0.92),
+    0 12px 26px rgba(0, 0, 0, 0.62),
+    0 0 18px rgba(14, 165, 233, 0.14),
+    inset 0 1px 0 rgba(125, 211, 252, 0.34);
+}
+
+.sf3d-blue {
+  background: linear-gradient(180deg, #102a4d 0%, #091933 65%, #061124 100%);
+  border: 1px solid rgba(56, 189, 248, 0.58);
+}
+
+.sf3d-cyan {
+  background: linear-gradient(180deg, #0d3344 0%, #071f2b 65%, #05151f 100%);
+  border: 1px solid rgba(34, 211, 238, 0.58);
+}
+
+.sf3d-green {
+  background: linear-gradient(180deg, #0b3326 0%, #061f18 65%, #041510 100%);
+  border: 1px solid rgba(52, 211, 153, 0.56);
+}
+
+.sf3d-purple {
+  background: linear-gradient(180deg, #271747 0%, #170d2c 65%, #0f081e 100%);
+  border: 1px solid rgba(168, 85, 247, 0.58);
+}
+
+.sf3d-orange {
+  background: linear-gradient(180deg, #3a200d 0%, #241307 65%, #160c04 100%);
+  border: 1px solid rgba(251, 146, 60, 0.64);
+}
+
+.sf3d-amber {
+  background: linear-gradient(180deg, #38260c 0%, #211607 65%, #150e04 100%);
+  border: 1px solid rgba(251, 191, 36, 0.58);
+}
+
+.sf3d-off {
+  background: linear-gradient(180deg, #141b27 0%, #0b1019 100%);
+  border: 1px solid rgba(71, 85, 105, 0.48);
+  box-shadow:
+    0 3px 0 rgba(2, 5, 12, 0.85),
+    inset 0 2px 6px rgba(0, 0, 0, 0.72);
+}
+
+.sf3d-meter-bar {
+  border-radius: 2px;
+  background: linear-gradient(to top, #0284c7 0%, #38bdf8 65%, #bae6fd 100%);
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.55);
+  transition: height 75ms linear;
+}
+
+/* 3D Tactile Matrix Crosspoint Pad Tiles */
+.mtx3d-pad {
+  position: relative;
+  width: calc(100% - 4px);
+  height: 20px;
+  margin: 0 auto;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border: 1px solid #223047;
+  background: linear-gradient(180deg, #141d2e 0%, #0b1220 100%);
+  box-shadow:
+    0 3px 0 #02050b,
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.7);
+  transition: transform 90ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 110ms ease, border-color 110ms ease, background 110ms ease;
+}
+
+.mtx3d-pad:hover {
+  border-color: #475f85;
+  filter: brightness(1.16);
+}
+
+.mtx3d-pad:active {
+  transform: translateY(2px);
+  box-shadow:
+    0 1px 0 #02050b,
+    inset 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.mtx3d-pad.is-on-fx {
+  background: linear-gradient(180deg, #4b240b 0%, #2a1205 100%);
+  border-color: rgba(251, 146, 60, 0.78);
+  box-shadow:
+    0 3px 0 #140802,
+    0 0 8px rgba(249, 115, 22, 0.25),
+    inset 0 1px 0 rgba(255, 237, 213, 0.32);
+}
+
+.mtx3d-pad.is-on-aux {
+  background: linear-gradient(180deg, #0d3b29 0%, #062116 100%);
+  border-color: rgba(52, 211, 153, 0.78);
+  box-shadow:
+    0 3px 0 #02120b,
+    0 0 8px rgba(34, 197, 94, 0.25),
+    inset 0 1px 0 rgba(209, 250, 229, 0.32);
+}
+
+.mtx3d-pad.is-on-auxpost {
+  background: linear-gradient(180deg, #473009 0%, #271804 100%);
+  border-color: rgba(251, 191, 36, 0.8);
+  box-shadow:
+    0 3px 0 #140c02,
+    0 0 8px rgba(245, 158, 11, 0.28),
+    inset 0 1px 0 rgba(254, 243, 199, 0.32);
+}
+
+.mtx3d-pad.is-on-mon {
+  background: linear-gradient(180deg, #32185c 0%, #1b0c36 100%);
+  border-color: rgba(192, 132, 252, 0.82);
+  box-shadow:
+    0 3px 0 #0d051c,
+    0 0 8px rgba(168, 85, 247, 0.28),
+    inset 0 1px 0 rgba(243, 232, 255, 0.34);
+}
+
+.mtx3d-pad.is-on-main {
+  background: linear-gradient(180deg, #0b3c60 0%, #052036 100%);
+  border-color: rgba(56, 189, 248, 0.86);
+  box-shadow:
+    0 3px 0 #02101d,
+    0 0 9px rgba(56, 189, 248, 0.3),
+    inset 0 1px 0 rgba(224, 242, 254, 0.4);
+}
+
+body.eco-mode .sf3d-pipe-anim {
+  animation: none !important;
+}
+
+body.eco-mode .sf3d-card,
+body.eco-mode .mtx3d-pad {
+  box-shadow: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf3d-pipe-anim {
+    animation: none !important;
+  }
+}
+

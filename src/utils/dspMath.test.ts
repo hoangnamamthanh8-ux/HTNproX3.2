@@ -1266,8 +1266,11 @@ test('clampFineFaderStep and validateShowFilePayload enforce safe bounds and pay
 import {
   buildMixerOscAddress,
   detectSoundcardSpec,
+  getLatencyHealth,
+  getRecommendedLowLatencyProfile,
   inferMixerProfileFromPort,
   MIXER_OSC_PROFILES,
+  resolveAudioLatencyConfig,
 } from './hardwareProfiles';
 
 test('MIXER_OSC_PROFILES configures accurate ports and channel limits for X32/M32, XR12/MR12, and XR18/MR18', () => {
@@ -1328,3 +1331,40 @@ test('default signal flow prevents comb-filtering, muffled static notches, and o
   assert.equal(rack.slots[4].power, false);
 });
 
+test('resolveAudioLatencyConfig, getLatencyHealth, and getRecommendedLowLatencyProfile optimize safely per soundcard', () => {
+  const ultra = resolveAudioLatencyConfig('ULTRA_LOW_LATENCY', 0);
+  assert.equal(ultra.sampleRate, 48000);
+  assert.equal(ultra.latencyHint, 'interactive');
+  assert.equal(ultra.idealInputLatencySec, 0);
+  assert.ok(ultra.targetMs <= 3);
+
+  const explicit128 = resolveAudioLatencyConfig('WASAPI_48K', 128);
+  assert.equal(explicit128.sampleRate, 48000);
+  assert.equal(explicit128.effectiveBufferSamples, 128);
+  assert.equal(explicit128.targetMs, 2.7);
+  assert.equal(explicit128.latencyHint, Number((128 / 48000).toFixed(5)));
+
+  const usb11Auto = resolveAudioLatencyConfig('WASAPI_44K', 0);
+  assert.equal(usb11Auto.sampleRate, 44100);
+  assert.equal(usb11Auto.latencyHint, 'balanced');
+
+  const usb11Buf256 = resolveAudioLatencyConfig('WASAPI_44K', 256);
+  assert.equal(usb11Buf256.sampleRate, 44100);
+  assert.equal(usb11Buf256.effectiveBufferSamples, 256);
+  assert.equal(usb11Buf256.targetMs, 5.8);
+
+  assert.equal(getLatencyHealth(5.2).tier, 'ultra');
+  assert.equal(getLatencyHealth(10.6).tier, 'low');
+  assert.equal(getLatencyHealth(18.0).tier, 'mid');
+  assert.equal(getLatencyHealth(32.0).tier, 'high');
+
+  const recModern = getRecommendedLowLatencyProfile('Focusrite Scarlett 2i2 4th Gen');
+  assert.equal(recModern.profile, 'ULTRA_LOW_LATENCY');
+  assert.equal(recModern.bufferSamples, 128);
+  assert.equal(recModern.isLegacyUsb, false);
+
+  const recLegacy = getRecommendedLowLatencyProfile('EDIROL UA-25EX');
+  assert.equal(recLegacy.profile, 'WASAPI_44K');
+  assert.equal(recLegacy.bufferSamples, 256);
+  assert.equal(recLegacy.isLegacyUsb, true);
+});

@@ -14,7 +14,10 @@ if (process.platform === 'win32') {
   }
 }
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
-app.commandLine.appendSwitch('enable-features', 'WebAudioAllowAutoplay');
+app.commandLine.appendSwitch(
+  'enable-features',
+  'WebAudioAllowAutoplay,WebAudioBypassOutputBuffering',
+);
 // Smooth GPU fallback & lower memory pressure on older Windows/macOS machines
 if ((os.cpus() || []).length <= 4 || os.totalmem() <= 5 * 1024 * 1024 * 1024) {
   app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512');

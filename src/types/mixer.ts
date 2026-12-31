@@ -291,7 +291,41 @@ export type FxProcMode = 'INDEPENDENT' | 'STEREO' | 'DUAL_MONO' | 'PARALLEL';
 export type FxRouteMode = 'SEND_RETURN' | 'INSERT_CH' | 'BUS_GROUP' | 'PARALLEL';
 export type OutputBusTarget = 'MAIN_LR' | 'MON1' | 'MON2' | 'IEM1' | 'MTX1';
 export type WinSoundcardMode = 'MONO' | 'STEREO_SPLIT' | 'MULTI_CH';
-export type WinAudioProfile = 'WASAPI_48K' | 'WASAPI_44K' | 'LOW_LATENCY';
+export type WinAudioProfile =
+  | 'ULTRA_LOW_LATENCY'
+  | 'LOW_LATENCY'
+  | 'WASAPI_48K'
+  | 'WASAPI_44K';
+export type AudioBufferSize = 0 | 64 | 128 | 256 | 512 | 1024;
+
+export interface AudioTelemetrySnapshot {
+  sampleRate: number;
+  baseLatencyMs: number;
+  ctxBaseLatencyMs?: number;
+  outputLatencyMs?: number;
+  streamLatencyMs?: number | null;
+  bufferFrames?: number;
+  targetLatencyMs?: number;
+  targetBufferSamples?: AudioBufferSize;
+  pendingRestart?: boolean;
+  latencyMeasured?: boolean;
+  state?: string;
+  activeInputCount: number;
+  activeOutputCount: number;
+  workletActive?: boolean;
+  setSinkIdSupported?: boolean;
+  midiSupported?: boolean;
+  defaultOutputMuted?: boolean;
+  inputSampleRate?: number | null;
+  sampleRateMismatch?: boolean;
+  splitSummary?: {
+    deviceId: string;
+    label: string;
+    channelCount: number;
+    sampleRate: number;
+    routedChannels: number[];
+  }[];
+}
 export type ChannelStripPresetId =
   | 'vocal_male'
   | 'vocal_female'
@@ -622,6 +656,7 @@ export interface FullShowPayload {
     preferredDeviceLabel?: string;
     autoHotplug: boolean;
     winProfile?: WinAudioProfile;
+    bufferSamples?: AudioBufferSize;
     splitMode?: WinSoundcardMode;
     muteDefaultMasterOnExternalOut?: boolean;
     lanIp?: string;

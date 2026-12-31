@@ -1,4 +1,4 @@
-import { WinAudioProfile, WinSoundcardMode } from '../types/mixer';
+import { AudioBufferSize, WinAudioProfile, WinSoundcardMode } from '../types/mixer';
 
 export type MixerOscProfileId = 'x32_m32' | 'xr12_mr12' | 'xr18_mr18';
 
@@ -170,5 +170,125 @@ export function detectSoundcardSpec(label: string): DetectedSoundcardSpec {
     recommendedProfile: 'WASAPI_48K',
     recommendedSplit: 'STEREO_SPLIT',
     hint: 'Tương thích chuẩn USB Class-Compliant / WASAPI / CoreAudio',
+  };
+}
+
+export interface AudioLatencyConfig {
+  sampleRate: 44100 | 48000;
+  latencyHint: AudioContextLatencyCategory | number;
+  targetMs: number;
+  idealInputLatencySec: number;
+  effectiveBufferSamples: number;
+  label: string;
+}
+
+export const AUDIO_BUFFER_OPTIONS: { value: AudioBufferSize; label: string; shortLabel: string }[] = [
+  { value: 0, label: 'Auto (theo Profile)', shortLabel: 'Auto' },
+  { value: 64, label: '64 smp (1.3ms)', shortLabel: '64 smp' },
+  { value: 128, label: '128 smp (2.7ms)', shortLabel: '128 smp' },
+  { value: 256, label: '256 smp (5.3ms)', shortLabel: '256 smp' },
+  { value: 512, label: '512 smp (10.7ms)', shortLabel: '512 smp' },
+  { value: 1024, label: '1024 smp (21.3ms)', shortLabel: '1024 smp' },
+];
+
+export function resolveAudioLatencyConfig(
+  profile: WinAudioProfile,
+  bufferSamples: AudioBufferSize = 0,
+): AudioLatencyConfig {
+  const sampleRate: 44100 | 48000 = profile === 'WASAPI_44K' ? 44100 : 48000;
+  const clampedBuf: AudioBufferSize =
+    bufferSamples === 64 ||
+    bufferSamples === 128 ||
+    bufferSamples === 256 ||
+    bufferSamples === 512 ||
+    bufferSamples === 1024
+      ? bufferSamples
+      : 0;
+
+  if (clampedBuf > 0) {
+    const sec = clampedBuf / sampleRate;
+    const ms = Number((sec * 1000).toFixed(1));
+    return {
+      sampleRate,
+      latencyHint: Number(sec.toFixed(5)),
+      targetMs: ms,
+      idealInputLatencySec: Number(Math.max(0.001, sec).toFixed(5)),
+      effectiveBufferSamples: clampedBuf,
+      label: `${sampleRate / 1000}kHz · ${clampedBuf} smp (~${ms}ms)`,
+    };
+  }
+
+  if (profile === 'ULTRA_LOW_LATENCY') {
+    const sec = 128 / 48000;
+    return {
+      sampleRate: 48000,
+      latencyHint: 'interactive',
+      targetMs: Number((sec * 1000).toFixed(1)),
+      idealInputLatencySec: 0,
+      effectiveBufferSamples: 128,
+      label: 'Ultra-Low 48kHz (~2.7ms)',
+    };
+  }
+  if (profile === 'LOW_LATENCY') {
+    return {
+      sampleRate: 48000,
+      latencyHint: 0.005,
+      targetMs: 5.0,
+      idealInputLatencySec: 0.005,
+      effectiveBufferSamples: 256,
+      label: 'Low-Latency 48kHz (5ms)',
+    };
+  }
+  if (profile === 'WASAPI_44K') {
+    // Balanced buffer prevents crackling/underruns on USB 1.1 cards (e.g. Edirol/Roland UA-25EX)
+    return {
+      sampleRate: 44100,
+      latencyHint: 'balanced',
+      targetMs: 11.6,
+      idealInputLatencySec: 0.015,
+      effectiveBufferSamples: 512,
+      label: 'USB 1.1 · 44.1kHz (Ổn định)',
+    };
+  }
+  return {
+    sampleRate: 48000,
+    latencyHint: 0.01,
+    targetMs: 10.0,
+    idealInputLatencySec: 0.01,
+    effectiveBufferSamples: 480,
+    label: 'WASAPI 48kHz (10ms)',
+  };
+}
+
+export function getLatencyHealth(totalMs: number): {
+  tier: 'ultra' | 'low' | 'mid' | 'high';
+  label: string;
+} {
+  if (totalMs <= 6.5) return { tier: 'ultra', label: 'SIÊU THẤP' };
+  if (totalMs <= 12.5) return { tier: 'low', label: 'THẤP' };
+  if (totalMs <= 22) return { tier: 'mid', label: 'TRUNG BÌNH' };
+  return { tier: 'high', label: 'TRỄ CAO' };
+}
+
+export function getRecommendedLowLatencyProfile(deviceLabel?: string): {
+  profile: WinAudioProfile;
+  bufferSamples: AudioBufferSize;
+  reason: string;
+  isLegacyUsb: boolean;
+} {
+  const spec = detectSoundcardSpec(deviceLabel || '');
+  if (spec.isLegacyUsb) {
+    return {
+      profile: 'WASAPI_44K',
+      bufferSamples: 256,
+      reason: 'USB 1.1 (UA-25EX) • 44.1kHz / 256 smp giảm trễ an toàn không rè',
+      isLegacyUsb: true,
+    };
+  }
+  return {
+    profile: 'ULTRA_LOW_LATENCY',
+    bufferSamples: 128,
+    reason: '48kHz Ultra-Low / 128 smp (~2.7ms buffer) tối ưu giám sát live',
+    isLegacyUsb: false,
   };
 }

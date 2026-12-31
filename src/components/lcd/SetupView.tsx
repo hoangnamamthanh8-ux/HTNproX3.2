@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { audioEngine } from '../../audio/audioEngine';
 import { MIDI_CONTROLLER_PRESETS, MidiPresetId } from '../../utils/consoleUpgrades';
 import {
+  AUDIO_BUFFER_OPTIONS,
   detectSoundcardSpec,
+  getLatencyHealth,
   inferMixerProfileFromPort,
   MIXER_OSC_PROFILES,
 } from '../../utils/hardwareProfiles';
@@ -13,6 +15,8 @@ import {
   STRIP_ICON_META,
 } from '../../data/consolePresets';
 import {
+  AudioBufferSize,
+  AudioTelemetrySnapshot,
   ChannelStripPresetId,
   HwConnectionState,
   MidiBinding,
@@ -45,20 +49,11 @@ interface SetupViewProps {
   selectedAudioDeviceId: string;
   usbAudioActive: boolean;
   winAudioProfile: WinAudioProfile;
+  audioBufferSamples?: AudioBufferSize;
   winSplitMode: WinSoundcardMode;
   autoHotplug: boolean;
   muteDefaultOut: boolean;
-  audioTelemetry: {
-    sampleRate: number;
-    baseLatencyMs: number;
-    state?: string;
-    activeInputCount: number;
-    activeOutputCount: number;
-    workletActive?: boolean;
-    setSinkIdSupported?: boolean;
-    midiSupported?: boolean;
-    defaultOutputMuted?: boolean;
-  };
+  audioTelemetry: AudioTelemetrySnapshot;
   midiBindings: MidiBinding[];
   midiLearnTarget: 'fader' | 'mute' | 'pan';
   onChangeMidiLearnTarget: (target: 'fader' | 'mute' | 'pan') => void;
@@ -75,6 +70,10 @@ interface SetupViewProps {
   onUpdateHwState: (patch: Partial<HwConnectionState>) => void;
   onDownloadOscBridge: () => void;
   onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
+  onChangeAudioBufferSamples?: (bufferSamples: AudioBufferSize) => void;
+  onApplyAudioLatencyNow?: () => void;
+  onQuickLowLatency?: () => void;
+  onRefreshAudioTelemetry?: () => void;
   onChangeWinSplitMode: (mode: WinSoundcardMode) => void;
   onToggleAutoHotplug: () => void;
   onOpenWinSoundSettings: () => void;
@@ -148,6 +147,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   selectedAudioDeviceId,
   usbAudioActive,
   winAudioProfile,
+  audioBufferSamples = 0,
   winSplitMode,
   autoHotplug,
   muteDefaultOut,
@@ -168,6 +168,10 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onUpdateHwState,
   onDownloadOscBridge,
   onChangeWinAudioProfile,
+  onChangeAudioBufferSamples,
+  onApplyAudioLatencyNow,
+  onQuickLowLatency,
+  onRefreshAudioTelemetry,
   onChangeWinSplitMode,
   onToggleAutoHotplug,
   onOpenWinSoundSettings,
@@ -384,9 +388,29 @@ export const SetupView: React.FC<SetupViewProps> = ({
             <span className={`io4d-chip px-2 py-0.5 pointer-events-none ${activeOutCount > 0 ? 'is-blue' : ''}`}>
               OUT {activeOutCount}
             </span>
-            <span className="px-2 py-0.5 rounded-md border border-sky-400/35 bg-black/45 text-sky-200 whitespace-nowrap">
-              {Math.round(audioTelemetry.sampleRate / 1000)}kHz / {audioTelemetry.baseLatencyMs}ms
-            </span>
+            {(() => {
+              const health = getLatencyHealth(audioTelemetry.baseLatencyMs);
+              const badgeCls =
+                audioTelemetry.sampleRateMismatch
+                  ? 'border-amber-400/60 bg-amber-950/55 text-amber-200'
+                  : health.tier === 'ultra'
+                    ? 'border-emerald-400/60 bg-emerald-950/50 text-emerald-200'
+                    : health.tier === 'low'
+                      ? 'border-sky-400/45 bg-black/45 text-sky-200'
+                      : health.tier === 'mid'
+                        ? 'border-amber-400/45 bg-black/45 text-amber-200'
+                        : 'border-rose-400/60 bg-rose-950/50 text-rose-200';
+              return (
+                <span
+                  title={`Độ trễ thực: In/Core ${audioTelemetry.ctxBaseLatencyMs ?? audioTelemetry.baseLatencyMs}ms + Out ${audioTelemetry.outputLatencyMs ?? 0}ms${audioTelemetry.bufferFrames ? ` · ~${audioTelemetry.bufferFrames} mẫu` : ''}${audioTelemetry.streamLatencyMs ? ` · Driver USB ${audioTelemetry.streamLatencyMs}ms` : ''}`}
+                  className={`px-2 py-0.5 rounded-md border whitespace-nowrap ${badgeCls}`}
+                >
+                  {(audioTelemetry.sampleRate / 1000).toFixed(1).replace(/\.0$/, '')}kHz ·{' '}
+                  {audioTelemetry.baseLatencyMs}ms
+                  {audioTelemetry.bufferFrames ? ` (~${audioTelemetry.bufferFrames})` : ''}
+                </span>
+              );
+            })()}
           </div>
         </div>
 
@@ -942,71 +966,187 @@ export const SetupView: React.FC<SetupViewProps> = ({
             </div>
           </div>
 
-          {/* 4D Audio Options Bar */}
-          <div className="io4d-card px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <select
-                aria-label="Audio Driver Profile"
-                value={winAudioProfile}
-                onChange={(e) => onChangeWinAudioProfile(e.target.value as WinAudioProfile)}
-                className="io4d-sel !py-1 text-[7.3px] font-mono-tech text-emerald-300"
-              >
-                <option value="WASAPI_48K">WASAPI 48kHz</option>
-                <option value="LOW_LATENCY">Low-Latency 48kHz</option>
-                <option value="WASAPI_44K">USB 1.1 · 44.1kHz</option>
-              </select>
-              <select
-                aria-label="USB Channel Split Mode"
-                value={winSplitMode}
-                onChange={(e) => onChangeWinSplitMode(e.target.value as WinSoundcardMode)}
-                className="io4d-sel !py-1 text-[7.3px] font-mono-tech text-amber-300"
-              >
-                <option value="STEREO_SPLIT">Split L/R → 2CH</option>
-                <option value="MULTI_CH">Multi-CH (1..8)</option>
-                <option value="MONO">Mono 1→1</option>
-              </select>
-              <button
-                type="button"
-                onClick={onToggleMuteDefaultOut}
-                aria-pressed={muteDefaultOut}
-                title="Tắt loa mặc định hệ thống khi xuất qua Soundcard ngoài"
-                className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] whitespace-nowrap shrink-0 ${
-                  muteDefaultOut ? 'is-toggle-on text-amber-200' : 'text-slate-200'
-                }`}
-              >
-                {muteDefaultOut ? '🔇 Tắt loa máy' : '🔈 Loa máy ON'}
-              </button>
-            </div>
+          {/* 4D Audio Options & Low-Latency Control Card */}
+          {(() => {
+            const latHealth = getLatencyHealth(audioTelemetry.baseLatencyMs);
+            const inMs = audioTelemetry.ctxBaseLatencyMs ?? audioTelemetry.baseLatencyMs;
+            const outMs = audioTelemetry.outputLatencyMs ?? 0;
+            const hasActiveDevices = activeInCount > 0 || activeOutCount > 0;
+            const latBarCls =
+              latHealth.tier === 'ultra'
+                ? 'text-emerald-300 border-emerald-400/45 bg-emerald-950/40'
+                : latHealth.tier === 'low'
+                  ? 'text-sky-200 border-sky-400/40 bg-sky-950/35'
+                  : latHealth.tier === 'mid'
+                    ? 'text-amber-200 border-amber-400/45 bg-amber-950/35'
+                    : 'text-rose-200 border-rose-400/50 bg-rose-950/40';
+            return (
+              <div className="io4d-card px-2.5 py-2 flex flex-col gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      aria-label="Audio Driver Profile"
+                      value={winAudioProfile}
+                      onChange={(e) => onChangeWinAudioProfile(e.target.value as WinAudioProfile)}
+                      className="io4d-sel !py-1 text-[7.3px] font-mono-tech text-emerald-300"
+                    >
+                      <option value="ULTRA_LOW_LATENCY">Ultra-Low 48kHz (~2.7ms)</option>
+                      <option value="LOW_LATENCY">Low-Latency 48kHz (5ms)</option>
+                      <option value="WASAPI_48K">WASAPI 48kHz (10ms)</option>
+                      <option value="WASAPI_44K">USB 1.1 · 44.1kHz (Ổn định)</option>
+                    </select>
+                    <select
+                      aria-label="Audio Buffer Size"
+                      value={audioBufferSamples}
+                      onChange={(e) =>
+                        onChangeAudioBufferSamples?.(Number(e.target.value) as AudioBufferSize)
+                      }
+                      title="Kích thước bộ đệm mẫu (buffer) — càng nhỏ tiếng càng ít trễ, nếu nghe rè hãy tăng lên 256/512"
+                      className="io4d-sel !py-1 text-[7.3px] font-mono-tech text-cyan-200"
+                    >
+                      {AUDIO_BUFFER_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          Buf: {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="USB Channel Split Mode"
+                      value={winSplitMode}
+                      onChange={(e) => onChangeWinSplitMode(e.target.value as WinSoundcardMode)}
+                      className="io4d-sel !py-1 text-[7.3px] font-mono-tech text-amber-300"
+                    >
+                      <option value="STEREO_SPLIT">Split L/R → 2CH</option>
+                      <option value="MULTI_CH">Multi-CH (1..8)</option>
+                      <option value="MONO">Mono 1→1</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={onToggleMuteDefaultOut}
+                      aria-pressed={muteDefaultOut}
+                      title="Tắt loa mặc định hệ thống khi xuất qua Soundcard ngoài"
+                      className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] whitespace-nowrap shrink-0 ${
+                        muteDefaultOut ? 'is-toggle-on text-amber-200' : 'text-slate-200'
+                      }`}
+                    >
+                      {muteDefaultOut ? '🔇 Tắt loa máy' : '🔈 Loa máy ON'}
+                    </button>
+                  </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={onUnlockAndScanDevices}
-                className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] whitespace-nowrap shrink-0 ${
-                  micPermission === 'granted' ? 'is-toggle-on text-emerald-200' : 'text-amber-200'
-                }`}
-              >
-                {micPermission === 'granted' ? '✓ Mic OK' : 'Cấp quyền Mic'}
-              </button>
-              <button
-                type="button"
-                onClick={onToggleAutoHotplug}
-                aria-pressed={autoHotplug}
-                className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] whitespace-nowrap shrink-0 ${
-                  autoHotplug ? 'is-toggle-on text-emerald-200' : 'text-slate-300'
-                }`}
-              >
-                Hotplug {autoHotplug ? 'ON' : 'OFF'}
-              </button>
-              <button
-                type="button"
-                onClick={onOpenWinSoundSettings}
-                className="io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] text-sky-200 whitespace-nowrap shrink-0"
-              >
-                {isMacHost ? 'Audio MIDI' : 'Win Sound'}
-              </button>
-            </div>
-          </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {onQuickLowLatency && (
+                      <button
+                        type="button"
+                        onClick={onQuickLowLatency}
+                        title="Tự chọn Profile + Buffer trễ thấp an toàn theo đúng Soundcard đang kết nối và khởi động lại DSP giữ nguyên cổng IN/OUT"
+                        className="io4d-btn3d io4d-btn-green px-2.5 py-1 text-[7.3px] whitespace-nowrap shrink-0"
+                      >
+                        ⚡ Giảm trễ ngay
+                      </button>
+                    )}
+                    {audioTelemetry.pendingRestart && onApplyAudioLatencyNow && (
+                      <button
+                        type="button"
+                        onClick={onApplyAudioLatencyNow}
+                        title="Khởi động lại AudioContext với Profile/Buffer mới và tự nối lại toàn bộ Soundcard đang bật"
+                        className="io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] text-amber-200 border border-amber-400/70 whitespace-nowrap shrink-0 animate-pulse"
+                      >
+                        ↻ Áp dụng ngay
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onUnlockAndScanDevices}
+                      className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] whitespace-nowrap shrink-0 ${
+                        micPermission === 'granted' ? 'is-toggle-on text-emerald-200' : 'text-amber-200'
+                      }`}
+                    >
+                      {micPermission === 'granted' ? '✓ Mic OK' : 'Cấp quyền Mic'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onToggleAutoHotplug}
+                      aria-pressed={autoHotplug}
+                      className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] whitespace-nowrap shrink-0 ${
+                        autoHotplug ? 'is-toggle-on text-emerald-200' : 'text-slate-300'
+                      }`}
+                    >
+                      Hotplug {autoHotplug ? 'ON' : 'OFF'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenWinSoundSettings}
+                      className="io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] text-sky-200 whitespace-nowrap shrink-0"
+                    >
+                      {isMacHost ? 'Audio MIDI' : 'Win Sound'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Real measured latency telemetry strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/70 text-[6.9px] font-mono-tech tabular-nums">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`px-1.5 py-0.5 rounded border font-extrabold ${latBarCls}`}>
+                      ĐỘ TRỄ: {latHealth.label} · {audioTelemetry.baseLatencyMs}ms
+                    </span>
+                    <span className="text-slate-300">
+                      In/Core <b className="text-sky-200">{inMs}ms</b>
+                    </span>
+                    <span className="text-slate-500">+</span>
+                    <span className="text-slate-300">
+                      Out <b className="text-cyan-200">{outMs}ms</b>
+                    </span>
+                    <span className="text-slate-500">·</span>
+                    <span className="text-slate-300">
+                      Buf <b className="text-emerald-200">~{audioTelemetry.bufferFrames ?? 256} smp</b>
+                    </span>
+                    {audioTelemetry.streamLatencyMs != null && (
+                      <>
+                        <span className="text-slate-500">·</span>
+                        <span className="text-slate-300">
+                          USB <b className="text-amber-200">{audioTelemetry.streamLatencyMs}ms</b>
+                        </span>
+                      </>
+                    )}
+                    <span className="text-slate-500">·</span>
+                    <span className="text-slate-400">
+                      {audioTelemetry.latencyMeasured ? 'Đo trực tiếp từ AudioContext' : 'Ước tính (chờ bật DSP)'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {audioTelemetry.sampleRateMismatch && (
+                      <span className="text-amber-300 font-bold">
+                        ⚠ Lệch {(audioTelemetry.inputSampleRate ?? 0) / 1000}kHz ≠ {audioTelemetry.sampleRate / 1000}kHz
+                      </span>
+                    )}
+                    {audioTelemetry.pendingRestart && (
+                      <span className="text-amber-200 font-bold">
+                        ● Chờ áp dụng cấu hình mới
+                      </span>
+                    )}
+                    {!audioTelemetry.pendingRestart && hasActiveDevices && activeOutCount > 0 && (
+                      <span
+                        className="text-slate-400 hidden xl:inline"
+                        title="Cổng setSinkId tạo thêm 1 bộ đệm phụ. Nếu cần trễ thấp nhất khi dùng 1 Soundcard, đặt làm Default Output trong hệ điều hành."
+                      >
+                        Mẹo: Default Out trực tiếp giảm thêm trễ
+                      </span>
+                    )}
+                    {onRefreshAudioTelemetry && (
+                      <button
+                        type="button"
+                        onClick={onRefreshAudioTelemetry}
+                        className="io4d-chip text-[6.4px] !py-[1px] !px-1.5"
+                        title="Cập nhật lại thông số độ trễ trực tiếp từ AudioContext"
+                      >
+                        Đo lại
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Collapsible 4D Advanced Drawers Toggle Bar */}
           <div className="flex flex-wrap items-center gap-1.5 shrink-0 pt-0.5">
@@ -1370,6 +1510,10 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 }
               >
                 DSP: {(audioTelemetry.state || 'idle').toUpperCase()}
+              </span>
+              <span className="text-cyan-300">
+                Latency: {audioTelemetry.ctxBaseLatencyMs ?? audioTelemetry.baseLatencyMs}ms in +{' '}
+                {audioTelemetry.outputLatencyMs ?? 0}ms out (~{audioTelemetry.bufferFrames ?? 256} smp)
               </span>
             </div>
           )}

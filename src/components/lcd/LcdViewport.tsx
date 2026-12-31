@@ -41,6 +41,8 @@ import {
   ScribbleColor,
   SetupSubTab,
   StripIconKey,
+  AudioBufferSize,
+  AudioTelemetrySnapshot,
   WinAudioProfile,
   WinSoundcardMode,
   XtecSideState,
@@ -250,20 +252,15 @@ interface LcdViewportProps {
   onUpdateChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
   onApplyVocalEqPreset?: (chId: number, preset: 'clean' | 'warm' | 'bright' | 'antimud') => void;
   winAudioProfile: WinAudioProfile;
+  audioBufferSamples?: AudioBufferSize;
   winSplitMode: WinSoundcardMode;
   autoHotplug: boolean;
-  audioTelemetry: {
-    sampleRate: number;
-    baseLatencyMs: number;
-    state?: string;
-    activeInputCount: number;
-    activeOutputCount: number;
-    workletActive?: boolean;
-    setSinkIdSupported?: boolean;
-    midiSupported?: boolean;
-    defaultOutputMuted?: boolean;
-  };
+  audioTelemetry: AudioTelemetrySnapshot;
   onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
+  onChangeAudioBufferSamples?: (bufferSamples: AudioBufferSize) => void;
+  onApplyAudioLatencyNow?: () => void;
+  onQuickLowLatency?: () => void;
+  onRefreshAudioTelemetry?: () => void;
   onChangeWinSplitMode: (mode: WinSoundcardMode) => void;
   onToggleAutoHotplug: () => void;
   onOpenWinSoundSettings: () => void;
@@ -968,6 +965,11 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onUpdateHwState={props.onUpdateHwState}
             onDownloadOscBridge={props.onDownloadOscBridge}
             onChangeWinAudioProfile={props.onChangeWinAudioProfile}
+            audioBufferSamples={props.audioBufferSamples}
+            onChangeAudioBufferSamples={props.onChangeAudioBufferSamples}
+            onApplyAudioLatencyNow={props.onApplyAudioLatencyNow}
+            onQuickLowLatency={props.onQuickLowLatency}
+            onRefreshAudioTelemetry={props.onRefreshAudioTelemetry}
             onChangeWinSplitMode={props.onChangeWinSplitMode}
             onToggleAutoHotplug={props.onToggleAutoHotplug}
             onOpenWinSoundSettings={props.onOpenWinSoundSettings}

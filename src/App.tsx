@@ -9,7 +9,11 @@ import {
   MIDI_CONTROLLER_PRESETS,
   MidiPresetId,
 } from './utils/consoleUpgrades';
-import { detectSoundcardSpec } from './utils/hardwareProfiles';
+import {
+  detectSoundcardSpec,
+  getRecommendedLowLatencyProfile,
+  resolveAudioLatencyConfig,
+} from './utils/hardwareProfiles';
 import type {
   LocalNetInterface,
   RemoteSyncRole,
@@ -95,6 +99,7 @@ import {
   ScribbleColor,
   SetupSubTab,
   StripIconKey,
+  AudioBufferSize,
   WinAudioProfile,
   WinSoundcardMode,
   XtecSideState,
@@ -489,6 +494,9 @@ export default function App() {
   const [winAudioProfile, setWinAudioProfile] = useState<WinAudioProfile>(
     savedShow?.usbAudioPrefs?.winProfile || 'WASAPI_48K',
   );
+  const [audioBufferSamples, setAudioBufferSamples] = useState<AudioBufferSize>(
+    savedShow?.usbAudioPrefs?.bufferSamples ?? 0,
+  );
   const [winSplitMode, setWinSplitMode] = useState<WinSoundcardMode>(
     savedShow?.usbAudioPrefs?.splitMode || 'STEREO_SPLIT',
   );
@@ -846,6 +854,7 @@ export default function App() {
             preferredDeviceLabel: usbActiveLabel,
             autoHotplug,
             winProfile: winAudioProfile,
+            bufferSamples: audioBufferSamples,
             splitMode: winSplitMode,
             muteDefaultMasterOnExternalOut: muteDefaultOut,
             lanIp: hwState.lanIp,
@@ -881,6 +890,7 @@ export default function App() {
     usbActiveLabel,
     autoHotplug,
     winAudioProfile,
+    audioBufferSamples,
     winSplitMode,
     muteDefaultOut,
     hwState.lanIp,
@@ -2200,9 +2210,9 @@ export default function App() {
   }, [muteDefaultOut]);
 
   useEffect(() => {
-    audioEngine.setWinAudioProfile(winAudioProfile);
+    audioEngine.setWinAudioProfile(winAudioProfile, audioBufferSamples);
     setAudioTelemetry(audioEngine.getAudioTelemetry());
-  }, [winAudioProfile]);
+  }, [winAudioProfile, audioBufferSamples]);
 
   // Audio Device Scanning (Inputs + Outputs) — ONLY currently connected real hardware soundcards
   const scanAudioDevices = useCallback(async (opts?: { silent?: boolean }) => {
@@ -2347,10 +2357,13 @@ export default function App() {
       labelHint?: string,
       targetChId?: number,
       overrideSplitMode?: WinSoundcardMode,
+      overrideLatency?: { profile?: WinAudioProfile; bufferSamples?: AudioBufferSize },
     ): Promise<{ ok: boolean; routedChannels: number[]; channelCount: number; sampleRate: number }> => {
       const chId = targetChId ?? selectedChId;
       const targetCh = channels.find((c) => c.id === chId) || selectedChannel;
       const effectiveSplit = overrideSplitMode ?? winSplitMode;
+      const effectiveProfile = overrideLatency?.profile ?? winAudioProfile;
+      const effectiveBuffer = overrideLatency?.bufferSamples ?? audioBufferSamples;
       if (!navigator.mediaDevices?.getUserMedia) {
         showToast('Trình duyệt không hỗ trợ ghi âm / USB Audio');
         return { ok: false, routedChannels: [], channelCount: 1, sampleRate: 48000 };
@@ -2359,15 +2372,13 @@ export default function App() {
         const ctx = ensureAudio();
         const cardSpec = detectSoundcardSpec(labelHint || '');
         const isLegacyUsb = Boolean(cardSpec.isLegacyUsb);
+        const latencyCfg = resolveAudioLatencyConfig(effectiveProfile, effectiveBuffer);
         const idealCh = effectiveSplit === 'MULTI_CH' ? 8 : effectiveSplit === 'STEREO_SPLIT' ? 2 : 1;
-        const idealSr = isLegacyUsb
-          ? winAudioProfile === 'WASAPI_48K'
-            ? 48000
-            : 44100
-          : winAudioProfile === 'WASAPI_44K'
-            ? 44100
-            : 48000;
-        const idealLatency = isLegacyUsb ? 0.02 : winAudioProfile === 'LOW_LATENCY' ? 0.005 : 0.015;
+        // Match active AudioContext sampleRate whenever possible to avoid OS resampling latency
+        const idealSr =
+          isLegacyUsb && effectiveProfile === 'WASAPI_44K' ? 44100 : ctx.sampleRate || latencyCfg.sampleRate;
+        const idealLatency =
+          isLegacyUsb && effectiveBuffer === 0 ? 0.015 : latencyCfg.idealInputLatencySec;
         const rawConstraints: MediaTrackConstraints & Record<string, unknown> = {
           deviceId: deviceId ? { exact: deviceId } : undefined,
           channelCount: { ideal: idealCh },
@@ -2377,24 +2388,27 @@ export default function App() {
           echoCancellation: false,
           noiseSuppression: false,
           autoGainControl: false,
+          voiceIsolation: false,
           googEchoCancellation: false,
           googAutoGainControl: false,
           googNoiseSuppression: false,
           googHighpassFilter: false,
+          googTypingNoiseDetection: false,
         };
         let stream: MediaStream;
         try {
           stream = await navigator.mediaDevices.getUserMedia({ audio: rawConstraints });
         } catch {
           try {
-            // Stage 2: relax sampleRate/channelCount/latency and use ideal deviceId for legacy USB 1.1 drivers (e.g. Edirol/Roland UA-25EX)
+            // Stage 2: relax sampleRate/channelCount/sampleSize for legacy USB 1.1 drivers (e.g. Edirol/Roland UA-25EX)
             stream = await navigator.mediaDevices.getUserMedia({
               audio: {
                 deviceId: deviceId ? { ideal: deviceId } : undefined,
+                latency: { ideal: idealLatency },
                 echoCancellation: false,
                 noiseSuppression: false,
                 autoGainControl: false,
-              },
+              } as MediaTrackConstraints,
             });
           } catch {
             // Stage 3: bare minimum constraint for strict OS/legacy USB drivers
@@ -2479,8 +2493,92 @@ export default function App() {
         return { ok: false, routedChannels: [], channelCount: 1, sampleRate: 48000 };
       }
     },
-    [channels, ensureAudio, pushPacketLog, selectedChId, selectedChannel, showToast, winAudioProfile, winSplitMode],
+    [audioBufferSamples, channels, ensureAudio, pushPacketLog, selectedChId, selectedChannel, showToast, winAudioProfile, winSplitMode],
   );
+
+  const handleApplyAudioLatencyNow = useCallback(
+    async (overrideProfile?: WinAudioProfile, overrideBuffer?: AudioBufferSize, customNote?: string) => {
+      const nextProfile = overrideProfile ?? winAudioProfile;
+      const nextBuffer = overrideBuffer ?? audioBufferSamples;
+      setWinAudioProfile(nextProfile);
+      setAudioBufferSamples(nextBuffer);
+      const res = await audioEngine.forceRecreateContextForLatency(nextProfile, nextBuffer);
+      const ctx = ensureAudio();
+      await audioEngine.resumeAudio();
+
+      // Reconnect active soundcard inputs with low-latency constraints matching new ctx.sampleRate
+      for (const inp of res.activeInputs) {
+        await routeDeviceStreamToChannel(inp.deviceId, inp.label, inp.targetChId, inp.splitMode, {
+          profile: nextProfile,
+          bufferSamples: nextBuffer,
+        });
+      }
+      // Reconnect active output sinks onto the freshly created AudioContext
+      for (const out of res.activeOutputs) {
+        await audioEngine.startOutputSink(out.deviceId, out.bus);
+      }
+
+      const tel = audioEngine.getAudioTelemetry();
+      setUsbAudioActive(audioEngine.micStreams.size > 0);
+      setAudioTelemetry(tel);
+      pushPacketLog(
+        'RX',
+        'LATENCY',
+        `Restart DSP ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp) · IN:${res.activeInputs.length} OUT:${res.activeOutputs.length}`,
+      );
+      showToast(
+        customNote
+          ? `${customNote} → ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp)`
+          : `Đã áp dụng giảm trễ: ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp)`,
+      );
+    },
+    [audioBufferSamples, ensureAudio, pushPacketLog, routeDeviceStreamToChannel, showToast, winAudioProfile],
+  );
+
+  const handleChangeWinAudioProfile = useCallback(
+    (profile: WinAudioProfile) => {
+      setWinAudioProfile(profile);
+      void audioEngine.resetContextForProfileIfIdle(profile, audioBufferSamples).then((r) => {
+        setAudioTelemetry(audioEngine.getAudioTelemetry());
+        showToast(
+          r.recreated
+            ? `Audio Profile: ${resolveAudioLatencyConfig(profile, audioBufferSamples).label}`
+            : r.pendingRestart
+              ? `Đã chọn ${resolveAudioLatencyConfig(profile, audioBufferSamples).label} — bấm "↻ Áp dụng ngay" để giảm trễ trực tiếp`
+              : `Audio Profile: ${resolveAudioLatencyConfig(profile, audioBufferSamples).label}`,
+        );
+      });
+    },
+    [audioBufferSamples, showToast],
+  );
+
+  const handleChangeAudioBufferSamples = useCallback(
+    (buf: AudioBufferSize) => {
+      setAudioBufferSamples(buf);
+      void audioEngine.resetContextForProfileIfIdle(winAudioProfile, buf).then((r) => {
+        setAudioTelemetry(audioEngine.getAudioTelemetry());
+        const lbl = buf === 0 ? 'Auto' : `${buf} mẫu`;
+        showToast(
+          r.recreated
+            ? `Buffer: ${lbl} (${Math.round(r.sampleRate / 1000)}kHz sẵn sàng)`
+            : r.pendingRestart
+              ? `Đã chọn Buffer ${lbl} — bấm "↻ Áp dụng ngay" để áp dụng cho Soundcard đang nối`
+              : `Buffer: ${lbl}`,
+        );
+      });
+    },
+    [showToast, winAudioProfile],
+  );
+
+  const handleQuickLowLatency = useCallback(() => {
+    const activeDevLabel =
+      usbActiveLabel ||
+      audioDevices.find((d) => d.deviceId === selectedAudioDeviceId)?.label ||
+      audioDevices[0]?.label ||
+      '';
+    const rec = getRecommendedLowLatencyProfile(activeDevLabel);
+    void handleApplyAudioLatencyNow(rec.profile, rec.bufferSamples, rec.reason);
+  }, [audioDevices, handleApplyAudioLatencyNow, selectedAudioDeviceId, usbActiveLabel]);
 
   // Windows / macOS USB Soundcard Hotplug Auto-Detection
   const prevUsbSignatureRef = useRef<string>('');
@@ -4459,20 +4557,15 @@ export default function App() {
             showToast(`Đã áp dụng Trợ lý EQ giọng hát: ${preset.toUpperCase()}`);
           }}
           winAudioProfile={winAudioProfile}
+          audioBufferSamples={audioBufferSamples}
           winSplitMode={winSplitMode}
           autoHotplug={autoHotplug}
           audioTelemetry={audioTelemetry}
-          onChangeWinAudioProfile={(profile) => {
-            setWinAudioProfile(profile);
-            void audioEngine.resetContextForProfileIfIdle(profile).then((r) => {
-              setAudioTelemetry(audioEngine.getAudioTelemetry());
-              showToast(
-                r.recreated
-                  ? `Audio Profile: ${profile} (${Math.round(r.sampleRate / 1000)}kHz sẵn sàng)`
-                  : `Audio Profile: ${profile} (áp dụng khi khởi động DSP mới)`,
-              );
-            });
-          }}
+          onChangeWinAudioProfile={handleChangeWinAudioProfile}
+          onChangeAudioBufferSamples={handleChangeAudioBufferSamples}
+          onApplyAudioLatencyNow={() => void handleApplyAudioLatencyNow()}
+          onQuickLowLatency={handleQuickLowLatency}
+          onRefreshAudioTelemetry={() => setAudioTelemetry(audioEngine.getAudioTelemetry())}
           onChangeWinSplitMode={(mode) => {
             setWinSplitMode(mode);
             if (usbAudioActive && selectedAudioDeviceId) {
@@ -4805,20 +4898,14 @@ export default function App() {
         selectedAudioDeviceId={selectedAudioDeviceId}
         selectedChannel={selectedChannel}
         winAudioProfile={winAudioProfile}
+        audioBufferSamples={audioBufferSamples}
         winSplitMode={winSplitMode}
         autoHotplug={autoHotplug}
         audioTelemetry={audioTelemetry}
-        onChangeWinAudioProfile={(profile) => {
-          setWinAudioProfile(profile);
-          void audioEngine.resetContextForProfileIfIdle(profile).then((r) => {
-            setAudioTelemetry(audioEngine.getAudioTelemetry());
-            showToast(
-              r.recreated
-                ? `Audio Profile: ${profile} (${Math.round(r.sampleRate / 1000)}kHz sẵn sàng)`
-                : `Audio Profile: ${profile}`,
-            );
-          });
-        }}
+        onChangeWinAudioProfile={handleChangeWinAudioProfile}
+        onChangeAudioBufferSamples={handleChangeAudioBufferSamples}
+        onApplyAudioLatencyNow={() => void handleApplyAudioLatencyNow()}
+        onQuickLowLatency={handleQuickLowLatency}
         onChangeWinSplitMode={(mode) => {
           setWinSplitMode(mode);
           if (usbAudioActive && selectedAudioDeviceId) {

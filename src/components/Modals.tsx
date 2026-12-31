@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AudioBufferSize,
+  AudioTelemetrySnapshot,
   HwConnectionState,
   LicenseState,
   MixerChannel,
@@ -7,6 +9,7 @@ import {
   WinAudioProfile,
   WinSoundcardMode,
 } from '../types/mixer';
+import { AUDIO_BUFFER_OPTIONS } from '../utils/hardwareProfiles';
 import { APP_LOGO_URL } from '../data/consolePresets';
 import {
   computeMachineFingerprint,
@@ -24,17 +27,14 @@ interface ConsoleModalsProps {
   selectedAudioDeviceId: string;
   selectedChannel: MixerChannel;
   winAudioProfile: WinAudioProfile;
+  audioBufferSamples?: AudioBufferSize;
   winSplitMode: WinSoundcardMode;
   autoHotplug: boolean;
-  audioTelemetry: {
-    sampleRate: number;
-    baseLatencyMs: number;
-    activeInputCount: number;
-    activeOutputCount: number;
-    sampleRateMismatch?: boolean;
-    inputSampleRate?: number | null;
-  };
+  audioTelemetry: AudioTelemetrySnapshot;
   onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
+  onChangeAudioBufferSamples?: (bufferSamples: AudioBufferSize) => void;
+  onApplyAudioLatencyNow?: () => void;
+  onQuickLowLatency?: () => void;
   onChangeWinSplitMode: (mode: WinSoundcardMode) => void;
   onToggleAutoHotplug: () => void;
   onOpenWinSoundSettings: () => void;
@@ -62,10 +62,14 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
   selectedAudioDeviceId,
   selectedChannel,
   winAudioProfile,
+  audioBufferSamples = 0,
   winSplitMode,
   autoHotplug,
   audioTelemetry,
   onChangeWinAudioProfile,
+  onChangeAudioBufferSamples,
+  onApplyAudioLatencyNow,
+  onQuickLowLatency,
   onChangeWinSplitMode,
   onToggleAutoHotplug,
   onOpenWinSoundSettings,
@@ -259,18 +263,36 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-[#080c14] border border-slate-800 rounded p-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-[#080c14] border border-slate-800 rounded p-2.5">
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] text-slate-400">Windows Audio Driver Profile:</span>
+                  <span className="text-[11px] text-slate-400">Audio Driver Profile:</span>
                   <select
                     aria-label="Modal Windows Audio Profile"
                     value={winAudioProfile}
                     onChange={(e) => onChangeWinAudioProfile(e.target.value as WinAudioProfile)}
                     className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono-tech text-emerald-300"
                   >
-                    <option value="WASAPI_48K">WASAPI Raw 48kHz (Khuyên dùng)</option>
-                    <option value="LOW_LATENCY">Low-Latency 48kHz Interactive</option>
-                    <option value="WASAPI_44K">Sync 44.1kHz (USB Audio 1.0/1.1)</option>
+                    <option value="ULTRA_LOW_LATENCY">Ultra-Low 48kHz (~2.7ms)</option>
+                    <option value="LOW_LATENCY">Low-Latency 48kHz (5ms)</option>
+                    <option value="WASAPI_48K">WASAPI 48kHz (10ms)</option>
+                    <option value="WASAPI_44K">Sync 44.1kHz (USB 1.0/1.1)</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-slate-400">Bộ đệm Buffer:</span>
+                  <select
+                    aria-label="Modal Audio Buffer Size"
+                    value={audioBufferSamples}
+                    onChange={(e) =>
+                      onChangeAudioBufferSamples?.(Number(e.target.value) as AudioBufferSize)
+                    }
+                    className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono-tech text-cyan-300"
+                  >
+                    {AUDIO_BUFFER_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="flex flex-col gap-1">
@@ -286,6 +308,32 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                     <option value="MONO">1→1 Mono Mix</option>
                   </select>
                 </label>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#080c14] border border-slate-800 rounded px-2.5 py-1.5 text-[11px] font-mono-tech">
+                <span className="text-slate-300">
+                  In/Core <b className="text-sky-300">{audioTelemetry.ctxBaseLatencyMs ?? audioTelemetry.baseLatencyMs}ms</b> + Out{' '}
+                  <b className="text-cyan-300">{audioTelemetry.outputLatencyMs ?? 0}ms</b> (~{audioTelemetry.bufferFrames ?? 256} smp)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {onQuickLowLatency && (
+                    <button
+                      type="button"
+                      onClick={onQuickLowLatency}
+                      className="hw-btn px-2.5 py-1 rounded text-[11px] font-extrabold active-green"
+                    >
+                      ⚡ Giảm trễ ngay
+                    </button>
+                  )}
+                  {audioTelemetry.pendingRestart && onApplyAudioLatencyNow && (
+                    <button
+                      type="button"
+                      onClick={onApplyAudioLatencyNow}
+                      className="hw-btn px-2.5 py-1 rounded text-[11px] font-extrabold border border-amber-400 text-amber-200"
+                    >
+                      ↻ Áp dụng ngay
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="bg-[#080c14] border border-slate-800 rounded p-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">

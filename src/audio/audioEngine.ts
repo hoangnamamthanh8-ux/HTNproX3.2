@@ -16,6 +16,8 @@ import {
   X32_PLUGIN_CATALOG,
 } from '../data/consolePresets';
 import {
+  AudioBufferSize,
+  AudioTelemetrySnapshot,
   DriveRackState,
   DriveWayId,
   FxRackState,
@@ -32,6 +34,7 @@ import {
   WinSoundcardMode,
   XtecState,
 } from '../types/mixer';
+import { resolveAudioLatencyConfig } from '../utils/hardwareProfiles';
 import {
   computeChannelFxSendGain,
   computeChannelPreampLinearGain,
@@ -291,7 +294,13 @@ export class MixerAudioEngine {
   usbAudioSourceNode: MediaStreamAudioSourceNode | null = null;
   usbAudioSplitter: ChannelSplitterNode | null = null;
   preferredSampleRate: 44100 | 48000 = 48000;
-  preferredLatencyHint: AudioContextLatencyCategory | number = 'balanced';
+  preferredLatencyHint: AudioContextLatencyCategory | number = 0.01;
+  preferredProfile: WinAudioProfile = 'WASAPI_48K';
+  preferredBufferSamples: AudioBufferSize = 0;
+  targetLatencyMs = 10.0;
+  appliedSampleRate: number | null = null;
+  appliedLatencyHint: AudioContextLatencyCategory | number | null = null;
+  appliedBufferSamples: AudioBufferSize = 0;
   defaultOutGain: GainNode | null = null;
   defaultDestinationMuted = false;
   driveOutSum: GainNode | null = null;
@@ -387,6 +396,9 @@ export class MixerAudioEngine {
     }
 
     const ctx = this.ctx;
+    this.appliedSampleRate = ctx.sampleRate;
+    this.appliedLatencyHint = this.preferredLatencyHint;
+    this.appliedBufferSamples = this.preferredBufferSamples;
     this.masterBusGain = ctx.createGain();
     this.masterBusGain.gain.value = 0.85;
 
@@ -3127,18 +3139,27 @@ export class MixerAudioEngine {
     this.masterExciterShelf?.gain.setTargetAtTime(Math.max(-8, Math.min(9, hiShelfDb)), now, 0.025);
   }
 
-  setWinAudioProfile(profile: WinAudioProfile) {
-    if (profile === 'WASAPI_44K') {
-      // Balanced buffer prevents crackling/underruns on USB 1.1 cards (e.g. Edirol/Roland UA-25EX)
-      this.preferredSampleRate = 44100;
-      this.preferredLatencyHint = 'balanced';
-    } else if (profile === 'LOW_LATENCY') {
-      this.preferredSampleRate = 48000;
-      this.preferredLatencyHint = 0.005;
-    } else {
-      this.preferredSampleRate = 48000;
-      this.preferredLatencyHint = 'balanced';
-    }
+  setWinAudioProfile(profile: WinAudioProfile, bufferSamples: AudioBufferSize = this.preferredBufferSamples) {
+    const cfg = resolveAudioLatencyConfig(profile, bufferSamples);
+    this.preferredProfile = profile;
+    this.preferredBufferSamples = bufferSamples;
+    this.preferredSampleRate = cfg.sampleRate;
+    this.preferredLatencyHint = cfg.latencyHint;
+    this.targetLatencyMs = cfg.targetMs;
+  }
+
+  setBufferSamples(bufferSamples: AudioBufferSize) {
+    this.setWinAudioProfile(this.preferredProfile, bufferSamples);
+  }
+
+  getPendingRestart(): boolean {
+    if (!this.ctx) return false;
+    const srMismatch =
+      this.appliedSampleRate !== null && Math.abs(this.appliedSampleRate - this.preferredSampleRate) > 200;
+    const hintMismatch =
+      this.appliedLatencyHint !== null &&
+      String(this.appliedLatencyHint) !== String(this.preferredLatencyHint);
+    return srMismatch || hintMismatch;
   }
 
   async resumeAudio(): Promise<AudioContextState | 'uninitialized'> {
@@ -3160,25 +3181,22 @@ export class MixerAudioEngine {
     }
   }
 
-  async resetContextForProfileIfIdle(profile: WinAudioProfile): Promise<{ recreated: boolean; sampleRate: number }> {
-    this.setWinAudioProfile(profile);
-    if (!this.ctx) {
-      return { recreated: false, sampleRate: this.preferredSampleRate };
-    }
-    if (this.isAudioRunning || this.outputSinks.size > 0 || this.isRecordingWav) {
-      return { recreated: false, sampleRate: this.ctx.sampleRate };
-    }
+  private async teardownContextOnly() {
     try {
       this.fxChorusLfo?.stop();
     } catch {
       // ignore
     }
-    try {
-      await this.ctx.close();
-    } catch {
-      // ignore
+    if (this.ctx) {
+      try {
+        await this.ctx.close();
+      } catch {
+        // ignore
+      }
     }
     this.ctx = null;
+    this.appliedSampleRate = null;
+    this.appliedLatencyHint = null;
     this.chains.clear();
     this.matrixChains.clear();
     this.mtx1Analyser = null;
@@ -3196,7 +3214,80 @@ export class MixerAudioEngine {
     this.driveRoutingSignature = '';
     this.driveWayGains = { sub: null, mid: null, high: null };
     this.driveAnalysers = { sub: null, mid: null, high: null };
-    return { recreated: true, sampleRate: this.preferredSampleRate };
+  }
+
+  async resetContextForProfileIfIdle(
+    profile: WinAudioProfile,
+    bufferSamples: AudioBufferSize = this.preferredBufferSamples,
+  ): Promise<{ recreated: boolean; sampleRate: number; pendingRestart: boolean }> {
+    this.setWinAudioProfile(profile, bufferSamples);
+    if (!this.ctx) {
+      return { recreated: false, sampleRate: this.preferredSampleRate, pendingRestart: false };
+    }
+    if (this.isAudioRunning || this.outputSinks.size > 0 || this.isRecordingWav) {
+      return {
+        recreated: false,
+        sampleRate: this.ctx.sampleRate,
+        pendingRestart: this.getPendingRestart(),
+      };
+    }
+    await this.teardownContextOnly();
+    return { recreated: true, sampleRate: this.preferredSampleRate, pendingRestart: false };
+  }
+
+  async forceRecreateContextForLatency(
+    profile: WinAudioProfile,
+    bufferSamples: AudioBufferSize = this.preferredBufferSamples,
+  ): Promise<{
+    recreated: boolean;
+    sampleRate: number;
+    activeInputs: {
+      deviceId: string;
+      label: string;
+      targetChId: number;
+      splitMode: WinSoundcardMode;
+    }[];
+    activeOutputs: {
+      deviceId: string;
+      bus: OutputBusTarget;
+    }[];
+  }> {
+    this.setWinAudioProfile(profile, bufferSamples);
+    const activeInputs = Array.from(this.splitInputRoutes.values()).map((r) => ({
+      deviceId: r.deviceId,
+      label: r.label,
+      targetChId: r.routedChannels[0] ?? 1,
+      splitMode: (
+        r.routedChannels.length > 2
+          ? 'MULTI_CH'
+          : r.routedChannels.length === 2
+            ? 'STEREO_SPLIT'
+            : 'MONO'
+      ) as WinSoundcardMode,
+    }));
+    const activeOutputs = Array.from(this.outputSinks.entries()).map(([deviceId, entry]) => ({
+      deviceId,
+      bus: entry.bus,
+    }));
+
+    // Stop active streams & sinks cleanly so USB audio drivers release locks before reopening
+    for (const inp of activeInputs) {
+      this.stopInputDeviceByDeviceId(inp.deviceId);
+    }
+    for (const [chId] of Array.from(this.micStreams.entries())) {
+      this.stopInputOnChannel(chId);
+    }
+    for (const out of activeOutputs) {
+      this.stopOutputSink(out.deviceId);
+    }
+
+    await this.teardownContextOnly();
+    return {
+      recreated: true,
+      sampleRate: this.preferredSampleRate,
+      activeInputs,
+      activeOutputs,
+    };
   }
 
   getChannelSignalDb(chId: number): number {
@@ -3258,12 +3349,28 @@ export class MixerAudioEngine {
     };
   }
 
-  getAudioTelemetry() {
-    const baseMs = this.ctx && typeof this.ctx.baseLatency === 'number' ? this.ctx.baseLatency * 1000 : 10.6;
-    const outMs =
+  getAudioTelemetry(): AudioTelemetrySnapshot {
+    const hasCtx = Boolean(this.ctx);
+    const ctxSr = this.ctx ? this.ctx.sampleRate : this.preferredSampleRate;
+    const rawBase =
+      this.ctx && typeof this.ctx.baseLatency === 'number' && Number.isFinite(this.ctx.baseLatency)
+        ? this.ctx.baseLatency
+        : null;
+    const rawOut =
       this.ctx && typeof (this.ctx as AudioContext & { outputLatency?: number }).outputLatency === 'number'
-        ? ((this.ctx as AudioContext & { outputLatency?: number }).outputLatency || 0) * 1000
+        ? (this.ctx as AudioContext & { outputLatency?: number }).outputLatency || 0
         : 0;
+    const latencyMeasured = Boolean(rawBase !== null && rawBase > 0);
+    const ctxBaseLatencyMs = rawBase !== null ? rawBase * 1000 : this.targetLatencyMs;
+    const outputLatencyMs = hasCtx ? Math.max(0, rawOut * 1000) : 0;
+    const streamLatencies = Array.from(this.splitInputRoutes.values())
+      .map((r) => r.latencyMs)
+      .filter((v) => Number.isFinite(v) && v > 0);
+    const streamLatencyMs = streamLatencies.length > 0 ? Math.max(...streamLatencies) : null;
+    const bufferFrames = Math.max(
+      64,
+      Math.round((ctxBaseLatencyMs / 1000) * ctxSr),
+    );
     const setSinkIdSupported =
       typeof document !== 'undefined' &&
       typeof (document.createElement('audio') as HTMLAudioElement & { setSinkId?: unknown }).setSinkId === 'function';
@@ -3275,13 +3382,20 @@ export class MixerAudioEngine {
       sampleRate: r.sampleRate,
       routedChannels: r.routedChannels,
     }));
-    const ctxSr = this.ctx ? this.ctx.sampleRate : this.preferredSampleRate;
     const firstInputSr = splitSummary.length > 0 ? splitSummary[0].sampleRate : null;
     const sampleRateMismatch =
       firstInputSr !== null && Math.abs(firstInputSr - ctxSr) > 200;
     return {
       sampleRate: ctxSr,
-      baseLatencyMs: Number((baseMs + outMs).toFixed(1)),
+      baseLatencyMs: Number((ctxBaseLatencyMs + outputLatencyMs).toFixed(1)),
+      ctxBaseLatencyMs: Number(ctxBaseLatencyMs.toFixed(1)),
+      outputLatencyMs: Number(outputLatencyMs.toFixed(1)),
+      streamLatencyMs,
+      bufferFrames,
+      targetLatencyMs: this.targetLatencyMs,
+      targetBufferSamples: this.preferredBufferSamples,
+      pendingRestart: this.getPendingRestart(),
+      latencyMeasured,
       state: this.ctx ? this.ctx.state : 'uninitialized',
       activeInputCount: this.micStreams.size,
       activeOutputCount: this.outputSinks.size,
@@ -3310,7 +3424,7 @@ export class MixerAudioEngine {
         routedChannels: [],
         channelCount: 1,
         sampleRate: this.preferredSampleRate,
-        latencyMs: 10,
+        latencyMs: Math.round(this.targetLatencyMs),
         sampleRateMismatch: false,
       };
     }
@@ -3319,10 +3433,15 @@ export class MixerAudioEngine {
     const detectedCh = Math.max(1, Math.min(32, Number(settings.channelCount) || 2));
     const sampleRate = Number(settings.sampleRate) || this.ctx.sampleRate || 48000;
     const sampleRateMismatch = Math.abs(sampleRate - this.ctx.sampleRate) > 200;
+    const rawTrackLatency = (settings as MediaTrackSettings & { latency?: number }).latency;
+    const fallbackCtxMs =
+      typeof this.ctx.baseLatency === 'number' && this.ctx.baseLatency > 0
+        ? this.ctx.baseLatency * 1000
+        : this.targetLatencyMs;
     const latencyMs =
-      typeof (settings as MediaTrackSettings & { latency?: number }).latency === 'number'
-        ? Math.round(((settings as MediaTrackSettings & { latency?: number }).latency || 0.015) * 1000)
-        : 15;
+      typeof rawTrackLatency === 'number' && Number.isFinite(rawTrackLatency) && rawTrackLatency >= 0
+        ? Number((rawTrackLatency * 1000).toFixed(1))
+        : Number(fallbackCtxMs.toFixed(1));
 
     this.stopInputDeviceByDeviceId(opts.deviceId);
     const maxRouteCount =

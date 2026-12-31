@@ -57,6 +57,24 @@ import {
 } from '../utils/dspMath';
 import { MASTER_DSP_WORKLET_CODE, MASTER_DSP_WORKLET_NAME } from './dspWorkletCode';
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Timeout (${ms}ms): ${label}`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 export interface ChannelDspChain {
   inputGain: GainNode;
   gateGain: GainNode;
@@ -1290,31 +1308,59 @@ export class MixerAudioEngine {
   ): AudioBuffer | null {
     if (!this.ctx) return null;
     const rate = this.ctx.sampleRate;
-    const len = Math.max(128, Math.floor(rate * seconds));
+    const clampedSec = Math.max(0.25, Math.min(4.5, seconds));
+    const len = Math.max(128, Math.floor(rate * clampedSec));
     const impulse = this.ctx.createBuffer(2, len, rate);
     const attackSamples = Math.max(1, Math.floor(rate * (shape === 'plate' ? 0.004 : 0.012)));
     const earlyTaps = [0.007, 0.013, 0.021, 0.031];
+    const effDecay =
+      shape === 'plate'
+        ? Math.max(1.4, decay * 0.85)
+        : shape === 'spring'
+          ? Math.max(1.2, decay * 0.72)
+          : Math.max(0.8, decay);
+    // Fast exponential recurrence avoids ~500k Math.pow calls on the main thread when opening AudioContext
+    const expStep = Math.exp(-Math.max(1.6, effDecay * 2.15) / len);
+    const damp = shape === 'plate' ? 0.1 : shape === 'spring' ? 0.38 : 0.22;
+    const oneMinusDamp = 1 - damp;
+    const invLen = 1 / len;
+    const twoPi22 = Math.PI * 22;
+    const gateStart = Math.floor(len * 0.5);
+    const gateStep = Math.exp(-26 / len);
+    const revTailStart = Math.floor(len * 0.94);
+    const revTailSpan = Math.max(1, len - revTailStart);
+
     for (let ch = 0; ch < 2; ch++) {
       const data = impulse.getChannelData(ch);
       let prev = 0;
+      let env = 1;
+      let gateEnv = 1;
+      const springPhaseOffset = ch === 1 ? 0.9 : 0;
       for (let i = 0; i < len; i++) {
-        const progress = i / len;
-        let env = Math.pow(1 - progress, decay);
+        let sampleEnv: number;
         if (shape === 'reverse') {
-          env = Math.pow(progress, 2.4) * (progress > 0.94 ? (1 - progress) / 0.06 : 1);
+          const progress = i * invLen;
+          const p2 = progress * progress;
+          sampleEnv = i > revTailStart ? p2 * ((len - i) / revTailSpan) : p2;
         } else if (shape === 'gated') {
-          env = progress < 0.5 ? 1 - progress * 0.25 : Math.exp(-(progress - 0.5) * 26);
+          if (i < gateStart) {
+            sampleEnv = 1 - i * invLen * 0.25;
+          } else {
+            gateEnv *= gateStep;
+            sampleEnv = gateEnv * 0.875;
+          }
         } else if (shape === 'spring') {
-          const chirp = 0.65 + 0.35 * Math.sin(progress * Math.PI * 22 + (ch === 1 ? 0.9 : 0));
-          env = Math.pow(1 - progress, Math.max(1.2, decay * 0.72)) * chirp;
-        } else if (shape === 'plate') {
-          env = Math.pow(1 - progress, Math.max(1.4, decay * 0.85));
+          env *= expStep;
+          const progress = i * invLen;
+          sampleEnv = env * (0.65 + 0.35 * Math.sin(progress * twoPi22 + springPhaseOffset));
+        } else {
+          env *= expStep;
+          sampleEnv = env;
         }
-        const attack = shape === 'reverse' ? 1 : i < attackSamples ? i / attackSamples : 1;
+        const attack = shape !== 'reverse' && i < attackSamples ? i / attackSamples : 1;
         const white = Math.random() * 2 - 1;
-        const damp = shape === 'plate' ? 0.1 : shape === 'spring' ? 0.38 : 0.22;
-        prev = prev * damp + white * (1 - damp);
-        data[i] = prev * env * attack;
+        prev = prev * damp + white * oneMinusDamp;
+        data[i] = prev * sampleEnv * attack;
       }
       if (shape === 'normal' || shape === 'plate') {
         earlyTaps.forEach((sec, tIdx) => {
@@ -3166,9 +3212,9 @@ export class MixerAudioEngine {
     if (!this.ctx) return 'uninitialized';
     if (this.ctx.state === 'suspended') {
       try {
-        await this.ctx.resume();
+        await withTimeout(this.ctx.resume(), 2000, 'AudioContext.resume');
       } catch {
-        // ignore resume error
+        // ignore resume timeout/error
       }
     }
     return this.ctx.state;
@@ -3627,7 +3673,7 @@ export class MixerAudioEngine {
     let error: string | undefined;
     if (typeof audioEl.setSinkId === 'function' && deviceId && deviceId !== 'default') {
       try {
-        await audioEl.setSinkId(deviceId);
+        await withTimeout(audioEl.setSinkId(deviceId), 3500, 'setSinkId');
         sinkSupported = true;
       } catch (err) {
         sinkSupported = false;
@@ -3639,7 +3685,7 @@ export class MixerAudioEngine {
       error = 'Trình duyệt hiện tại chưa hỗ trợ xuất đa cổng setSinkId';
     }
     try {
-      await audioEl.play();
+      await withTimeout(audioEl.play(), 2500, 'audio.play');
     } catch (err) {
       if (!error) error = err instanceof Error ? err.message : 'Autoplay bị chặn';
     }

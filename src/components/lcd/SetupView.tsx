@@ -53,6 +53,7 @@ interface SetupViewProps {
   winSplitMode: WinSoundcardMode;
   autoHotplug: boolean;
   muteDefaultOut: boolean;
+  audioBusy?: boolean;
   audioTelemetry: AudioTelemetrySnapshot;
   midiBindings: MidiBinding[];
   midiLearnTarget: 'fader' | 'mute' | 'pan';
@@ -151,6 +152,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   winSplitMode,
   autoHotplug,
   muteDefaultOut,
+  audioBusy = false,
   audioTelemetry,
   midiBindings,
   midiLearnTarget,
@@ -280,19 +282,28 @@ export const SetupView: React.FC<SetupViewProps> = ({
     };
   }, [audioDevices.length]);
 
-  // Live RMS signal indicator for active soundcard input routes
+  // Live RMS signal indicator for active soundcard input routes (stable key avoids recreating interval each render)
   const activeInputRoutes = multiInputRoutes.filter((r) => r.enabled);
+  const activeInputKey = activeInputRoutes.map((r) => `${r.deviceId}:${r.chId}`).join('|');
   useEffect(() => {
-    if (subTab !== 'connect' || activeInputRoutes.length === 0) return;
+    if (subTab !== 'connect' || !activeInputKey) return;
+    const chIds = Array.from(
+      new Set(
+        activeInputKey
+          .split('|')
+          .map((pair) => Number(pair.split(':')[1]))
+          .filter((n) => Number.isFinite(n) && n > 0),
+      ),
+    );
     const id = setInterval(() => {
       const next: Record<number, number> = {};
-      activeInputRoutes.forEach((r) => {
-        next[r.chId] = Math.round(audioEngine.getChannelSignalDb(r.chId));
+      chIds.forEach((chId) => {
+        next[chId] = Math.round(audioEngine.getChannelSignalDb(chId));
       });
       setLiveInSignalMap(next);
-    }, 180);
+    }, 220);
     return () => clearInterval(id);
-  }, [subTab, activeInputRoutes]);
+  }, [subTab, activeInputKey]);
 
   const inputChannels = channels.filter((c) => c.kind === 'input');
   const visibleChannels = inputChannels.filter((c) =>
@@ -427,11 +438,12 @@ export const SetupView: React.FC<SetupViewProps> = ({
           )}
           <button
             type="button"
+            disabled={audioBusy}
             onClick={onAutoConnectSoundcardPair}
-            className="io4d-btn3d io4d-btn-lime px-3 py-1 text-[7.8px] whitespace-nowrap shrink-0"
+            className={`io4d-btn3d io4d-btn-lime px-3 py-1 text-[7.8px] whitespace-nowrap shrink-0 ${audioBusy ? 'opacity-65 cursor-wait' : ''}`}
             title="Tự động nhận diện & kết nối Soundcard USB thật đang cắm cho cả Input & Output"
           >
-            ⚡ Kết nối nhanh
+            {audioBusy ? '⏳ Đang nối...' : '⚡ Kết nối nhanh'}
           </button>
           <button
             type="button"
@@ -680,6 +692,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
               <button
                 type="button"
+                disabled={audioBusy}
                 onClick={() => {
                   if (!effectiveInDev) {
                     onAutoConnectSoundcardPair();
@@ -698,11 +711,13 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 }}
                 className={`io4d-btn3d w-full py-1.5 text-[8.5px] ${
                   isQuickInConnected ? 'io4d-btn-red' : 'io4d-btn-green'
-                }`}
+                } ${audioBusy ? 'opacity-65 cursor-wait' : ''}`}
               >
-                {isQuickInConnected
-                  ? `⏹ Ngắt IN (${effectiveInDev?.shortLabel || ''})`
-                  : `🔌 Kết nối IN → CH${String(quickInChId).padStart(2, '0')}`}
+                {audioBusy
+                  ? '⏳ Đang mở Soundcard...'
+                  : isQuickInConnected
+                    ? `⏹ Ngắt IN (${effectiveInDev?.shortLabel || ''})`
+                    : `🔌 Kết nối IN → CH${String(quickInChId).padStart(2, '0')}`}
               </button>
 
               {/* Real Multi-Input Device List or 4D Radar Empty State */}
@@ -858,6 +873,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
               <button
                 type="button"
+                disabled={audioBusy}
                 onClick={() => {
                   if (!effectiveOutDev) {
                     onUnlockAndScanDevices();
@@ -872,11 +888,13 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 }}
                 className={`io4d-btn3d w-full py-1.5 text-[8.5px] ${
                   isQuickOutConnected ? 'io4d-btn-red' : 'io4d-btn-blue'
-                }`}
+                } ${audioBusy ? 'opacity-65 cursor-wait' : ''}`}
               >
-                {isQuickOutConnected
-                  ? `⏹ Ngắt OUT (${effectiveOutDev?.shortLabel || ''})`
-                  : `🔊 Kết nối OUT → ${quickOutBus}`}
+                {audioBusy
+                  ? '⏳ Đang nối ngõ ra...'
+                  : isQuickOutConnected
+                    ? `⏹ Ngắt OUT (${effectiveOutDev?.shortLabel || ''})`
+                    : `🔊 Kết nối OUT → ${quickOutBus}`}
               </button>
 
               {/* Real Multi-Output Device List or 4D Radar Empty State */}

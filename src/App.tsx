@@ -206,6 +206,24 @@ const LCD_PAGE_CYCLE: LcdPageId[] = [
   'MATRIX',
 ];
 
+function withMediaTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Timeout (${ms}ms): ${label}`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 function loadInitialLicense(): LicenseState {
   const defaultSerial = generateSerialFromDevice();
   return {
@@ -508,6 +526,9 @@ export default function App() {
   const [muteDefaultOut, setMuteDefaultOut] = useState<boolean>(
     savedShow?.usbAudioPrefs?.muteDefaultMasterOnExternalOut ?? false,
   );
+  const [audioBusy, setAudioBusy] = useState(false);
+  const audioConnectLockRef = useRef(false);
+  const lastAudioConnectAtRef = useRef(0);
   const [audioTelemetry, setAudioTelemetry] = useState(() => audioEngine.getAudioTelemetry());
 
   const [hwState, setHwState] = useState<HwConnectionState>({
@@ -2220,7 +2241,11 @@ export default function App() {
     const isMac = /mac/i.test(navigator.platform || navigator.userAgent || '');
     const isWin = /win/i.test(navigator.platform || navigator.userAgent || '');
     try {
-      const devs = await navigator.mediaDevices.enumerateDevices();
+      const devs = await withMediaTimeout(
+        navigator.mediaDevices.enumerateDevices(),
+        4500,
+        'enumerateDevices',
+      );
       const seenIn = new Set<string>();
       const inputs: ScannedAudioDevice[] = devs
         .filter((d) => d.kind === 'audioinput' && isConnectedHardwareSoundcard(d))
@@ -2331,23 +2356,42 @@ export default function App() {
   }, [pushPacketLog, showToast]);
 
   const unlockAndScanDevices = useCallback(async () => {
+    if (audioConnectLockRef.current) {
+      showToast('Đang xử lý kết nối soundcard, vui lòng chờ...');
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       await scanAudioDevices();
       return;
     }
+    audioConnectLockRef.current = true;
+    setAudioBusy(true);
     try {
-      const probe = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
-      });
+      const probe = await withMediaTimeout(
+        navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          },
+        }),
+        7000,
+        'getUserMedia-permission',
+      );
       probe.getTracks().forEach((t) => t.stop());
+      // Brief CoreAudio release window before re-scanning
+      await new Promise((r) => setTimeout(r, 120));
       await scanAudioDevices();
-    } catch {
-      showToast('Chưa được cấp quyền Micro; hiển thị danh sách mặc định');
+    } catch (err) {
+      const msg = err instanceof Error && err.message.startsWith('Timeout')
+        ? 'Trình duyệt phản hồi quá chậm khi xin quyền Micro — thử bấm lại hoặc cấp quyền trong System Settings'
+        : 'Chưa được cấp quyền Micro; hiển thị danh sách mặc định';
+      showToast(msg);
       await scanAudioDevices();
+    } finally {
+      lastAudioConnectAtRef.current = Date.now();
+      audioConnectLockRef.current = false;
+      setAudioBusy(false);
     }
   }, [scanAudioDevices, showToast]);
 
@@ -2358,65 +2402,99 @@ export default function App() {
       targetChId?: number,
       overrideSplitMode?: WinSoundcardMode,
       overrideLatency?: { profile?: WinAudioProfile; bufferSamples?: AudioBufferSize },
+      opts?: { preOpenedStream?: MediaStream; skipLock?: boolean },
     ): Promise<{ ok: boolean; routedChannels: number[]; channelCount: number; sampleRate: number }> => {
       const chId = targetChId ?? selectedChId;
       const targetCh = channels.find((c) => c.id === chId) || selectedChannel;
       const effectiveSplit = overrideSplitMode ?? winSplitMode;
       const effectiveProfile = overrideLatency?.profile ?? winAudioProfile;
       const effectiveBuffer = overrideLatency?.bufferSamples ?? audioBufferSamples;
-      if (!navigator.mediaDevices?.getUserMedia) {
+      if (!navigator.mediaDevices?.getUserMedia && !opts?.preOpenedStream) {
         showToast('Trình duyệt không hỗ trợ ghi âm / USB Audio');
         return { ok: false, routedChannels: [], channelCount: 1, sampleRate: 48000 };
       }
+      if (!opts?.skipLock && audioConnectLockRef.current) {
+        showToast('Đang kết nối soundcard khác, vui lòng chờ...');
+        return { ok: false, routedChannels: [], channelCount: 1, sampleRate: 48000 };
+      }
+      const ownsLock = !opts?.skipLock;
+      if (ownsLock) {
+        audioConnectLockRef.current = true;
+        setAudioBusy(true);
+      }
+      let openedStream: MediaStream | null = null;
       try {
-        const ctx = ensureAudio();
         const cardSpec = detectSoundcardSpec(labelHint || '');
         const isLegacyUsb = Boolean(cardSpec.isLegacyUsb);
         const latencyCfg = resolveAudioLatencyConfig(effectiveProfile, effectiveBuffer);
         const idealCh = effectiveSplit === 'MULTI_CH' ? 8 : effectiveSplit === 'STEREO_SPLIT' ? 2 : 1;
-        // Match active AudioContext sampleRate whenever possible to avoid OS resampling latency
-        const idealSr =
-          isLegacyUsb && effectiveProfile === 'WASAPI_44K' ? 44100 : ctx.sampleRate || latencyCfg.sampleRate;
+        const targetSr =
+          isLegacyUsb && effectiveProfile === 'WASAPI_44K'
+            ? 44100
+            : audioEngine.ctx?.sampleRate || latencyCfg.sampleRate;
         const idealLatency =
           isLegacyUsb && effectiveBuffer === 0 ? 0.015 : latencyCfg.idealInputLatencySec;
-        const rawConstraints: MediaTrackConstraints & Record<string, unknown> = {
-          deviceId: deviceId ? { exact: deviceId } : undefined,
-          channelCount: { ideal: idealCh },
-          sampleRate: { ideal: idealSr },
-          sampleSize: { ideal: isLegacyUsb ? 16 : 24 },
-          latency: { ideal: idealLatency },
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          voiceIsolation: false,
-          googEchoCancellation: false,
-          googAutoGainControl: false,
-          googNoiseSuppression: false,
-          googHighpassFilter: false,
-          googTypingNoiseDetection: false,
-        };
+
         let stream: MediaStream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({ audio: rawConstraints });
-        } catch {
+        if (opts?.preOpenedStream && opts.preOpenedStream.active) {
+          stream = opts.preOpenedStream;
+        } else {
+          // Step 1: Open hardware MediaStream FIRST (with timeout) before touching AudioContext to prevent CoreAudio deadlocks
+          const rawConstraints: MediaTrackConstraints & Record<string, unknown> = {
+            deviceId: deviceId ? { exact: deviceId } : undefined,
+            channelCount: { ideal: idealCh },
+            sampleRate: { ideal: targetSr },
+            sampleSize: { ideal: isLegacyUsb ? 16 : 24 },
+            latency: { ideal: idealLatency },
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+            voiceIsolation: false,
+            googEchoCancellation: false,
+            googAutoGainControl: false,
+            googNoiseSuppression: false,
+            googHighpassFilter: false,
+            googTypingNoiseDetection: false,
+          };
           try {
-            // Stage 2: relax sampleRate/channelCount/sampleSize for legacy USB 1.1 drivers (e.g. Edirol/Roland UA-25EX)
-            stream = await navigator.mediaDevices.getUserMedia({
-              audio: {
-                deviceId: deviceId ? { ideal: deviceId } : undefined,
-                latency: { ideal: idealLatency },
-                echoCancellation: false,
-                noiseSuppression: false,
-                autoGainControl: false,
-              } as MediaTrackConstraints,
-            });
+            stream = await withMediaTimeout(
+              navigator.mediaDevices.getUserMedia({ audio: rawConstraints }),
+              6500,
+              'getUserMedia-raw',
+            );
           } catch {
-            // Stage 3: bare minimum constraint for strict OS/legacy USB drivers
-            stream = await navigator.mediaDevices.getUserMedia({
-              audio: deviceId ? { deviceId: { ideal: deviceId } } : true,
-            });
+            try {
+              // Stage 2: relax sampleRate/channelCount/sampleSize for legacy USB 1.1 or strict macOS CoreAudio drivers
+              stream = await withMediaTimeout(
+                navigator.mediaDevices.getUserMedia({
+                  audio: {
+                    deviceId: deviceId ? { ideal: deviceId } : undefined,
+                    echoCancellation: false,
+                    noiseSuppression: false,
+                    autoGainControl: false,
+                  } as MediaTrackConstraints,
+                }),
+                6000,
+                'getUserMedia-relaxed',
+              );
+            } catch {
+              // Stage 3: bare minimum constraint
+              stream = await withMediaTimeout(
+                navigator.mediaDevices.getUserMedia({
+                  audio: deviceId ? { deviceId: { ideal: deviceId } } : true,
+                }),
+                5500,
+                'getUserMedia-basic',
+              );
+            }
           }
+          openedStream = stream;
         }
+
+        // Step 2: Yield one frame so browser finishes painting before building Web Audio DSP graph
+        await new Promise((r) => setTimeout(r, 0));
+        const ctx = ensureAudio();
+        void audioEngine.resumeAudio();
 
         const resolvedDeviceId =
           deviceId || stream.getAudioTracks()[0]?.getSettings?.().deviceId || `live-${chId}`;
@@ -2488,9 +2566,25 @@ export default function App() {
           channelCount: routed.channelCount,
           sampleRate: routed.sampleRate,
         };
-      } catch {
-        showToast('Không thể mở USB Soundcard / Micro (kiểm tra quyền Micro, cáp USB & công tắc 44.1/48kHz mặt sau)');
+      } catch (err) {
+        if (openedStream) {
+          openedStream.getTracks().forEach((t) => {
+            try { t.stop(); } catch { /* ignore */ }
+          });
+        }
+        const isTimeout = err instanceof Error && err.message.startsWith('Timeout');
+        showToast(
+          isTimeout
+            ? 'Soundcard phản hồi quá lâu (timeout) — kiểm tra cáp USB, quyền Micro macOS/Windows và thử lại'
+            : 'Không thể mở USB Soundcard / Micro (kiểm tra quyền Micro, cáp USB & công tắc 44.1/48kHz mặt sau)',
+        );
         return { ok: false, routedChannels: [], channelCount: 1, sampleRate: 48000 };
+      } finally {
+        lastAudioConnectAtRef.current = Date.now();
+        if (ownsLock) {
+          audioConnectLockRef.current = false;
+          setAudioBusy(false);
+        }
       }
     },
     [audioBufferSamples, channels, ensureAudio, pushPacketLog, selectedChId, selectedChannel, showToast, winAudioProfile, winSplitMode],
@@ -2498,39 +2592,57 @@ export default function App() {
 
   const handleApplyAudioLatencyNow = useCallback(
     async (overrideProfile?: WinAudioProfile, overrideBuffer?: AudioBufferSize, customNote?: string) => {
-      const nextProfile = overrideProfile ?? winAudioProfile;
-      const nextBuffer = overrideBuffer ?? audioBufferSamples;
-      setWinAudioProfile(nextProfile);
-      setAudioBufferSamples(nextBuffer);
-      const res = await audioEngine.forceRecreateContextForLatency(nextProfile, nextBuffer);
-      const ctx = ensureAudio();
-      await audioEngine.resumeAudio();
-
-      // Reconnect active soundcard inputs with low-latency constraints matching new ctx.sampleRate
-      for (const inp of res.activeInputs) {
-        await routeDeviceStreamToChannel(inp.deviceId, inp.label, inp.targetChId, inp.splitMode, {
-          profile: nextProfile,
-          bufferSamples: nextBuffer,
-        });
+      if (audioConnectLockRef.current) {
+        showToast('Đang áp dụng cấu hình âm thanh, vui lòng chờ...');
+        return;
       }
-      // Reconnect active output sinks onto the freshly created AudioContext
-      for (const out of res.activeOutputs) {
-        await audioEngine.startOutputSink(out.deviceId, out.bus);
-      }
+      audioConnectLockRef.current = true;
+      setAudioBusy(true);
+      try {
+        const nextProfile = overrideProfile ?? winAudioProfile;
+        const nextBuffer = overrideBuffer ?? audioBufferSamples;
+        setWinAudioProfile(nextProfile);
+        setAudioBufferSamples(nextBuffer);
+        const res = await audioEngine.forceRecreateContextForLatency(nextProfile, nextBuffer);
+        // Brief yield lets CoreAudio release USB handles cleanly after closing previous AudioContext
+        await new Promise((r) => setTimeout(r, 120));
+        const ctx = ensureAudio();
+        await audioEngine.resumeAudio();
 
-      const tel = audioEngine.getAudioTelemetry();
-      setUsbAudioActive(audioEngine.micStreams.size > 0);
-      setAudioTelemetry(tel);
-      pushPacketLog(
-        'RX',
-        'LATENCY',
-        `Restart DSP ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp) · IN:${res.activeInputs.length} OUT:${res.activeOutputs.length}`,
-      );
-      showToast(
-        customNote
-          ? `${customNote} → ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp)`
-          : `Đã áp dụng giảm trễ: ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp)`,
-      );
+        // Reconnect active soundcard inputs with low-latency constraints matching new ctx.sampleRate
+        for (const inp of res.activeInputs) {
+          await routeDeviceStreamToChannel(
+            inp.deviceId,
+            inp.label,
+            inp.targetChId,
+            inp.splitMode,
+            { profile: nextProfile, bufferSamples: nextBuffer },
+            { skipLock: true },
+          );
+        }
+        // Reconnect active output sinks onto the freshly created AudioContext
+        for (const out of res.activeOutputs) {
+          await audioEngine.startOutputSink(out.deviceId, out.bus);
+        }
+
+        const tel = audioEngine.getAudioTelemetry();
+        setUsbAudioActive(audioEngine.micStreams.size > 0);
+        setAudioTelemetry(tel);
+        pushPacketLog(
+          'RX',
+          'LATENCY',
+          `Restart DSP ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp) · IN:${res.activeInputs.length} OUT:${res.activeOutputs.length}`,
+        );
+        showToast(
+          customNote
+            ? `${customNote} → ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp)`
+            : `Đã áp dụng giảm trễ: ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp)`,
+        );
+      } finally {
+        lastAudioConnectAtRef.current = Date.now();
+        audioConnectLockRef.current = false;
+        setAudioBusy(false);
+      }
     },
     [audioBufferSamples, ensureAudio, pushPacketLog, routeDeviceStreamToChannel, showToast, winAudioProfile],
   );
@@ -2588,6 +2700,10 @@ export default function App() {
     const onDeviceChange = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
+        // Ignore self-triggered devicechange storms during or immediately after connect/probe
+        if (audioConnectLockRef.current || Date.now() - lastAudioConnectAtRef.current < 2500) {
+          return;
+        }
         void scanAudioDevices({ silent: true }).then((inputs) => {
           if (!inputs) return;
           const usbList = inputs;
@@ -2597,7 +2713,7 @@ export default function App() {
             if (usbList.length > 0) {
               pushPacketLog('RX', 'HOTPLUG', `Soundcard phát hiện: ${usbList[0].shortLabel}`);
               showToast(`🔌 Phát hiện Soundcard: ${usbList[0].shortLabel}`);
-              if (autoHotplug && usbAudioActive) {
+              if (autoHotplug && usbAudioActive && !audioConnectLockRef.current) {
                 const match =
                   usbList.find((d) => d.deviceId === selectedAudioDeviceId) ||
                   usbList.find((d) => usbActiveLabel && d.shortLabel === usbActiveLabel) ||
@@ -2613,7 +2729,7 @@ export default function App() {
             }
           }
         });
-      }, 450);
+      }, 650);
     };
     navigator.mediaDevices.addEventListener('devicechange', onDeviceChange);
     return () => {
@@ -2662,12 +2778,17 @@ export default function App() {
             return;
           }
         }
-        if (navigator.mediaDevices?.getUserMedia && !cancelled) {
-          const probe = await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-          });
+        if (navigator.mediaDevices?.getUserMedia && !cancelled && !audioConnectLockRef.current) {
+          const probe = await withMediaTimeout(
+            navigator.mediaDevices.getUserMedia({
+              audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+            }),
+            4500,
+            'bootstrap-probe',
+          );
           probe.getTracks().forEach((t) => t.stop());
           if (!cancelled) {
+            await new Promise((r) => setTimeout(r, 120));
             void scanAudioDevices({ silent: true });
           }
         }
@@ -2677,7 +2798,7 @@ export default function App() {
         }
       }
     };
-    const timer = setTimeout(() => void bootstrapSystem(), 450);
+    const timer = setTimeout(() => void bootstrapSystem(), 550);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -2791,66 +2912,132 @@ export default function App() {
   );
 
   const handleAutoConnectSoundcardPair = useCallback(async () => {
-    let inputs = audioDevices;
-    let outputs = outputDevices;
-    if ((inputs.length === 0 || outputs.length === 0) && navigator.mediaDevices?.getUserMedia) {
-      try {
-        const probe = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-        });
-        probe.getTracks().forEach((t) => t.stop());
-      } catch {
-        // continue with enumerateDevices
-      }
-      const scanned = await scanAudioDevices({ silent: true });
-      if (scanned) inputs = scanned;
-      if (navigator.mediaDevices?.enumerateDevices) {
-        try {
-          const all = await navigator.mediaDevices.enumerateDevices();
-          const seenOut = new Set<string>();
-          outputs = all
-            .filter((d) => d.kind === 'audiooutput' && isConnectedHardwareSoundcard(d))
-            .filter((d) => {
-              if (!d.deviceId || seenOut.has(d.deviceId)) return false;
-              seenOut.add(d.deviceId);
-              return true;
-            })
-            .map((d) => {
-              const rawLabel = d.label;
-              return {
-                deviceId: d.deviceId,
-                groupId: d.groupId,
-                label: rawLabel,
-                shortLabel: rawLabel.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*/gi, '').trim() || rawLabel,
-                usbVidPid: extractUsbVidPid(rawLabel),
-                isDefault: false,
-              };
-            });
-        } catch {
-          // ignore
-        }
-      }
-    }
-
-    const bestIn = inputs[0];
-    const targetCh = selectedChId <= 32 ? selectedChId : 1;
-
-    if (!bestIn && outputs.length === 0) {
-      showToast('Chưa phát hiện Soundcard đang cắm — hãy cắm Soundcard và cấp quyền Audio');
+    if (audioConnectLockRef.current) {
+      showToast('Đang xử lý kết nối soundcard, vui lòng chờ...');
       return;
     }
+    audioConnectLockRef.current = true;
+    setAudioBusy(true);
+    let probeStream: MediaStream | null = null;
+    try {
+      let inputs = audioDevices;
+      let outputs = outputDevices;
+      if ((inputs.length === 0 || outputs.length === 0) && navigator.mediaDevices?.getUserMedia) {
+        try {
+          probeStream = await withMediaTimeout(
+            navigator.mediaDevices.getUserMedia({
+              audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+            }),
+            6500,
+            'autoconnect-probe',
+          );
+        } catch {
+          probeStream = null;
+        }
+        const scanned = await scanAudioDevices({ silent: true });
+        if (scanned) inputs = scanned;
+        if (navigator.mediaDevices?.enumerateDevices) {
+          try {
+            const all = await withMediaTimeout(
+              navigator.mediaDevices.enumerateDevices(),
+              4000,
+              'autoconnect-enumerate',
+            );
+            const seenOut = new Set<string>();
+            outputs = all
+              .filter((d) => d.kind === 'audiooutput' && isConnectedHardwareSoundcard(d))
+              .filter((d) => {
+                if (!d.deviceId || seenOut.has(d.deviceId)) return false;
+                seenOut.add(d.deviceId);
+                return true;
+              })
+              .map((d) => {
+                const rawLabel = d.label;
+                return {
+                  deviceId: d.deviceId,
+                  groupId: d.groupId,
+                  label: rawLabel,
+                  shortLabel: rawLabel.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*/gi, '').trim() || rawLabel,
+                  usbVidPid: extractUsbVidPid(rawLabel),
+                  isDefault: false,
+                };
+              });
+          } catch {
+            // ignore
+          }
+        }
+      }
 
-    if (bestIn) {
-      setSelectedAudioDeviceId(bestIn.deviceId);
-      await handleToggleMultiInput(bestIn.deviceId, bestIn.shortLabel, targetCh, true);
-    }
+      const bestIn = inputs[0];
+      const targetCh = selectedChId <= 32 ? selectedChId : 1;
 
-    const bestOut =
-      (bestIn?.groupId && outputs.find((o) => o.groupId && o.groupId === bestIn.groupId)) ||
-      outputs[0];
+      if (!bestIn && outputs.length === 0) {
+        showToast('Chưa phát hiện Soundcard đang cắm — hãy cắm Soundcard và cấp quyền Audio');
+        return;
+      }
 
-    if (bestOut) {
-      await handleToggleMultiOutput(bestOut.deviceId, bestOut.shortLabel, 'MAIN_LR', true);
+      if (bestIn) {
+        setSelectedAudioDeviceId(bestIn.deviceId);
+        // Reuse probe stream directly if it already opened the target device (avoids close+reopen CoreAudio freeze!)
+        const probeDevId = probeStream?.getAudioTracks()[0]?.getSettings?.().deviceId;
+        const canReuseProbe = Boolean(
+          probeStream && probeStream.active && (probeDevId === bestIn.deviceId || inputs.length === 1),
+        );
+        let reusable: MediaStream | undefined;
+        if (canReuseProbe && probeStream) {
+          reusable = probeStream;
+          probeStream = null;
+        } else if (probeStream) {
+          probeStream.getTracks().forEach((t) => t.stop());
+          probeStream = null;
+          await new Promise((r) => setTimeout(r, 180));
+        }
+
+        setMultiInputRoutes((prev) =>
+          upsertMultiInputRoute(prev, bestIn.deviceId, { label: bestIn.shortLabel, chId: targetCh, enabled: true }),
+        );
+        const res = await routeDeviceStreamToChannel(
+          bestIn.deviceId,
+          bestIn.shortLabel,
+          targetCh,
+          undefined,
+          undefined,
+          { preOpenedStream: reusable, skipLock: true },
+        );
+        if (!res.ok) {
+          setMultiInputRoutes((prev) =>
+            upsertMultiInputRoute(prev, bestIn.deviceId, { label: bestIn.shortLabel, chId: targetCh, enabled: false }),
+          );
+        } else {
+          setMultiInputRoutes((prev) =>
+            upsertMultiInputRoute(prev, bestIn.deviceId, {
+              label: bestIn.shortLabel,
+              chId: targetCh,
+              enabled: true,
+              channelCount: res.channelCount,
+              sampleRate: res.sampleRate,
+              splitMode: winSplitMode,
+            }),
+          );
+        }
+      }
+
+      const bestOut =
+        (bestIn?.groupId && outputs.find((o) => o.groupId && o.groupId === bestIn.groupId)) ||
+        outputs[0];
+
+      if (bestOut) {
+        await handleToggleMultiOutput(bestOut.deviceId, bestOut.shortLabel, 'MAIN_LR', true);
+      }
+    } finally {
+      if (probeStream) {
+        probeStream.getTracks().forEach((t) => {
+          try { t.stop(); } catch { /* ignore */ }
+        });
+      }
+      lastAudioConnectAtRef.current = Date.now();
+      audioConnectLockRef.current = false;
+      setAudioBusy(false);
     }
   }, [
     audioDevices,
@@ -2858,7 +3045,8 @@ export default function App() {
     scanAudioDevices,
     selectedChId,
     showToast,
-    handleToggleMultiInput,
+    routeDeviceStreamToChannel,
+    winSplitMode,
     handleToggleMultiOutput,
   ]);
 
@@ -4560,6 +4748,7 @@ export default function App() {
           audioBufferSamples={audioBufferSamples}
           winSplitMode={winSplitMode}
           autoHotplug={autoHotplug}
+          audioBusy={audioBusy}
           audioTelemetry={audioTelemetry}
           onChangeWinAudioProfile={handleChangeWinAudioProfile}
           onChangeAudioBufferSamples={handleChangeAudioBufferSamples}

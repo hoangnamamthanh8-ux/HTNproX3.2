@@ -255,6 +255,7 @@ interface LcdViewportProps {
   audioBufferSamples?: AudioBufferSize;
   winSplitMode: WinSoundcardMode;
   autoHotplug: boolean;
+  audioBusy?: boolean;
   audioTelemetry: AudioTelemetrySnapshot;
   onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
   onChangeAudioBufferSamples?: (bufferSamples: AudioBufferSize) => void;
@@ -949,6 +950,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             autoHotplug={props.autoHotplug}
             muteDefaultOut={props.muteDefaultOut}
             audioTelemetry={props.audioTelemetry}
+            audioBusy={props.audioBusy}
             midiBindings={props.midiBindings}
             midiLearnTarget={props.midiLearnTarget}
             onChangeMidiLearnTarget={props.onChangeMidiLearnTarget}

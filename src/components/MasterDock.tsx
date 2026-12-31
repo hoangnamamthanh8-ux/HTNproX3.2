@@ -445,7 +445,8 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
             <button
               type="button"
               onClick={onOpenDriveRack}
-              title="Mở trang Matrix / Drive DSP"
+              onDoubleClick={() => onOpenDrivePopup?.('sub')}
+              title="Mở trang Matrix / Drive DSP • Nhấn đúp mở Crossover 3-Way + 6-Band EQ"
               className="fd4d-drive-bracket w-full cursor-pointer hover:brightness-125 transition mb-0.5"
             >
               <span

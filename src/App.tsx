@@ -4642,6 +4642,10 @@ export default function App() {
               setFxRackState((p) => ({ ...p, activeSlot: sid }));
               setActiveLcdPage('EFFECTS');
             }}
+            onOpenChannelSettings={() => {
+              setSelectedChId(fxCh.id);
+              setPopupChId(fxCh.id);
+            }}
           />
         );
       })()}
@@ -4723,6 +4727,11 @@ export default function App() {
               }))
             }
             onClose={() => setMasterDspPopupOpen(false)}
+            onOpenChannelSettings={() => {
+              setMasterDspPopupOpen(false);
+              setSelectedChId(masterCh.id);
+              setPopupChId(masterCh.id);
+            }}
             onRegisterLiveTick={(cb) => {
               masterDspTickRef.current = cb;
             }}
@@ -4738,6 +4747,11 @@ export default function App() {
           <FaderChannelPopup
             channel={popupCh}
             partner={popupPartner}
+            allChannels={channels}
+            onSwitchChannel={(id) => {
+              setSelectedChId(id);
+              setPopupChId(id);
+            }}
             onClose={() => setPopupChId(null)}
             onRename={(chId, name) =>
               setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, name } : c)))

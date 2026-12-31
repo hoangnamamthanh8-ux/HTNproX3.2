@@ -34,6 +34,7 @@ export interface DynEq6BandState {
   releaseMs: number;
   scListen: boolean;
   solo: boolean;
+  mute?: boolean;
   color: string;
 }
 
@@ -417,6 +418,10 @@ export interface DynamicEq6BandRackProps {
   bypassed?: boolean;
   onSyncProQBands?: (bands: ProQBand[]) => void;
   titleLabel?: string;
+  rtaTint?: 'blue' | 'green';
+  initialBandIdx?: number;
+  onSelectBandChange?: (idx: number) => void;
+  onOpenChannelSettings?: () => void;
 }
 
 export const DynamicEq6BandRack: React.FC<DynamicEq6BandRackProps> = ({
@@ -425,20 +430,40 @@ export const DynamicEq6BandRack: React.FC<DynamicEq6BandRackProps> = ({
   bypassed = false,
   onSyncProQBands,
   titleLabel,
+  rtaTint = 'blue',
+  initialBandIdx = 3,
+  onSelectBandChange,
+  onOpenChannelSettings,
 }) => {
   const [state, setState] = useState<DynEq6GlobalState>(() =>
     loadDynEq6State(storageKey, seedProQBands),
   );
-  const [selectedBandIdx, setSelectedBandIdx] = useState<number>(3); // Band 4 highlighted like reference image
+  const [selectedBandIdx, setSelectedBandIdx] = useState<number>(
+    Math.max(0, Math.min(5, initialBandIdx)),
+  );
   const liveGrBarRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fftBufRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(new ArrayBuffer(512)));
+  const rtaSmoothRef = useRef<Float32Array>(new Float32Array(72));
   const dragNodeRef = useRef<number | null>(null);
   const stateRef = useRef<DynEq6GlobalState>(state);
   stateRef.current = state;
   const syncCbRef = useRef(onSyncProQBands);
   syncCbRef.current = onSyncProQBands;
   const hasInteractedRef = useRef(false);
+
+  useEffect(() => {
+    setSelectedBandIdx(Math.max(0, Math.min(5, initialBandIdx)));
+  }, [initialBandIdx]);
+
+  const selectBand = useCallback(
+    (idx: number) => {
+      const clamped = Math.max(0, Math.min(5, idx));
+      setSelectedBandIdx(clamped);
+      onSelectBandChange?.(clamped);
+    },
+    [onSelectBandChange],
+  );
 
   // Reload if storageKey changes (e.g., switching SUB / MID / HIGH way inside Drive popup)
   useEffect(() => {
@@ -522,47 +547,49 @@ export const DynamicEq6BandRack: React.FC<DynamicEq6BandRackProps> = ({
             const dbToY = (db: number) =>
               padT + ((DB_MAX - Math.max(DB_MIN, Math.min(DB_MAX, db))) / (DB_MAX - DB_MIN)) * ph;
 
-            // Background studio slate
+            // Background deep sapphire console slate
             const bgGrad = ctx.createLinearGradient(0, 0, 0, ch);
-            bgGrad.addColorStop(0, '#0f131b');
-            bgGrad.addColorStop(0.55, '#0b0e15');
-            bgGrad.addColorStop(1, '#080b11');
+            bgGrad.addColorStop(0, '#071022');
+            bgGrad.addColorStop(0.55, '#050b18');
+            bgGrad.addColorStop(1, '#03060f');
             ctx.fillStyle = bgGrad;
             ctx.fillRect(0, 0, cw, ch);
 
             // Grid lines (Freq vertical)
             ctx.lineWidth = 1;
-            ctx.font = '600 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-            const freqs = [50, 100, 200, 500, 1000, 2000, 5000, 10000];
+            ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+            const freqs = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
             freqs.forEach((f) => {
               const x = fToX(f);
-              ctx.strokeStyle = 'rgba(148,163,184,0.09)';
+              ctx.strokeStyle = 'rgba(56,189,248,0.10)';
               ctx.beginPath();
               ctx.moveTo(x, padT);
               ctx.lineTo(x, padT + ph);
               ctx.stroke();
-              ctx.fillStyle = 'rgba(148,163,184,0.62)';
+              ctx.fillStyle = 'rgba(148,163,184,0.68)';
               ctx.textAlign = 'center';
               ctx.textBaseline = 'top';
               ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x, padT + ph + 4);
             });
 
             // Grid lines (dB horizontal + left dBFS / right dB labels)
-            [30, 20, 10, 0, -10, -20, -30].forEach((db) => {
+            [30, 18, 12, 6, 0, -6, -12, -18, -30].forEach((db) => {
               const y = dbToY(db);
-              ctx.strokeStyle = db === 0 ? 'rgba(148,163,184,0.22)' : 'rgba(148,163,184,0.08)';
+              ctx.strokeStyle = db === 0 ? 'rgba(148,163,184,0.34)' : 'rgba(56,189,248,0.08)';
               ctx.beginPath();
               ctx.moveTo(padL, y);
               ctx.lineTo(padL + pw, y);
               ctx.stroke();
 
-              ctx.fillStyle = db === 0 ? 'rgba(226,232,240,0.8)' : 'rgba(148,163,184,0.58)';
-              ctx.textAlign = 'left';
-              ctx.textBaseline = 'middle';
-              ctx.fillText(db > 0 ? `+${db}` : String(db), padL + pw + 5, y);
+              if ([30, 18, 6, 0, -6, -18, -30].includes(db)) {
+                ctx.fillStyle = db === 0 ? 'rgba(226,232,240,0.88)' : 'rgba(148,163,184,0.58)';
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(db > 0 ? `+${db}` : String(db), padL + pw + 5, y);
+              }
             });
 
-            // Left dBFS markers (-20 / -40 / -60 / -80)
+            // Left dBFS markers
             [
               [-20, 20],
               [-40, 0],
@@ -570,50 +597,64 @@ export const DynamicEq6BandRack: React.FC<DynamicEq6BandRackProps> = ({
               [-80, -28],
             ].forEach(([lblDb, plotDb]) => {
               const y = dbToY(plotDb);
-              ctx.fillStyle = 'rgba(148,163,184,0.45)';
+              ctx.fillStyle = 'rgba(148,163,184,0.42)';
               ctx.textAlign = 'right';
               ctx.textBaseline = 'middle';
               ctx.fillText(String(lblDb), padL - 5, y);
             });
 
-            // Live real Web Audio FFT spectrum filled teal/emerald behind EQ curve
+            // Live real Web Audio FFT spectrum bars (electric blue for CH/Master, emerald green for Drive)
             const spec = audioEngine.readMasterSpectrum(fftBufRef.current);
-            if (spec.ok) {
-              const bins = fftBufRef.current;
-              const nyquist = spec.sampleRate / 2;
-              const specGrad = ctx.createLinearGradient(0, padT, 0, padT + ph);
-              specGrad.addColorStop(0, 'rgba(20, 184, 166, 0.34)');
-              specGrad.addColorStop(0.65, 'rgba(16, 185, 129, 0.24)');
-              specGrad.addColorStop(1, 'rgba(6, 78, 59, 0.08)');
-              ctx.beginPath();
-              ctx.moveTo(padL, padT + ph);
-              let energy = 0;
-              const samples = 140;
-              for (let i = 0; i <= samples; i++) {
-                const f = Math.pow(10, MIN_LOG_F + (i / samples) * (MAX_LOG_F - MIN_LOG_F));
+            const smooth = rtaSmoothRef.current;
+            const barCount = smooth.length;
+            const gap = 2;
+            const barW = Math.max(1.5, pw / barCount - gap);
+            let energy = 0;
+
+            for (let i = 0; i < barCount; i++) {
+              let target = 0;
+              if (spec.ok) {
+                const bins = fftBufRef.current;
+                const nyquist = spec.sampleRate / 2;
+                const f = Math.pow(10, MIN_LOG_F + (i / (barCount - 1)) * (MAX_LOG_F - MIN_LOG_F));
                 const binIdx = Math.min(
                   bins.length - 1,
                   Math.max(0, Math.round((f / nyquist) * (bins.length - 1))),
                 );
-                const vNorm = bins[binIdx] / 255;
-                energy += vNorm;
-                const y = padT + ph - vNorm * ph * 0.92;
-                ctx.lineTo(fToX(f), y);
+                target = bins[binIdx] / 255;
               }
-              ctx.lineTo(padL + pw, padT + ph);
-              ctx.closePath();
-              ctx.fillStyle = specGrad;
-              ctx.fill();
-              if (liveGrBarRef.current) {
-                liveGrBarRef.current.style.width = `${Math.min(100, Math.round((energy / samples) * 185))}%`;
+              smooth[i] += (target - smooth[i]) * (target > smooth[i] ? 0.55 : 0.16);
+              const vNorm = smooth[i];
+              energy += vNorm;
+              if (vNorm > 0.015) {
+                const bh = vNorm * ph * 0.9;
+                const bx = padL + (i / barCount) * pw;
+                const by = padT + ph - bh;
+                const bGrad = ctx.createLinearGradient(0, padT + ph, 0, by);
+                if (rtaTint === 'green') {
+                  bGrad.addColorStop(0, 'rgba(16, 185, 129, 0.12)');
+                  bGrad.addColorStop(0.65, 'rgba(47, 224, 122, 0.44)');
+                  bGrad.addColorStop(1, 'rgba(134, 239, 172, 0.85)');
+                } else {
+                  bGrad.addColorStop(0, 'rgba(30, 64, 175, 0.16)');
+                  bGrad.addColorStop(0.65, 'rgba(56, 189, 248, 0.46)');
+                  bGrad.addColorStop(1, 'rgba(125, 211, 252, 0.88)');
+                }
+                ctx.fillStyle = bGrad;
+                ctx.fillRect(bx, by, barW, bh);
               }
-            } else if (liveGrBarRef.current) {
-              liveGrBarRef.current.style.width = '0%';
+            }
+            if (liveGrBarRef.current) {
+              liveGrBarRef.current.style.width = `${spec.ok ? Math.min(100, Math.round((energy / barCount) * 200)) : 0}%`;
             }
 
-            // Dynamic range ribbons for enabled bands with non-zero range or active selection
+            // Dynamic range ribbons + dashed dynamic curves for active bands
+            const activeBands = st.bands.filter((b) => b.enabled && !b.mute);
+            const anySolo = activeBands.some((b) => b.solo);
+            const audibleBands = anySolo ? activeBands.filter((b) => b.solo) : activeBands;
+
             st.bands.forEach((b, idx) => {
-              if (!b.enabled) return;
+              if (!b.enabled || b.mute) return;
               const isSel = idx === selectedBandIdx;
               const hasDyn = Math.abs(b.rangeDb) > 0.1;
               if (!hasDyn && !isSel) return;
@@ -638,8 +679,23 @@ export const DynamicEq6BandRack: React.FC<DynamicEq6BandRackProps> = ({
                   ctx.lineTo(fToX(f), dbToY(dbDyn));
                 }
                 ctx.closePath();
-                ctx.fillStyle = `${b.color}2e`;
+                ctx.fillStyle = `${b.color}2b`;
                 ctx.fill();
+
+                // Per-band dashed dynamic curve
+                ctx.beginPath();
+                ctx.setLineDash([4, 3]);
+                for (let i = 0; i <= steps; i++) {
+                  const f = Math.pow(10, MIN_LOG_F + (i / steps) * (MAX_LOG_F - MIN_LOG_F));
+                  const px = fToX(f);
+                  const py = dbToY(bandResponseDb(f, b, b.rangeDb));
+                  if (i === 0) ctx.moveTo(px, py);
+                  else ctx.lineTo(px, py);
+                }
+                ctx.strokeStyle = `${b.color}cc`;
+                ctx.lineWidth = isSel ? 1.5 : 1.0;
+                ctx.stroke();
+                ctx.setLineDash([]);
               }
 
               if (isSel) {
@@ -653,28 +709,53 @@ export const DynamicEq6BandRack: React.FC<DynamicEq6BandRackProps> = ({
                   else ctx.lineTo(px, py);
                 }
                 ctx.strokeStyle = b.color;
-                ctx.lineWidth = 1.4;
+                ctx.lineWidth = 1.6;
                 ctx.stroke();
 
                 // Soft tint between 0 dB and selected curve
                 ctx.lineTo(padL + pw, yZero);
                 ctx.lineTo(padL, yZero);
                 ctx.closePath();
-                ctx.fillStyle = `${b.color}18`;
+                ctx.fillStyle = `${b.color}1c`;
                 ctx.fill();
               }
               ctx.restore();
             });
 
-            // Master white composite EQ curve
+            // Dashed yellow composite dynamic curve (static + live/range dynamic excursion)
             const mixFactor = bypassed ? 0 : st.mixPct / 100;
             const steps = 180;
+            const dynExcursion = spec.ok ? Math.min(1, (energy / barCount) * 2.2) : 0.65;
+            if (!bypassed && audibleBands.some((b) => Math.abs(b.rangeDb) > 0.1)) {
+              ctx.save();
+              ctx.beginPath();
+              ctx.setLineDash([5, 4]);
+              for (let i = 0; i <= steps; i++) {
+                const f = Math.pow(10, MIN_LOG_F + (i / steps) * (MAX_LOG_F - MIN_LOG_F));
+                let sumDyn = 0;
+                audibleBands.forEach((b) => {
+                  sumDyn += bandResponseDb(f, b, b.rangeDb * dynExcursion);
+                });
+                sumDyn *= mixFactor;
+                const px = fToX(f);
+                const py = dbToY(sumDyn);
+                if (i === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+              }
+              ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+              ctx.lineWidth = 1.8;
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.restore();
+            }
+
+            // Master white luminous composite EQ curve
             ctx.save();
             ctx.beginPath();
             for (let i = 0; i <= steps; i++) {
               const f = Math.pow(10, MIN_LOG_F + (i / steps) * (MAX_LOG_F - MIN_LOG_F));
               let sum = 0;
-              st.bands.forEach((b) => {
+              audibleBands.forEach((b) => {
                 sum += bandResponseDb(f, b, 0);
               });
               sum *= mixFactor;
@@ -683,39 +764,39 @@ export const DynamicEq6BandRack: React.FC<DynamicEq6BandRackProps> = ({
               if (i === 0) ctx.moveTo(px, py);
               else ctx.lineTo(px, py);
             }
-            ctx.shadowColor = 'rgba(255,255,255,0.35)';
-            ctx.shadowBlur = 5;
+            ctx.shadowColor = bypassed ? 'transparent' : 'rgba(186,230,253,0.65)';
+            ctx.shadowBlur = 7;
             ctx.strokeStyle = bypassed ? 'rgba(148,163,184,0.55)' : '#f8fafc';
-            ctx.lineWidth = 2.4;
+            ctx.lineWidth = 2.5;
             ctx.stroke();
             ctx.restore();
 
             // 6 numbered draggable nodes
             st.bands.forEach((b, idx) => {
               const nx = fToX(b.freqHz);
-              const ny = dbToY(b.enabled ? b.gainDb : 0);
+              const ny = dbToY(b.enabled && !b.mute ? b.gainDb : 0);
               const isSel = idx === selectedBandIdx;
               ctx.save();
-              ctx.globalAlpha = b.enabled ? 1 : 0.42;
+              ctx.globalAlpha = b.enabled && !b.mute ? 1 : 0.38;
 
               if (isSel) {
                 ctx.beginPath();
-                ctx.arc(nx, ny, 12.5, 0, Math.PI * 2);
+                ctx.arc(nx, ny, 13.5, 0, Math.PI * 2);
                 ctx.strokeStyle = '#ffffff';
-                ctx.lineWidth = 1.6;
+                ctx.lineWidth = 1.8;
                 ctx.shadowColor = b.color;
-                ctx.shadowBlur = 10;
+                ctx.shadowBlur = 14;
                 ctx.stroke();
                 ctx.shadowBlur = 0;
               }
 
               ctx.beginPath();
-              ctx.arc(nx, ny, 8.8, 0, Math.PI * 2);
+              ctx.arc(nx, ny, 9.2, 0, Math.PI * 2);
               ctx.fillStyle = b.color;
               ctx.fill();
 
-              ctx.font = '800 9px ui-sans-serif, system-ui, sans-serif';
-              ctx.fillStyle = '#061019';
+              ctx.font = '800 9.5px ui-sans-serif, system-ui, sans-serif';
+              ctx.fillStyle = '#050b18';
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
               ctx.fillText(String(b.id), nx, ny + 0.5);
@@ -729,7 +810,7 @@ export const DynamicEq6BandRack: React.FC<DynamicEq6BandRackProps> = ({
 
     rafId = requestAnimationFrame(renderFrame);
     return () => cancelAnimationFrame(rafId);
-  }, [selectedBandIdx, bypassed]);
+  }, [selectedBandIdx, bypassed, rtaTint]);
 
   const coordsToFreqGain = (e: React.PointerEvent<HTMLCanvasElement> | React.WheelEvent<HTMLCanvasElement>) => {
     const cvs = canvasRef.current;
@@ -772,7 +853,7 @@ export const DynamicEq6BandRack: React.FC<DynamicEq6BandRackProps> = ({
         bestIdx = idx;
       }
     });
-    setSelectedBandIdx(bestIdx);
+    selectBand(bestIdx);
     dragNodeRef.current = bestIdx;
     e.currentTarget.setPointerCapture(e.pointerId);
     if (bestDist < 36) {
@@ -819,17 +900,31 @@ export const DynamicEq6BandRack: React.FC<DynamicEq6BandRackProps> = ({
   const outNorm = (state.outputDb + 18) / 36;
 
   return (
-    <div className="flex flex-col rounded-xl border border-slate-700/80 bg-[#0b0e15] overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+    <div className="flex flex-col rounded-xl border border-sky-500/35 bg-[#060c1a] overflow-hidden shadow-[0_0_24px_rgba(14,165,233,0.12),inset_0_1px_0_rgba(255,255,255,0.08)]">
       {/* Subtle Top Strip Label */}
       {titleLabel && (
-        <div className="flex items-center justify-between px-2.5 py-1 border-b border-slate-800/80 bg-[#090c12]">
-          <span className="text-[9.5px] font-extrabold tracking-wider text-slate-200 uppercase">
-            {titleLabel}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 border-b border-sky-900/60 bg-gradient-to-r from-[#0a162d] via-[#071022] to-[#0a162d]">
           <div className="flex items-center gap-2">
-            <span className="text-[8.5px] font-mono-tech text-slate-400">
-              Kéo điểm = Freq/Gain • Cuộn = Q • Đúp = Bật/Tắt Band
+            <span className="text-[9.5px] font-extrabold tracking-wider text-sky-100 uppercase">
+              {titleLabel}
             </span>
+            <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/40 text-[7.5px] font-mono-tech font-bold text-sky-300">
+              RTA {rtaTint === 'green' ? 'GREEN' : 'BLUE'} LIVE
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="hidden md:inline text-[8px] font-mono-tech text-slate-400">
+              Kéo điểm = Freq/Gain • Cuộn = Q • Đúp = Bật/Tắt
+            </span>
+            {onOpenChannelSettings && (
+              <button
+                type="button"
+                onClick={onOpenChannelSettings}
+                className="px-2 py-0.5 rounded border border-sky-400/60 bg-sky-500/20 text-[8.5px] font-extrabold text-sky-100 hover:bg-sky-500/30 cursor-pointer"
+              >
+                Cài đặt kênh
+              </button>
+            )}
             <button
               type="button"
               onClick={() => updateState(() => createDefaultDynEq6State())}
@@ -855,58 +950,102 @@ export const DynamicEq6BandRack: React.FC<DynamicEq6BandRackProps> = ({
         />
       </div>
 
-      {/* Middle 6-Band Control Strip: [SC] (1) Speaker ... [SC] (6) Speaker */}
-      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 px-2 py-1.5 bg-[#0c0f16] border-y border-slate-800/90">
-        {state.bands.map((b, idx) => {
-          const isSel = idx === selectedBandIdx;
-          return (
-            <div key={b.id} className="flex items-center justify-center gap-1.5">
+      {/* Middle 6-Band Selector Strip + Active Band ON/OFF, SC, SOLO, MUTE */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 bg-[#081022] border-y border-sky-900/60">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[8px] font-extrabold tracking-widest text-slate-400 uppercase mr-0.5">
+            BAND
+          </span>
+          {state.bands.map((b, idx) => {
+            const isSel = idx === selectedBandIdx;
+            return (
               <button
+                key={b.id}
                 type="button"
-                onClick={() => updateBand(idx, { scListen: !b.scListen })}
-                aria-pressed={b.scListen}
-                title={`Sidechain Dynamic Band ${b.id}`}
-                className={`px-1.5 py-0.5 rounded-full border text-[7.5px] font-extrabold cursor-pointer transition ${
-                  b.scListen
-                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300 shadow-[0_0_8px_rgba(52,211,153,0.4)]'
-                    : 'border-slate-700 bg-slate-900/70 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                SC
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (isSel) updateBand(idx, { enabled: !b.enabled });
-                  else setSelectedBandIdx(idx);
-                }}
+                onClick={() => selectBand(idx)}
                 aria-pressed={isSel}
-                title={`Band ${b.id}: ${fmtFreq(b.freqHz)} · ${fmtSignedDb(b.gainDb)} (Nhấn lại để bật/tắt)`}
-                className="w-6 h-6 rounded-full text-[9.5px] font-extrabold flex items-center justify-center cursor-pointer transition"
+                title={`Band ${b.id}: ${fmtFreq(b.freqHz)} · ${fmtSignedDb(b.gainDb)}`}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold cursor-pointer transition"
                 style={{
-                  border: `1.5px solid ${isSel ? b.color : 'rgba(100,116,139,0.55)'}`,
-                  backgroundColor: isSel ? `${b.color}28` : 'rgba(15,23,42,0.75)',
-                  color: b.enabled ? b.color : '#64748b',
-                  boxShadow: isSel ? `0 0 10px ${b.color}66` : undefined,
-                  opacity: b.enabled ? 1 : 0.55,
+                  border: `1.5px solid ${isSel ? b.color : 'rgba(100,116,139,0.45)'}`,
+                  backgroundColor: isSel ? `${b.color}28` : 'rgba(10,18,36,0.9)',
+                  color: b.enabled && !b.mute ? (isSel ? '#ffffff' : b.color) : '#64748b',
+                  boxShadow: isSel ? `0 0 12px ${b.color}66` : undefined,
+                  opacity: b.enabled && !b.mute ? 1 : 0.52,
                 }}
               >
-                {b.id}
+                <span
+                  className="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: b.color }}
+                />
+                <span>{b.id}</span>
+                {b.scListen && (
+                  <span className="px-1 rounded bg-emerald-500/25 text-emerald-300 text-[6.5px] font-mono-tech leading-tight">
+                    SC
+                  </span>
+                )}
               </button>
-              <button
-                type="button"
-                onClick={() => updateBand(idx, { solo: !b.solo })}
-                aria-pressed={b.solo}
-                title={`Nghe riêng (Solo) Band ${b.id}`}
-                className={`p-0.5 rounded cursor-pointer transition ${
-                  b.solo ? 'text-amber-300' : 'text-slate-500 hover:text-slate-200'
-                }`}
-              >
-                {b.solo ? <Volume2 size={12} /> : <VolumeX size={12} className="opacity-70" />}
-              </button>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-1">
+          <span className="hidden sm:inline text-[8px] font-mono-tech font-bold text-slate-400 mr-1">
+            DYNAMIC · BAND {activeBand.id}
+          </span>
+          <button
+            type="button"
+            onClick={() => updateBand(selectedBandIdx, { enabled: !activeBand.enabled })}
+            aria-pressed={activeBand.enabled}
+            className={`px-2 py-0.5 rounded border text-[8.5px] font-extrabold cursor-pointer transition ${
+              activeBand.enabled
+                ? 'border-sky-400 bg-sky-500/25 text-sky-100 shadow-[0_0_8px_rgba(56,189,248,0.3)]'
+                : 'border-slate-700 bg-slate-900 text-slate-500'
+            }`}
+          >
+            {activeBand.enabled ? 'ON' : 'OFF'}
+          </button>
+          <button
+            type="button"
+            onClick={() => updateBand(selectedBandIdx, { scListen: !activeBand.scListen })}
+            aria-pressed={activeBand.scListen}
+            title={`Sidechain Dynamic Band ${activeBand.id}`}
+            className={`px-2 py-0.5 rounded border text-[8.5px] font-extrabold cursor-pointer transition ${
+              activeBand.scListen
+                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300 shadow-[0_0_8px_rgba(52,211,153,0.4)]'
+                : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+            }`}
+          >
+            SC
+          </button>
+          <button
+            type="button"
+            onClick={() => updateBand(selectedBandIdx, { solo: !activeBand.solo })}
+            aria-pressed={activeBand.solo}
+            title={`Nghe riêng (Solo) Band ${activeBand.id}`}
+            className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[8.5px] font-extrabold cursor-pointer transition ${
+              activeBand.solo
+                ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+            }`}
+          >
+            {activeBand.solo ? <Volume2 size={10} /> : <VolumeX size={10} className="opacity-70" />}
+            <span>SOLO</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => updateBand(selectedBandIdx, { mute: !activeBand.mute })}
+            aria-pressed={Boolean(activeBand.mute)}
+            title={`Tắt tiếng (Mute) Band ${activeBand.id}`}
+            className={`px-2 py-0.5 rounded border text-[8.5px] font-extrabold cursor-pointer transition ${
+              activeBand.mute
+                ? 'border-rose-400 bg-rose-600/35 text-rose-100'
+                : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+            }`}
+          >
+            MUTE
+          </button>
+        </div>
       </div>
 
       {/* Bottom Studio Console Bar: Dropdowns | Freq Gain Q | Thr Ratio Knee Range | Atk Rel | In Mix Out */}
@@ -1027,7 +1166,7 @@ export const DynamicEq6BandRack: React.FC<DynamicEq6BandRackProps> = ({
                   : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
               }`}
             >
-              AUTO
+              {activeBand.autoThreshold ? 'AUTO THR' : 'AUTO'}
             </button>
           </div>
           <MiniX32Knob

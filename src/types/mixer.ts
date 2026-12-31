@@ -69,14 +69,33 @@ export type StripIconKey =
   | 'drums'
   | 'kick'
   | 'snare'
+  | 'hihat'
+  | 'tom'
+  | 'cymbal'
   | 'mic'
+  | 'headmic'
   | 'guitar'
+  | 'eguitar'
+  | 'aguitar'
   | 'bass'
   | 'keys'
+  | 'synth'
   | 'brass'
+  | 'sax'
+  | 'trumpet'
   | 'violin'
+  | 'tranh'
   | 'dj'
+  | 'playback'
   | 'speaker'
+  | 'full'
+  | 'sub'
+  | 'monitor'
+  | 'linearray'
+  | 'column'
+  | 'iem'
+  | 'phones'
+  | 'amp'
   | 'fx'
   | 'grid';
 
@@ -695,6 +714,11 @@ export interface DriveWayState {
   hpfHz?: number;
   lpfHz?: number;
   delayMs?: number;
+  slope?: 6 | 12 | 24 | 48;
+  inputDb?: number;
+  mixPct?: number;
+  outputDb?: number;
+  autoGain?: boolean;
   routeTarget?: DriveRouteTarget;
   outputPair?: DriveHardwareOutPair;
 }

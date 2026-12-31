@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CHANNEL_INPUT_SOURCES, STRIP_ICON_META } from '../data/consolePresets';
+import { CHANNEL_INPUT_SOURCES, STRIP_ICON_4D_META } from '../data/consolePresets';
 import {
   MixerChannel,
   PreampModel,
@@ -9,6 +9,7 @@ import {
 import { getContrastInkForHex, normalizeHexColor } from '../utils/dspMath';
 import { StripIconSvg, resolveChannelIconKey } from './StripIcons';
 import { DynEqDeEsserStrip } from './lcd/DynEqDeEsserStrip';
+import { DynamicEq6BandRack } from './DynamicEq6BandRack';
 
 const RECENT_COLORS_KEY = 'htnprox_recent_strip_colors_v1';
 
@@ -132,6 +133,9 @@ declare global {
 export interface FaderChannelPopupProps {
   channel: MixerChannel;
   partner: MixerChannel | null;
+  allChannels?: MixerChannel[];
+  initialTab?: 'settings' | 'dyneq6';
+  onSwitchChannel?: (chId: number) => void;
   onClose: () => void;
   onRename: (chId: number, name: string) => void;
   onSetCustomColor: (chId: number, hex: string | null) => void;
@@ -147,9 +151,14 @@ export interface FaderChannelPopupProps {
   onOpenEqRta: (chId: number) => void;
 }
 
+const LCF_CYCLE_HZ = [20, 40, 80, 100];
+
 export const FaderChannelPopup: React.FC<FaderChannelPopupProps> = ({
   channel: ch,
   partner,
+  allChannels,
+  initialTab = 'settings',
+  onSwitchChannel,
   onClose,
   onRename,
   onSetCustomColor,
@@ -165,6 +174,8 @@ export const FaderChannelPopup: React.FC<FaderChannelPopupProps> = ({
     () => normalizeHexColor(ch.customColor || getPresetHex(ch.color), '#7e22ce').toUpperCase(),
     [ch.customColor, ch.color],
   );
+  const [popupTab, setPopupTab] = useState<'settings' | 'dyneq6'>(initialTab);
+  const [iconGroupFilter, setIconGroupFilter] = useState<'all' | 'inst' | 'spk'>('all');
   const [nameDraft, setNameDraft] = useState(ch.name);
   const [hexDraft, setHexDraft] = useState(activeHex);
   const [recentColors, setRecentColors] = useState<string[]>(loadRecentColors);
@@ -323,10 +334,10 @@ export const FaderChannelPopup: React.FC<FaderChannelPopupProps> = ({
       }}
     >
       <div
-        className="w-full max-w-[404px] max-h-[92vh] overflow-y-auto rounded-2xl border border-blue-500/45 bg-gradient-to-b from-[#131b31] via-[#0e1425] to-[#0a0f1c] shadow-[0_0_40px_rgba(59,130,246,0.22),0_20px_50px_rgba(0,0,0,0.85)] text-slate-100 p-3.5 flex flex-col gap-3"
+        className={`w-full ${popupTab === 'dyneq6' ? 'max-w-5xl' : 'max-w-[440px]'} max-h-[92vh] overflow-y-auto rounded-2xl border border-sky-500/45 bg-gradient-to-b from-[#0f1a33] via-[#0a1226] to-[#060b17] shadow-[0_0_46px_rgba(56,189,248,0.22),0_22px_56px_rgba(0,0,0,0.88)] text-slate-100 p-3.5 flex flex-col gap-3 transition-[max-width] duration-200`}
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-700/50">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-sky-900/60">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
               className="w-9 h-9 rounded-full flex items-center justify-center border-2 border-white/75 shrink-0"
@@ -336,7 +347,7 @@ export const FaderChannelPopup: React.FC<FaderChannelPopupProps> = ({
                 boxShadow: `0 0 18px ${activeHex}99`,
               }}
             >
-              <StripIconSvg iconKey={iconKey} size={18} />
+              <StripIconSvg iconKey={iconKey} size={18} color={ink} />
             </div>
             <div className="min-w-0 leading-tight">
               <div className="text-[13px] font-extrabold tracking-wide flex items-center gap-1 truncate">
@@ -347,18 +358,49 @@ export const FaderChannelPopup: React.FC<FaderChannelPopupProps> = ({
                 </span>
               </div>
               <div className="text-[8.5px] text-slate-400">
-                Nhấn 2 lần vào ô kênh để mở.
+                Cài đặt kênh &amp; Dynamic EQ 6-Band
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <div
-              className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-md border border-slate-600/70 bg-slate-900/90 text-[9px] font-extrabold"
-              style={{ borderTop: `2.5px solid ${activeHex}` }}
-            >
-              <StripIconSvg iconKey={iconKey} size={10} />
-              <span className="max-w-[68px] truncate">{ch.name}</span>
+            {allChannels && onSwitchChannel && allChannels.length > 0 && (
+              <select
+                aria-label="Chuyển kênh nhanh"
+                value={ch.id}
+                onChange={(e) => onSwitchChannel(Number(e.target.value))}
+                className="h-7 rounded-md border border-sky-500/45 bg-[#070f20] px-1.5 text-[9px] font-mono-tech font-bold text-sky-200 max-w-[116px] cursor-pointer"
+              >
+                {allChannels.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.code} · {item.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <div className="flex items-center bg-[#060c1a] border border-sky-900/70 rounded-lg p-0.5">
+              <button
+                type="button"
+                onClick={() => setPopupTab('settings')}
+                className={`px-2 py-1 rounded text-[9px] font-extrabold cursor-pointer transition ${
+                  popupTab === 'settings'
+                    ? 'bg-sky-500/25 border border-sky-400/70 text-sky-100'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                Cài đặt
+              </button>
+              <button
+                type="button"
+                onClick={() => setPopupTab('dyneq6')}
+                className={`px-2 py-1 rounded text-[9px] font-extrabold cursor-pointer transition ${
+                  popupTab === 'dyneq6'
+                    ? 'bg-emerald-500/25 border border-emerald-400/70 text-emerald-100'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                6-Band EQ
+              </button>
             </div>
             <button
               type="button"
@@ -370,6 +412,34 @@ export const FaderChannelPopup: React.FC<FaderChannelPopupProps> = ({
             </button>
           </div>
         </div>
+
+        {popupTab === 'dyneq6' && (
+          <DynamicEq6BandRack
+            storageKey={`htnprox_ch_dyneq6_${ch.id}_v1`}
+            bypassed={!ch.eqOn}
+            rtaTint="blue"
+            titleLabel={`${ch.code} (${ch.name}) — 6-Band Dynamic EQ`}
+            onOpenChannelSettings={() => setPopupTab('settings')}
+            onSyncProQBands={(bands) => {
+              const lowB = bands[0];
+              const lmB = bands[1];
+              const hmB = bands[3];
+              const hiB = bands[5];
+              onUpdateChannel(ch.id, {
+                eqOn: true,
+                eqBands: {
+                  low: { freq: lowB.freq, gain: Math.max(-15, Math.min(15, lowB.gain)) },
+                  lomid: { freq: lmB.freq, gain: Math.max(-15, Math.min(15, lmB.gain)) },
+                  himid: { freq: hmB.freq, gain: Math.max(-15, Math.min(15, hmB.gain)) },
+                  high: { freq: hiB.freq, gain: Math.max(-15, Math.min(15, hiB.gain)) },
+                },
+              });
+            }}
+          />
+        )}
+
+        {popupTab === 'settings' && (
+        <>
 
         {/* Rename Channel / Fader */}
         <div className="flex flex-col gap-1">
@@ -747,7 +817,13 @@ export const FaderChannelPopup: React.FC<FaderChannelPopupProps> = ({
             <button
               type="button"
               aria-pressed={ch.hpfOn}
-              onClick={() => onUpdatePreamp(ch.id, { hpfOn: !ch.hpfOn })}
+              title="Bấm để đổi nhanh tần số LCF (20 / 40 / 80 / 100 Hz)"
+              onClick={() => {
+                const curHz = Math.round(ch.hpfFreq);
+                const idx = LCF_CYCLE_HZ.indexOf(curHz);
+                const nextHz = LCF_CYCLE_HZ[(idx + 1) % LCF_CYCLE_HZ.length];
+                onUpdatePreamp(ch.id, { hpfOn: nextHz > 20, hpfFreq: nextHz });
+              }}
               className={`py-1 rounded-md border text-[8px] font-extrabold cursor-pointer ${
                 ch.hpfOn
                   ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
@@ -801,35 +877,90 @@ export const FaderChannelPopup: React.FC<FaderChannelPopupProps> = ({
           </div>
         </div>
 
-        {/* Instrument Icons Grid */}
-        <div className="flex flex-col gap-1.5">
-          <span className="text-[8.5px] font-extrabold tracking-[0.12em] text-slate-300 uppercase">
-            BIỂU TƯỢNG NHẠC CỤ
-          </span>
-          <div className="grid grid-cols-7 gap-1">
-            {STRIP_ICON_META.map((ic) => {
-              const active = (ch.icon || 'auto') === ic.key;
-              return (
-                <button
-                  key={ic.key}
-                  type="button"
-                  title={ic.label}
-                  aria-pressed={active}
-                  onClick={() => onSetIcon(ch.id, ic.key === 'auto' ? null : ic.key)}
-                  className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
-                    active
-                      ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                      : 'border-slate-700/80 bg-[#090e1a] text-slate-300 hover:border-slate-500'
-                  }`}
-                >
-                  <StripIconSvg iconKey={ic.key} size={13} />
-                  <span className="text-[5.5px] font-bold leading-none truncate max-w-full">
-                    {ic.label}
-                  </span>
-                </button>
-              );
-            })}
+        {/* 26 4D Instrument & Speaker Icons Grid with Filter */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[8.5px] font-extrabold tracking-[0.12em] text-slate-300 uppercase">
+              BIỂU TƯỢNG NHẠC CỤ &amp; LOA 4D
+            </span>
+            {ch.icon && ch.icon !== 'auto' && (
+              <button
+                type="button"
+                onClick={() => onSetIcon(ch.id, null)}
+                className="text-[7.5px] font-bold text-sky-300 hover:text-white underline cursor-pointer"
+              >
+                Auto
+              </button>
+            )}
           </div>
+          <div
+            className="flex overflow-hidden rounded-lg border border-sky-900/70 bg-[#070d1b]"
+            role="group"
+            aria-label="Lọc biểu tượng"
+          >
+            {([
+              ['all', 'Tất cả'],
+              ['inst', 'Nhạc cụ'],
+              ['spk', 'Loa'],
+            ] as const).map(([gid, label]) => (
+              <button
+                key={gid}
+                type="button"
+                onClick={() => setIconGroupFilter(gid)}
+                className={`flex-1 py-1 text-[9px] font-extrabold cursor-pointer transition ${
+                  iconGroupFilter === gid
+                    ? 'bg-sky-500/30 text-sky-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {(['inst', 'spk'] as const)
+            .filter((g) => iconGroupFilter === 'all' || iconGroupFilter === g)
+            .map((grp) => (
+              <div key={grp} className="flex flex-col gap-1">
+                <span className="text-[7px] font-extrabold tracking-[0.12em] text-slate-400 uppercase">
+                  {grp === 'inst' ? 'NHẠC CỤ' : 'LOA / ĐẦU RA'}
+                </span>
+                <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5">
+                  {STRIP_ICON_4D_META.filter((ic) => ic.group === grp).map((ic) => {
+                    const active = (ch.icon || resolveChannelIconKey(ch)) === ic.key;
+                    return (
+                      <button
+                        key={ic.key}
+                        type="button"
+                        title={ic.label}
+                        aria-label={`Icon ${ic.label}`}
+                        aria-pressed={active}
+                        onClick={() => onSetIcon(ch.id, ic.key)}
+                        className="flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl border cursor-pointer transition-transform duration-150 hover:-translate-y-0.5 active:scale-95"
+                        style={
+                          active
+                            ? {
+                                borderColor: activeHex,
+                                background: `linear-gradient(160deg, ${activeHex}40, ${activeHex}14 55%, #0e1424)`,
+                                color: activeHex,
+                                boxShadow: `0 0 14px ${activeHex}66, inset 0 1px 0 rgba(255,255,255,0.32)`,
+                              }
+                            : {
+                                borderColor: 'rgba(51,65,85,0.7)',
+                                background: 'linear-gradient(160deg, #162038, #0c1222 65%)',
+                                color: '#94a3b8',
+                              }
+                        }
+                      >
+                        <StripIconSvg iconKey={ic.key} size={20} color={active ? activeHex : '#9aa6bb'} />
+                        <span className="text-[7px] font-bold leading-tight text-center line-clamp-1">
+                          {ic.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
         </div>
 
         {/* Unified Dynamic EQ & De-Esser Control */}
@@ -838,6 +969,8 @@ export const FaderChannelPopup: React.FC<FaderChannelPopupProps> = ({
           onUpdateChannel={onUpdateChannel}
           compact
         />
+        </>
+        )}
 
         {/* Quick Footer Actions */}
         <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-slate-700/60">

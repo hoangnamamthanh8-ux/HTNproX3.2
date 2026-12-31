@@ -12,6 +12,7 @@ export interface FxSlotPopupProps {
   onUpdateReturnFader: (chId: number, pct: number) => void;
   onToggleReturnMute: (chId: number) => void;
   onOpenFullRack: (slotId: FxSlotId) => void;
+  onOpenChannelSettings?: () => void;
 }
 
 export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
@@ -23,6 +24,7 @@ export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
   onUpdateReturnFader,
   onToggleReturnMute,
   onOpenFullRack,
+  onOpenChannelSettings,
 }) => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -189,16 +191,30 @@ export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
 
         {/* Footer */}
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-slate-800/90 bg-[#070912]">
-          <button
-            type="button"
-            onClick={() => {
-              onOpenFullRack(slotId);
-              onClose();
-            }}
-            className="hw-btn active-purple px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer"
-          >
-            Mở Full FX Rack
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                onOpenFullRack(slotId);
+                onClose();
+              }}
+              className="hw-btn active-purple px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer"
+            >
+              Mở Full FX Rack
+            </button>
+            {onOpenChannelSettings && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenChannelSettings();
+                  onClose();
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-sky-400/60 bg-sky-500/20 hover:bg-sky-500/30 text-[10px] font-extrabold text-sky-100 cursor-pointer"
+              >
+                6-Band EQ
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}

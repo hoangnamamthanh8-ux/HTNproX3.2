@@ -123,12 +123,45 @@ export const STRIP_ICON_META: { key: StripIconKey; label: string }[] = [
   { key: 'grid', label: 'Matrix' },
 ];
 
+export const STRIP_ICON_4D_META: { key: StripIconKey; label: string; group: 'inst' | 'spk' }[] = [
+  { key: 'kick', label: 'Trống kick', group: 'inst' },
+  { key: 'snare', label: 'Snare', group: 'inst' },
+  { key: 'hihat', label: 'Hi-hat', group: 'inst' },
+  { key: 'tom', label: 'Tom', group: 'inst' },
+  { key: 'cymbal', label: 'Cymbal', group: 'inst' },
+  { key: 'bass', label: 'Bass guitar', group: 'inst' },
+  { key: 'eguitar', label: 'Guitar điện', group: 'inst' },
+  { key: 'aguitar', label: 'Guitar acoustic', group: 'inst' },
+  { key: 'keys', label: 'Keyboard / Piano', group: 'inst' },
+  { key: 'synth', label: 'Synth', group: 'inst' },
+  { key: 'mic', label: 'Mic vocal', group: 'inst' },
+  { key: 'headmic', label: 'Mic headset', group: 'inst' },
+  { key: 'sax', label: 'Kèn sax', group: 'inst' },
+  { key: 'trumpet', label: 'Trumpet', group: 'inst' },
+  { key: 'violin', label: 'Violin', group: 'inst' },
+  { key: 'tranh', label: 'Đàn tranh', group: 'inst' },
+  { key: 'dj', label: 'DJ', group: 'inst' },
+  { key: 'playback', label: 'Nhạc nền / Playback', group: 'inst' },
+  { key: 'full', label: 'Loa full-range', group: 'spk' },
+  { key: 'sub', label: 'Loa sub', group: 'spk' },
+  { key: 'monitor', label: 'Monitor sân khấu', group: 'spk' },
+  { key: 'linearray', label: 'Line array', group: 'spk' },
+  { key: 'column', label: 'Loa cột', group: 'spk' },
+  { key: 'iem', label: 'Tai nghe IEM', group: 'spk' },
+  { key: 'phones', label: 'Tai nghe chụp', group: 'spk' },
+  { key: 'amp', label: 'Ampli', group: 'spk' },
+];
+
 export const CHANNEL_INPUT_SOURCES = [
   'MIC',
+  'XLR IN',
   'USB IN',
   'USB 1-2',
   'USB 3-4',
   'LINE IN',
+  'Bluetooth',
+  'Dante',
+  'Playback',
   'FILE',
 ] as const;
 

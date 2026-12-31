@@ -844,29 +844,31 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
           </div>
         </div>
 
-        {/* Persistent Live Per-Channel Signal Chain Bar (Links every console module) */}
-        <ConsoleStripLinkBar
-          channel={selectedChannel}
-          channels={props.channels}
-          activeLcdPage={activeLcdPage}
-          matrixMr32={props.matrixMr32}
-          multiInputRoutes={props.multiInputRoutes}
-          multiOutputRoutes={props.multiOutputRoutes}
-          sendsOnFaderIdx={props.sendsOnFaderIdx}
-          autoFbeActive={props.autoFbeActive}
-          roomEqActive={props.roomEqActive}
-          geqActive={geq.active}
-          duganEnabled={audioEngine.getDuganTelemetry().enabled}
-          speakerLimiterOn={audioEngine.getMasterLoudnessTelemetry().speakerLimitEnabled}
-          autoDucking={props.autoDucking}
-          duckingActive={props.duckingActive}
-          bpm={props.bpm}
-          onNavigatePage={(page, sub) => {
-            if (props.onNavigatePage) props.onNavigatePage(page, sub);
-            else onSelectLcdPage(page);
-          }}
-          onTapTempo={props.onTapTempo}
-        />
+        {/* Persistent Live Per-Channel Signal Chain Bar (hidden on main EQ screens) */}
+        {activeLcdPage !== 'METERS' && activeLcdPage !== 'ROUTING' && activeLcdPage !== 'HOME' && (
+          <ConsoleStripLinkBar
+            channel={selectedChannel}
+            channels={props.channels}
+            activeLcdPage={activeLcdPage}
+            matrixMr32={props.matrixMr32}
+            multiInputRoutes={props.multiInputRoutes}
+            multiOutputRoutes={props.multiOutputRoutes}
+            sendsOnFaderIdx={props.sendsOnFaderIdx}
+            autoFbeActive={props.autoFbeActive}
+            roomEqActive={props.roomEqActive}
+            geqActive={geq.active}
+            duganEnabled={audioEngine.getDuganTelemetry().enabled}
+            speakerLimiterOn={audioEngine.getMasterLoudnessTelemetry().speakerLimitEnabled}
+            autoDucking={props.autoDucking}
+            duckingActive={props.duckingActive}
+            bpm={props.bpm}
+            onNavigatePage={(page, sub) => {
+              if (props.onNavigatePage) props.onNavigatePage(page, sub);
+              else onSelectLcdPage(page);
+            }}
+            onTapTempo={props.onTapTempo}
+          />
+        )}
 
         {/* Active LCD View */}
         {(activeLcdPage === 'METERS' || activeLcdPage === 'ROUTING') && (

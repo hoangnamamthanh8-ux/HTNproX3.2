@@ -2610,8 +2610,9 @@ export default function App() {
         await audioEngine.resumeAudio();
 
         // Reconnect active soundcard inputs with low-latency constraints matching new ctx.sampleRate
+        const failedInputs: { deviceId: string; label: string; targetChId: number }[] = [];
         for (const inp of res.activeInputs) {
-          await routeDeviceStreamToChannel(
+          const r = await routeDeviceStreamToChannel(
             inp.deviceId,
             inp.label,
             inp.targetChId,
@@ -2619,10 +2620,31 @@ export default function App() {
             { profile: nextProfile, bufferSamples: nextBuffer },
             { skipLock: true },
           );
+          if (!r.ok) failedInputs.push(inp);
+        }
+        if (failedInputs.length > 0) {
+          setMultiInputRoutes((prev) =>
+            failedInputs.reduce(
+              (acc, f) => upsertMultiInputRoute(acc, f.deviceId, { label: f.label, chId: f.targetChId, enabled: false }),
+              prev,
+            ),
+          );
         }
         // Reconnect active output sinks onto the freshly created AudioContext
         for (const out of res.activeOutputs) {
-          await audioEngine.startOutputSink(out.deviceId, out.bus);
+          try {
+            const outRes = await audioEngine.startOutputSink(out.deviceId, out.bus);
+            if (!outRes.ok) {
+              setMultiOutputRoutes((prev) =>
+                prev.map((r) => (r.deviceId === out.deviceId ? { ...r, enabled: false, error: outRes.error } : r)),
+              );
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Lỗi kết nối lại Output';
+            setMultiOutputRoutes((prev) =>
+              prev.map((r) => (r.deviceId === out.deviceId ? { ...r, enabled: false, error: msg } : r)),
+            );
+          }
         }
 
         const tel = audioEngine.getAudioTelemetry();
@@ -2631,13 +2653,18 @@ export default function App() {
         pushPacketLog(
           'RX',
           'LATENCY',
-          `Restart DSP ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp) · IN:${res.activeInputs.length} OUT:${res.activeOutputs.length}`,
+          `Restart DSP ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp) · IN:${res.activeInputs.length - failedInputs.length}/${res.activeInputs.length} OUT:${res.activeOutputs.length}`,
         );
         showToast(
-          customNote
-            ? `${customNote} → ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp)`
-            : `Đã áp dụng giảm trễ: ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp)`,
+          failedInputs.length > 0
+            ? `Đã áp dụng ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (${failedInputs.length} ngõ vào cần nối lại)`
+            : customNote
+              ? `${customNote} → ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp)`
+              : `Đã áp dụng giảm trễ: ${Math.round(ctx.sampleRate / 1000)}kHz · ${tel.baseLatencyMs}ms (~${tel.bufferFrames} smp)`,
         );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể khởi động lại DSP';
+        showToast(`Lỗi áp dụng độ trễ: ${msg}`);
       } finally {
         lastAudioConnectAtRef.current = Date.now();
         audioConnectLockRef.current = false;
@@ -2807,6 +2834,7 @@ export default function App() {
 
   const handleToggleMultiInput = useCallback(
     async (deviceId: string, label: string, chId: number, enabled: boolean) => {
+      if (!deviceId) return;
       if (!enabled) {
         audioEngine.stopInputDeviceByDeviceId(deviceId);
         setMultiInputRoutes((prev) => upsertMultiInputRoute(prev, deviceId, { label, chId, enabled: false }));
@@ -2815,7 +2843,10 @@ export default function App() {
         pushPacketLog('TX', 'MULTI-IN', `Ngắt Input ${label}`);
         return;
       }
-      setMultiInputRoutes((prev) => upsertMultiInputRoute(prev, deviceId, { label, chId, enabled: true }));
+      if (audioConnectLockRef.current) {
+        showToast('Đang kết nối soundcard khác, vui lòng chờ...');
+        return;
+      }
       const res = await routeDeviceStreamToChannel(deviceId, label, chId);
       if (!res.ok) {
         setMultiInputRoutes((prev) => upsertMultiInputRoute(prev, deviceId, { label, chId, enabled: false }));
@@ -2832,20 +2863,37 @@ export default function App() {
         );
       }
     },
-    [pushPacketLog, routeDeviceStreamToChannel, winSplitMode],
+    [pushPacketLog, routeDeviceStreamToChannel, showToast, winSplitMode],
   );
 
   const handleChangeMultiInputChannel = useCallback(
     async (deviceId: string, label: string, chId: number) => {
+      if (!deviceId) return;
       const existing = multiInputRoutes.find((r) => r.deviceId === deviceId);
       const isEnabled = Boolean(existing?.enabled);
-      setMultiInputRoutes((prev) => upsertMultiInputRoute(prev, deviceId, { label, chId, enabled: isEnabled }));
-      if (isEnabled) {
-        audioEngine.stopInputDeviceByDeviceId(deviceId);
-        await routeDeviceStreamToChannel(deviceId, label, chId);
+      if (!isEnabled) {
+        setMultiInputRoutes((prev) => upsertMultiInputRoute(prev, deviceId, { label, chId, enabled: false }));
+        return;
       }
+      if (audioConnectLockRef.current) {
+        showToast('Đang xử lý kết nối soundcard, vui lòng chờ...');
+        return;
+      }
+      audioEngine.stopInputDeviceByDeviceId(deviceId);
+      await new Promise((r) => setTimeout(r, 120));
+      const res = await routeDeviceStreamToChannel(deviceId, label, chId);
+      setMultiInputRoutes((prev) =>
+        upsertMultiInputRoute(prev, deviceId, {
+          label,
+          chId,
+          enabled: res.ok,
+          channelCount: res.ok ? res.channelCount : existing?.channelCount,
+          sampleRate: res.ok ? res.sampleRate : existing?.sampleRate,
+          splitMode: winSplitMode,
+        }),
+      );
     },
-    [multiInputRoutes, routeDeviceStreamToChannel],
+    [multiInputRoutes, routeDeviceStreamToChannel, showToast, winSplitMode],
   );
 
   // Silent initial audio device scan on startup (populates device list if permission already granted)
@@ -2856,6 +2904,7 @@ export default function App() {
 
   const handleToggleMultiOutput = useCallback(
     async (deviceId: string, label: string, bus: OutputBusTarget, enabled: boolean) => {
+      if (!deviceId) return;
       if (!enabled) {
         audioEngine.stopOutputSink(deviceId);
         setMultiOutputRoutes((prev) =>
@@ -2865,34 +2914,7 @@ export default function App() {
         pushPacketLog('TX', 'MULTI-OUT', `Ngắt Output ${label}`);
         return;
       }
-      ensureAudio();
-      const res = await audioEngine.startOutputSink(deviceId, bus);
-      setMultiOutputRoutes((prev) =>
-        upsertMultiOutputRoute(prev, deviceId, {
-          label,
-          bus,
-          enabled: res.ok,
-          sinkSupported: res.sinkSupported,
-          error: res.error,
-        }),
-      );
-      setAudioTelemetry(audioEngine.getAudioTelemetry());
-      pushPacketLog('TX', 'MULTI-OUT', `Routed ${bus} -> ${label}${res.error ? ` (${res.error})` : ''}`);
-      if (!res.sinkSupported && deviceId !== 'default') {
-        showToast(res.error || `Trình duyệt chưa cho phép setSinkId tới "${label}" — phát qua loa mặc định`);
-      } else {
-        showToast(`Đã xuất ${bus} ra ${label}`);
-      }
-    },
-    [ensureAudio, pushPacketLog, showToast],
-  );
-
-  const handleChangeMultiOutputBus = useCallback(
-    async (deviceId: string, label: string, bus: OutputBusTarget) => {
-      const existing = multiOutputRoutes.find((r) => r.deviceId === deviceId);
-      const isEnabled = Boolean(existing?.enabled);
-      setMultiOutputRoutes((prev) => upsertMultiOutputRoute(prev, deviceId, { label, bus, enabled: isEnabled }));
-      if (isEnabled) {
+      try {
         ensureAudio();
         const res = await audioEngine.startOutputSink(deviceId, bus);
         setMultiOutputRoutes((prev) =>
@@ -2905,10 +2927,62 @@ export default function App() {
           }),
         );
         setAudioTelemetry(audioEngine.getAudioTelemetry());
-        pushPacketLog('TX', 'MULTI-OUT', `Chuyển Output ${label} -> ${bus}`);
+        pushPacketLog('TX', 'MULTI-OUT', `Routed ${bus} -> ${label}${res.error ? ` (${res.error})` : ''}`);
+        if (!res.sinkSupported && deviceId !== 'default') {
+          showToast(res.error || `Trình duyệt chưa cho phép setSinkId tới "${label}" — phát qua loa mặc định`);
+        } else if (res.ok) {
+          showToast(`Đã xuất ${bus} ra ${label}`);
+        } else {
+          showToast(res.error || `Không thể mở ngõ ra ${label}`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Lỗi kết nối Output';
+        setMultiOutputRoutes((prev) =>
+          upsertMultiOutputRoute(prev, deviceId, { label, bus, enabled: false, error: msg }),
+        );
+        showToast(`Lỗi xuất ${label}: ${msg}`);
       }
     },
-    [ensureAudio, multiOutputRoutes, pushPacketLog],
+    [ensureAudio, pushPacketLog, showToast],
+  );
+
+  const handleChangeMultiOutputBus = useCallback(
+    async (deviceId: string, label: string, bus: OutputBusTarget) => {
+      if (!deviceId) return;
+      const existing = multiOutputRoutes.find((r) => r.deviceId === deviceId);
+      const isEnabled = Boolean(existing?.enabled);
+      if (!isEnabled) {
+        setMultiOutputRoutes((prev) => upsertMultiOutputRoute(prev, deviceId, { label, bus, enabled: false }));
+        return;
+      }
+      try {
+        ensureAudio();
+        const res = await audioEngine.startOutputSink(deviceId, bus);
+        setMultiOutputRoutes((prev) =>
+          upsertMultiOutputRoute(prev, deviceId, {
+            label,
+            bus,
+            enabled: res.ok,
+            sinkSupported: res.sinkSupported,
+            error: res.error,
+          }),
+        );
+        setAudioTelemetry(audioEngine.getAudioTelemetry());
+        pushPacketLog('TX', 'MULTI-OUT', `Chuyển Output ${label} -> ${bus}${res.error ? ` (${res.error})` : ''}`);
+        if (!res.sinkSupported && deviceId !== 'default') {
+          showToast(res.error || `Trình duyệt chưa hỗ trợ chuyển cổng ${label}`);
+        } else if (res.ok) {
+          showToast(`Đã chuyển ${label} sang ${bus}`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Lỗi đổi bus Output';
+        setMultiOutputRoutes((prev) =>
+          upsertMultiOutputRoute(prev, deviceId, { label, bus, enabled: false, error: msg }),
+        );
+        showToast(`Lỗi đổi bus ${label}: ${msg}`);
+      }
+    },
+    [ensureAudio, multiOutputRoutes, pushPacketLog, showToast],
   );
 
   const handleAutoConnectSoundcardPair = useCallback(async () => {
@@ -2922,7 +2996,7 @@ export default function App() {
     try {
       let inputs = audioDevices;
       let outputs = outputDevices;
-      if ((inputs.length === 0 || outputs.length === 0) && navigator.mediaDevices?.getUserMedia) {
+      if (inputs.length === 0 && navigator.mediaDevices?.getUserMedia) {
         try {
           probeStream = await withMediaTimeout(
             navigator.mediaDevices.getUserMedia({
@@ -2934,6 +3008,8 @@ export default function App() {
         } catch {
           probeStream = null;
         }
+      }
+      if (inputs.length === 0 || outputs.length === 0) {
         const scanned = await scanAudioDevices({ silent: true });
         if (scanned) inputs = scanned;
         if (navigator.mediaDevices?.enumerateDevices) {
@@ -4190,6 +4266,20 @@ export default function App() {
                 lcdContrast,
                 lcdCustomBg,
               },
+              usbAudioPrefs: {
+                preferredDeviceId: selectedAudioDeviceId,
+                preferredDeviceLabel: usbActiveLabel || undefined,
+                autoHotplug,
+                winProfile: winAudioProfile,
+                bufferSamples: audioBufferSamples,
+                splitMode: winSplitMode,
+                muteDefaultMasterOnExternalOut: muteDefaultOut,
+                lanIp: hwState.lanIp,
+                lanPort: hwState.lanPort,
+                wifiSsid: hwState.wifiSsid,
+                wifiHost: hwState.wifiHost,
+                wifiAutoReconnect: hwState.wifiAutoReconnect,
+              },
             };
             triggerTextDownload(
               `HTNproX_X32_Show_${new Date().toISOString().slice(0, 10)}.json`,
@@ -4264,6 +4354,36 @@ export default function App() {
                   }
                   restoredSections.push('Màu giao diện');
                 }
+                if (p.usbAudioPrefs && typeof p.usbAudioPrefs === 'object') {
+                  const u = p.usbAudioPrefs;
+                  const validProfiles: WinAudioProfile[] = ['ULTRA_LOW_LATENCY', 'LOW_LATENCY', 'WASAPI_48K', 'WASAPI_44K'];
+                  const validBuffers: AudioBufferSize[] = [0, 64, 128, 256, 512, 1024];
+                  const validSplits: WinSoundcardMode[] = ['STEREO_SPLIT', 'MULTI_CH', 'MONO'];
+                  const nextProfile = u.winProfile && validProfiles.includes(u.winProfile) ? u.winProfile : winAudioProfile;
+                  const nextBuf = typeof u.bufferSamples === 'number' && validBuffers.includes(u.bufferSamples)
+                    ? u.bufferSamples
+                    : audioBufferSamples;
+                  if (u.winProfile && validProfiles.includes(u.winProfile)) setWinAudioProfile(nextProfile);
+                  if (typeof u.bufferSamples === 'number' && validBuffers.includes(u.bufferSamples)) setAudioBufferSamples(nextBuf);
+                  audioEngine.setWinAudioProfile(nextProfile, nextBuf);
+                  if (u.splitMode && validSplits.includes(u.splitMode)) setWinSplitMode(u.splitMode);
+                  if (typeof u.autoHotplug === 'boolean') setAutoHotplug(u.autoHotplug);
+                  if (typeof u.muteDefaultMasterOnExternalOut === 'boolean') {
+                    setMuteDefaultOut(u.muteDefaultMasterOnExternalOut);
+                    audioEngine.setMuteDefaultDestination(u.muteDefaultMasterOnExternalOut);
+                  }
+                  const hwPatch: Partial<HwConnectionState> = {};
+                  if (typeof u.lanIp === 'string' && u.lanIp.trim()) hwPatch.lanIp = u.lanIp.trim();
+                  if (typeof u.lanPort === 'number' && u.lanPort >= 1 && u.lanPort <= 65535) hwPatch.lanPort = Math.round(u.lanPort);
+                  if (typeof u.wifiSsid === 'string') hwPatch.wifiSsid = u.wifiSsid;
+                  if (typeof u.wifiHost === 'string') hwPatch.wifiHost = u.wifiHost;
+                  if (typeof u.wifiAutoReconnect === 'boolean') hwPatch.wifiAutoReconnect = u.wifiAutoReconnect;
+                  if (Object.keys(hwPatch).length > 0) {
+                    setHwState((prev) => ({ ...prev, ...hwPatch }));
+                  }
+                  setAudioTelemetry(audioEngine.getAudioTelemetry());
+                  restoredSections.push('Soundcard');
+                }
                 showToast(
                   restoredSections.length > 0
                     ? `Đã nạp Show: ${file.name} (${restoredSections.join(' · ')})`
@@ -4297,7 +4417,9 @@ export default function App() {
             showToast(`Input ${target?.code || `CH${chId}`}: ${src}`);
           }}
           onAssignDeviceToChannel={(chId, deviceId) => {
+            if (!deviceId) return;
             const dev = audioDevices.find((d) => d.deviceId === deviceId);
+            setSelectedAudioDeviceId(deviceId);
             setSelectedChId(chId);
             void routeDeviceStreamToChannel(deviceId, dev?.shortLabel || 'USB Audio', chId);
           }}
@@ -4757,8 +4879,24 @@ export default function App() {
           onRefreshAudioTelemetry={() => setAudioTelemetry(audioEngine.getAudioTelemetry())}
           onChangeWinSplitMode={(mode) => {
             setWinSplitMode(mode);
-            if (usbAudioActive && selectedAudioDeviceId) {
-              void routeDeviceStreamToChannel(selectedAudioDeviceId, usbActiveLabel || 'USB Audio', selectedChId, mode);
+            if (usbAudioActive && selectedAudioDeviceId && audioEngine.splitInputRoutes.has(selectedAudioDeviceId)) {
+              if (audioConnectLockRef.current) {
+                showToast('Đang xử lý kết nối soundcard, vui lòng chờ...');
+                return;
+              }
+              const activeRoute = audioEngine.splitInputRoutes.get(selectedAudioDeviceId);
+              const devLabel = activeRoute?.label || usbActiveLabel || 'USB Audio';
+              const devCh = activeRoute?.routedChannels[0] ?? selectedChId;
+              audioEngine.stopInputDeviceByDeviceId(selectedAudioDeviceId);
+              void new Promise((r) => setTimeout(r, 120)).then(() =>
+                routeDeviceStreamToChannel(
+                  selectedAudioDeviceId,
+                  devLabel,
+                  devCh,
+                  mode,
+                  { profile: audioEngine.preferredProfile, bufferSamples: audioEngine.preferredBufferSamples },
+                ),
+              );
             }
           }}
           onToggleAutoHotplug={() => {
@@ -5090,6 +5228,7 @@ export default function App() {
         audioBufferSamples={audioBufferSamples}
         winSplitMode={winSplitMode}
         autoHotplug={autoHotplug}
+        audioBusy={audioBusy}
         audioTelemetry={audioTelemetry}
         onChangeWinAudioProfile={handleChangeWinAudioProfile}
         onChangeAudioBufferSamples={handleChangeAudioBufferSamples}
@@ -5097,8 +5236,24 @@ export default function App() {
         onQuickLowLatency={handleQuickLowLatency}
         onChangeWinSplitMode={(mode) => {
           setWinSplitMode(mode);
-          if (usbAudioActive && selectedAudioDeviceId) {
-            void routeDeviceStreamToChannel(selectedAudioDeviceId, usbActiveLabel || 'USB Audio', selectedChId, mode);
+          if (usbAudioActive && selectedAudioDeviceId && audioEngine.splitInputRoutes.has(selectedAudioDeviceId)) {
+            if (audioConnectLockRef.current) {
+              showToast('Đang xử lý kết nối soundcard, vui lòng chờ...');
+              return;
+            }
+            const activeRoute = audioEngine.splitInputRoutes.get(selectedAudioDeviceId);
+            const devLabel = activeRoute?.label || usbActiveLabel || 'USB Audio';
+            const devCh = activeRoute?.routedChannels[0] ?? selectedChId;
+            audioEngine.stopInputDeviceByDeviceId(selectedAudioDeviceId);
+            void new Promise((r) => setTimeout(r, 120)).then(() =>
+              routeDeviceStreamToChannel(
+                selectedAudioDeviceId,
+                devLabel,
+                devCh,
+                mode,
+                { profile: audioEngine.preferredProfile, bufferSamples: audioEngine.preferredBufferSamples },
+              ),
+            );
           }
         }}
         onToggleAutoHotplug={() => setAutoHotplug((v) => !v)}

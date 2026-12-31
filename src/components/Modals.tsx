@@ -30,6 +30,7 @@ interface ConsoleModalsProps {
   audioBufferSamples?: AudioBufferSize;
   winSplitMode: WinSoundcardMode;
   autoHotplug: boolean;
+  audioBusy?: boolean;
   audioTelemetry: AudioTelemetrySnapshot;
   onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
   onChangeAudioBufferSamples?: (bufferSamples: AudioBufferSize) => void;
@@ -65,6 +66,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
   audioBufferSamples = 0,
   winSplitMode,
   autoHotplug,
+  audioBusy = false,
   audioTelemetry,
   onChangeWinAudioProfile,
   onChangeAudioBufferSamples,
@@ -89,9 +91,14 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
   onOpenModal,
 }) => {
   const [hwTab, setHwTab] = useState<'usb' | 'lan' | 'wifi' | 'mon'>('usb');
+  const [lanPortDraft, setLanPortDraft] = useState<string>(String(hwState.lanPort));
   const [serialInput, setSerialInput] = useState(licenseState.serial || generateSerialFromDevice());
   const [codeInput, setCodeInput] = useState(licenseState.activationCode || '');
   const [licMsg, setLicMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLanPortDraft(String(hwState.lanPort));
+  }, [hwState.lanPort]);
   const [desktopInfo, setDesktopInfo] = useState<{
     platform: string;
     arch: string;
@@ -244,14 +251,16 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                 </div>
                 <button
                   type="button"
+                  disabled={audioBusy}
                   onClick={onScanUsbDevices}
-                  className="hw-btn px-3 py-1 rounded text-xs font-extrabold active-green"
+                  className={`hw-btn px-3 py-1 rounded text-xs font-extrabold active-green ${audioBusy ? 'opacity-60 cursor-wait' : ''}`}
                 >
                   🔍 Quét Soundcard
                 </button>
               </div>
               <select
                 aria-label="Audio Device List"
+                disabled={audioBusy}
                 value={selectedAudioDeviceId}
                 onChange={(e) => onSelectAudioDevice(e.target.value)}
                 className="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs font-mono-tech text-sky-300"
@@ -268,6 +277,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                   <span className="text-[11px] text-slate-400">Audio Driver Profile:</span>
                   <select
                     aria-label="Modal Windows Audio Profile"
+                    disabled={audioBusy}
                     value={winAudioProfile}
                     onChange={(e) => onChangeWinAudioProfile(e.target.value as WinAudioProfile)}
                     className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono-tech text-emerald-300"
@@ -282,6 +292,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                   <span className="text-[11px] text-slate-400">Bộ đệm Buffer:</span>
                   <select
                     aria-label="Modal Audio Buffer Size"
+                    disabled={audioBusy}
                     value={audioBufferSamples}
                     onChange={(e) =>
                       onChangeAudioBufferSamples?.(Number(e.target.value) as AudioBufferSize)
@@ -299,6 +310,7 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                   <span className="text-[11px] text-slate-400">Phân kênh USB Soundcard (Split):</span>
                   <select
                     aria-label="Modal USB Split Mode"
+                    disabled={audioBusy}
                     value={winSplitMode}
                     onChange={(e) => onChangeWinSplitMode(e.target.value as WinSoundcardMode)}
                     className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono-tech text-amber-300"
@@ -318,8 +330,9 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                   {onQuickLowLatency && (
                     <button
                       type="button"
+                      disabled={audioBusy}
                       onClick={onQuickLowLatency}
-                      className="hw-btn px-2.5 py-1 rounded text-[11px] font-extrabold active-green"
+                      className={`hw-btn px-2.5 py-1 rounded text-[11px] font-extrabold active-green ${audioBusy ? 'opacity-60 cursor-wait' : ''}`}
                     >
                       ⚡ Giảm trễ ngay
                     </button>
@@ -327,8 +340,9 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                   {audioTelemetry.pendingRestart && onApplyAudioLatencyNow && (
                     <button
                       type="button"
+                      disabled={audioBusy}
                       onClick={onApplyAudioLatencyNow}
-                      className="hw-btn px-2.5 py-1 rounded text-[11px] font-extrabold border border-amber-400 text-amber-200"
+                      className={`hw-btn px-2.5 py-1 rounded text-[11px] font-extrabold border border-amber-400 text-amber-200 ${audioBusy ? 'opacity-60 cursor-wait' : ''}`}
                     >
                       ↻ Áp dụng ngay
                     </button>
@@ -379,8 +393,26 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                   <span className="text-slate-400">Cổng OSC UDP:</span>
                   <input
                     type="number"
-                    value={hwState.lanPort}
-                    onChange={(e) => onUpdateHwState({ lanPort: Number(e.target.value) || 10023 })}
+                    min={1}
+                    max={65535}
+                    value={lanPortDraft}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setLanPortDraft(raw);
+                      const parsed = Number(raw);
+                      if (Number.isInteger(parsed) && parsed >= 1024 && parsed <= 65535) {
+                        onUpdateHwState({ lanPort: parsed });
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = Math.round(Number(lanPortDraft));
+                      const clamped = Number.isFinite(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : 10023;
+                      setLanPortDraft(String(clamped));
+                      onUpdateHwState({ lanPort: clamped });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                    }}
                     className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono-tech text-white"
                   />
                 </label>

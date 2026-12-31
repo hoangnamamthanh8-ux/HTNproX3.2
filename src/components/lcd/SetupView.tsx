@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../../audio/audioEngine';
 import { MIDI_CONTROLLER_PRESETS, MidiPresetId } from '../../utils/consoleUpgrades';
 import {
@@ -10,9 +10,7 @@ import {
 } from '../../utils/hardwareProfiles';
 import {
   APP_LOGO_URL,
-  CHANNEL_INPUT_SOURCES,
   OUTPUT_BUS_TARGETS,
-  STRIP_ICON_META,
 } from '../../data/consolePresets';
 import {
   AudioBufferSize,
@@ -33,7 +31,6 @@ import {
   WinAudioProfile,
   WinSoundcardMode,
 } from '../../types/mixer';
-import { StripIconSvg } from '../StripIcons';
 
 interface SetupViewProps {
   initialSubTab?: SetupSubTab;
@@ -123,23 +120,12 @@ interface SetupViewProps {
   onApplyStripPreset: (presetId: ChannelStripPresetId) => void;
 }
 
-const PRESET_SWATCHES: { color: ScribbleColor; hex: string; label: string }[] = [
-  { color: 'blue', hex: '#2563eb', label: 'Xanh dương' },
-  { color: 'cyan', hex: '#06b6d4', label: 'Cyan' },
-  { color: 'amber', hex: '#f59e0b', label: 'Vàng hổ phách' },
-  { color: 'purple', hex: '#8b5cf6', label: 'Tím' },
-  { color: 'green', hex: '#22c55e', label: 'Xanh lá' },
-  { color: 'red', hex: '#ef4444', label: 'Đỏ' },
-];
-
-const EXTRA_HEX_SWATCHES = ['#ec4899', '#f97316', '#84cc16', '#14b8a6'];
-
 export const SetupView: React.FC<SetupViewProps> = ({
   initialSubTab = 'connect',
   subTabSignal = 0,
   channels,
   channel: ch,
-  licenseActivated,
+  licenseActivated: _licenseActivated,
   hwState,
   audioDevices,
   outputDevices,
@@ -180,7 +166,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onScanUsbDevices,
   onUnlockAndScanDevices,
   onSelectAudioDeviceId,
-  onConnectSoundcardInput,
+  onConnectSoundcardInput: _onConnectSoundcardInput,
   onAutoConnectSoundcardPair,
   onDisconnectAllSoundcards,
   onScanMidi,
@@ -192,26 +178,26 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onRoutePreferredKind,
   onToggleLan,
   onToggleWifi,
-  onOpenHwModal,
+  onOpenHwModal: _onOpenHwModal,
   onClearPacketLogs,
-  onSelectChannel,
-  onSetChannelInputSource,
-  onAssignDeviceToChannel,
-  onUploadFileToChannel,
-  onRenameChannel,
-  onSetPresetColor,
-  onSetCustomColor,
-  onSetIcon,
+  onSelectChannel: _onSelectChannel,
+  onSetChannelInputSource: _onSetChannelInputSource,
+  onAssignDeviceToChannel: _onAssignDeviceToChannel,
+  onUploadFileToChannel: _onUploadFileToChannel,
+  onRenameChannel: _onRenameChannel,
+  onSetPresetColor: _onSetPresetColor,
+  onSetCustomColor: _onSetCustomColor,
+  onSetIcon: _onSetIcon,
   onExportShow,
   onImportShowFile,
-  onCopyChannel,
-  onPasteChannel,
-  hasCopiedChannel,
+  onCopyChannel: _onCopyChannel,
+  onPasteChannel: _onPasteChannel,
+  hasCopiedChannel: _hasCopiedChannel,
   recallScope,
   currentSceneSlot,
   savedSceneSlots = [],
   sceneNames = {},
-  onToggleRecallSafe,
+  onToggleRecallSafe: _onToggleRecallSafe,
   onToggleRecallScope,
   onLoadScene,
   onSaveScene,
@@ -219,49 +205,46 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onDeleteScene,
   onDuplicateScene,
   onResetConsole,
-  onApplyStripPreset,
+  onApplyStripPreset: _onApplyStripPreset,
 }) => {
-  const [subTab, setSubTab] = useState<SetupSubTab>(initialSubTab);
-  const [bankPage, setBankPage] = useState<'1-16' | '17-32'>(ch.id >= 17 && ch.id <= 32 ? '17-32' : '1-16');
+  const [subTab, setSubTab] = useState<'connect' | 'scenes'>(
+    initialSubTab === 'scenes' ? 'scenes' : 'connect',
+  );
   const [confirmReset, setConfirmReset] = useState(false);
-  const [quickInChId, setQuickInChId] = useState<number>(ch.id <= 32 ? ch.id : 1);
-  const [selectedOutDeviceId, setSelectedOutDeviceId] = useState<string>('');
-  const [quickOutBus, setQuickOutBus] = useState<OutputBusTarget>('MAIN_LR');
   const [micPermission, setMicPermission] = useState<'granted' | 'prompt' | 'denied' | 'unknown'>('unknown');
   const [liveInSignalMap, setLiveInSignalMap] = useState<Record<number, number>>({});
   const [showMidiList, setShowMidiList] = useState(false);
   const [selectedOscProfile, setSelectedOscProfile] = useState<'x32_m32' | 'xr12_mr12' | 'xr18_mr18'>(() =>
     inferMixerProfileFromPort(hwState.lanPort),
   );
-  const [openDrawer, setOpenDrawer] = useState<'none' | 'network' | 'diag' | 'log'>('none');
+  const [lanPortDraft, setLanPortDraft] = useState<string>(String(hwState.lanPort));
+  const [openDrawer, setOpenDrawer] = useState<'none' | 'network' | 'log'>('none');
+  const confirmResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    setSubTab(initialSubTab);
+    setLanPortDraft(String(hwState.lanPort));
+    setSelectedOscProfile((prev) => {
+      const inferred = inferMixerProfileFromPort(hwState.lanPort);
+      if (inferred === 'x32_m32') return 'x32_m32';
+      return prev === 'xr18_mr18' ? 'xr18_mr18' : inferred;
+    });
+  }, [hwState.lanPort]);
+
+  useEffect(() => {
+    return () => {
+      if (confirmResetTimerRef.current) clearTimeout(confirmResetTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    setSubTab(initialSubTab === 'scenes' ? 'scenes' : 'connect');
   }, [initialSubTab, subTabSignal]);
-
-  useEffect(() => {
-    if (ch.id >= 1 && ch.id <= 32) {
-      setQuickInChId(ch.id);
-    }
-  }, [ch.id]);
 
   useEffect(() => {
     if (!selectedAudioDeviceId && audioDevices[0]?.deviceId) {
       onSelectAudioDeviceId(audioDevices[0].deviceId);
     }
   }, [audioDevices, selectedAudioDeviceId, onSelectAudioDeviceId]);
-
-  useEffect(() => {
-    if (!selectedOutDeviceId && outputDevices[0]?.deviceId) {
-      setSelectedOutDeviceId(outputDevices[0].deviceId);
-    } else if (
-      selectedOutDeviceId &&
-      outputDevices.length > 0 &&
-      !outputDevices.some((d) => d.deviceId === selectedOutDeviceId)
-    ) {
-      setSelectedOutDeviceId(outputDevices[0].deviceId);
-    }
-  }, [outputDevices, selectedOutDeviceId]);
 
   // Check real microphone permission state
   useEffect(() => {
@@ -306,44 +289,31 @@ export const SetupView: React.FC<SetupViewProps> = ({
   }, [subTab, activeInputKey]);
 
   const inputChannels = channels.filter((c) => c.kind === 'input');
-  const visibleChannels = inputChannels.filter((c) =>
-    bankPage === '1-16' ? c.id >= 1 && c.id <= 16 : c.id >= 17 && c.id <= 32,
-  );
 
   const effectiveOutDevices: ScannedOutputDevice[] = outputDevices;
 
   const activeInCount = activeInputRoutes.length;
-  const activeOutCount = multiOutputRoutes.filter((r) => r.enabled).length;
+  const activeOutputRoutes = multiOutputRoutes.filter((r) => r.enabled);
+  const activeOutCount = activeOutputRoutes.length;
   const anyAudioActive = usbAudioActive || activeInCount > 0 || activeOutCount > 0;
+  const primaryInChId = activeInputRoutes[0]?.chId ?? (ch.id >= 1 && ch.id <= 32 ? ch.id : 1);
+  const hasMainOut = activeOutputRoutes.some((r) => r.bus === 'MAIN_LR');
+  const hasIemOrMtxOut = activeOutputRoutes.some((r) => r.bus === 'IEM1' || r.bus === 'MTX1');
+  const hasMonOut = activeOutputRoutes.some((r) => r.bus.startsWith('MON'));
 
   const effectiveInDev =
     audioDevices.find((d) => d.deviceId === selectedAudioDeviceId) || audioDevices[0] || null;
-  const effectiveInRoute = effectiveInDev
-    ? multiInputRoutes.find((r) => r.deviceId === effectiveInDev.deviceId)
-    : undefined;
-  const isQuickInConnected = Boolean(effectiveInRoute?.enabled);
-
-  const effectiveOutDev =
-    outputDevices.find((d) => d.deviceId === selectedOutDeviceId) || outputDevices[0] || null;
-  const effectiveOutRoute = effectiveOutDev
-    ? multiOutputRoutes.find((r) => r.deviceId === effectiveOutDev.deviceId)
-    : undefined;
-  const isQuickOutConnected = Boolean(effectiveOutRoute?.enabled);
+  const effectiveOutDev = outputDevices[0] || null;
 
   const isMacHost =
     typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || '');
-  const hasDesktopBridge = typeof window !== 'undefined' && Boolean(window.htnproxDesktop?.isDesktop);
-  const mediaApiSupported =
-    typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.enumerateDevices);
 
   const lanStatus = hwState.lanStatus ?? (hwState.lanConnected ? 'connected' : 'disconnected');
   const wifiStatus = hwState.wifiStatus ?? (hwState.wifiConnected ? 'connected' : 'disconnected');
   const netAnyConnected =
     lanStatus === 'connected' || wifiStatus === 'connected' || hwState.midiInputs.length > 0;
-  const diagHasWarning =
-    !mediaApiSupported || micPermission === 'denied' || audioTelemetry.state === 'suspended';
 
-  const toggleDrawer = (id: 'network' | 'diag' | 'log') => {
+  const toggleDrawer = (id: 'network' | 'log') => {
     setOpenDrawer((cur) => (cur === id ? 'none' : id));
   };
 
@@ -370,7 +340,6 @@ export const SetupView: React.FC<SetupViewProps> = ({
             {(
               [
                 ['connect', '🔌 Kết nối'],
-                ['channels', '🎛 Kênh 1–32'],
                 ['scenes', '💾 Show & Scenes'],
               ] as const
             ).map(([id, lbl]) => {
@@ -399,29 +368,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
             <span className={`io4d-chip px-2 py-0.5 pointer-events-none ${activeOutCount > 0 ? 'is-blue' : ''}`}>
               OUT {activeOutCount}
             </span>
-            {(() => {
-              const health = getLatencyHealth(audioTelemetry.baseLatencyMs);
-              const badgeCls =
-                audioTelemetry.sampleRateMismatch
-                  ? 'border-amber-400/60 bg-amber-950/55 text-amber-200'
-                  : health.tier === 'ultra'
-                    ? 'border-emerald-400/60 bg-emerald-950/50 text-emerald-200'
-                    : health.tier === 'low'
-                      ? 'border-sky-400/45 bg-black/45 text-sky-200'
-                      : health.tier === 'mid'
-                        ? 'border-amber-400/45 bg-black/45 text-amber-200'
-                        : 'border-rose-400/60 bg-rose-950/50 text-rose-200';
-              return (
-                <span
-                  title={`Độ trễ thực: In/Core ${audioTelemetry.ctxBaseLatencyMs ?? audioTelemetry.baseLatencyMs}ms + Out ${audioTelemetry.outputLatencyMs ?? 0}ms${audioTelemetry.bufferFrames ? ` · ~${audioTelemetry.bufferFrames} mẫu` : ''}${audioTelemetry.streamLatencyMs ? ` · Driver USB ${audioTelemetry.streamLatencyMs}ms` : ''}`}
-                  className={`px-2 py-0.5 rounded-md border whitespace-nowrap ${badgeCls}`}
-                >
-                  {(audioTelemetry.sampleRate / 1000).toFixed(1).replace(/\.0$/, '')}kHz ·{' '}
-                  {audioTelemetry.baseLatencyMs}ms
-                  {audioTelemetry.bufferFrames ? ` (~${audioTelemetry.bufferFrames})` : ''}
-                </span>
-              );
-            })()}
+            <span className="px-2 py-0.5 rounded-md border border-sky-400/40 bg-black/45 text-sky-200 whitespace-nowrap">
+              {(audioTelemetry.sampleRate / 1000).toFixed(1).replace(/\.0$/, '')}kHz
+            </span>
           </div>
         </div>
 
@@ -447,20 +396,14 @@ export const SetupView: React.FC<SetupViewProps> = ({
           </button>
           <button
             type="button"
+            disabled={audioBusy}
             onClick={() => {
               onScanUsbDevices();
               onScanMidi();
             }}
-            className="io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.5px] text-sky-200 whitespace-nowrap shrink-0"
+            className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.5px] text-sky-200 whitespace-nowrap shrink-0 ${audioBusy ? 'opacity-60 cursor-wait' : ''}`}
           >
             🔍 Quét
-          </button>
-          <button
-            type="button"
-            onClick={onOpenHwModal}
-            className="io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.5px] text-cyan-200 whitespace-nowrap shrink-0"
-          >
-            I/O Manager
           </button>
           {anyAudioActive && (
             <button
@@ -505,66 +448,66 @@ export const SetupView: React.FC<SetupViewProps> = ({
               <path
                 d="M172 62 C215 62 215 62 252 62"
                 fill="none"
-                stroke={isQuickInConnected || activeInCount > 0 ? '#4ade80' : '#475569'}
+                stroke={activeInCount > 0 ? '#4ade80' : '#475569'}
                 strokeWidth="3.5"
                 strokeLinecap="round"
-                className={isQuickInConnected || activeInCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+                className={activeInCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
               />
               <path
                 d="M332 62 L354 62"
                 fill="none"
-                stroke={isQuickInConnected || activeInCount > 0 ? '#22d3ee' : '#475569'}
+                stroke={activeInCount > 0 ? '#22d3ee' : '#475569'}
                 strokeWidth="3.5"
                 strokeLinecap="round"
-                className={isQuickInConnected || activeInCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+                className={activeInCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
               />
               <path
                 d="M446 62 C472 62 472 28 506 28"
                 fill="none"
-                stroke={quickOutBus === 'MAIN_LR' || activeOutCount > 0 ? '#3b82f6' : '#475569'}
+                stroke={hasMainOut ? '#3b82f6' : '#475569'}
                 strokeWidth="3"
                 strokeLinecap="round"
-                className={isQuickOutConnected || activeOutCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+                className={hasMainOut ? 'io4d-wire-flow' : 'io4d-wire-idle'}
               />
               <path
                 d="M446 62 L506 62"
                 fill="none"
-                stroke={quickOutBus === 'IEM1' || quickOutBus === 'MTX1' || activeOutCount > 1 ? '#22d3ee' : '#475569'}
+                stroke={hasIemOrMtxOut ? '#22d3ee' : '#475569'}
                 strokeWidth="2.5"
                 strokeLinecap="round"
-                className={isQuickOutConnected || activeOutCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+                className={hasIemOrMtxOut ? 'io4d-wire-flow' : 'io4d-wire-idle'}
               />
               <path
                 d="M446 62 C472 62 472 96 506 96"
                 fill="none"
-                stroke={quickOutBus.startsWith('MON') || activeOutCount > 2 ? '#a855f7' : '#475569'}
+                stroke={hasMonOut ? '#a855f7' : '#475569'}
                 strokeWidth="2.5"
                 strokeLinecap="round"
-                className={isQuickOutConnected || activeOutCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+                className={hasMonOut ? 'io4d-wire-flow' : 'io4d-wire-idle'}
               />
               <path
                 d="M588 28 C616 28 616 62 636 62"
                 fill="none"
-                stroke={isQuickOutConnected || activeOutCount > 0 ? '#60a5fa' : '#475569'}
+                stroke={hasMainOut ? '#60a5fa' : '#475569'}
                 strokeWidth="3"
                 strokeLinecap="round"
-                className={isQuickOutConnected || activeOutCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+                className={hasMainOut ? 'io4d-wire-flow' : 'io4d-wire-idle'}
               />
               <path
                 d="M588 62 L636 62"
                 fill="none"
-                stroke={isQuickOutConnected || activeOutCount > 0 ? '#38bdf8' : '#475569'}
+                stroke={hasIemOrMtxOut ? '#38bdf8' : '#475569'}
                 strokeWidth="2.5"
                 strokeLinecap="round"
-                className={isQuickOutConnected || activeOutCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+                className={hasIemOrMtxOut ? 'io4d-wire-flow' : 'io4d-wire-idle'}
               />
               <path
                 d="M588 96 C616 96 616 62 636 62"
                 fill="none"
-                stroke={isQuickOutConnected || activeOutCount > 0 ? '#818cf8' : '#475569'}
+                stroke={hasMonOut ? '#818cf8' : '#475569'}
                 strokeWidth="2.5"
                 strokeLinecap="round"
-                className={isQuickOutConnected || activeOutCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+                className={hasMonOut ? 'io4d-wire-flow' : 'io4d-wire-idle'}
               />
 
               {/* Left Node: USB Soundcard IN */}
@@ -584,7 +527,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
               {/* Channel Pill */}
               <rect x="252" y="42" width="80" height="40" rx="10" fill="#06281a" stroke="#4ade80" strokeWidth="1.6" />
               <text x="292" y="59" textAnchor="middle" fill="#86efac" fontSize="10.5" fontWeight="800">
-                CH{String(quickInChId).padStart(2, '0')}
+                CH{String(primaryInChId).padStart(2, '0')}
               </text>
               <text x="292" y="73" textAnchor="middle" fill="#bbf7d0" fontSize="7.5" fontWeight="700">
                 {winSplitMode === 'STEREO_SPLIT' ? 'L/R → 2CH' : winSplitMode === 'MULTI_CH' ? 'USB 1–8' : 'MONO'}
@@ -599,13 +542,13 @@ export const SetupView: React.FC<SetupViewProps> = ({
               </text>
 
               {/* Output Bus Pills */}
-              <rect x="506" y="14" width="82" height="28" rx="8" fill="#0d2a5c" stroke={quickOutBus === 'MAIN_LR' ? '#60a5fa' : '#334155'} strokeWidth="1.5" />
+              <rect x="506" y="14" width="82" height="28" rx="8" fill="#0d2a5c" stroke={hasMainOut ? '#60a5fa' : '#334155'} strokeWidth="1.5" />
               <text x="547" y="32" textAnchor="middle" fill="#dbeafe" fontSize="9.5" fontWeight="800">MAIN L/R</text>
 
-              <rect x="506" y="48" width="82" height="28" rx="8" fill="#082f49" stroke={quickOutBus === 'IEM1' || quickOutBus === 'MTX1' ? '#22d3ee' : '#334155'} strokeWidth="1.5" />
+              <rect x="506" y="48" width="82" height="28" rx="8" fill="#082f49" stroke={hasIemOrMtxOut ? '#22d3ee' : '#334155'} strokeWidth="1.5" />
               <text x="547" y="66" textAnchor="middle" fill="#cffafe" fontSize="9.5" fontWeight="800">IEM / MTX</text>
 
-              <rect x="506" y="82" width="82" height="28" rx="8" fill="#1e1b4b" stroke={quickOutBus.startsWith('MON') ? '#a855f7' : '#334155'} strokeWidth="1.5" />
+              <rect x="506" y="82" width="82" height="28" rx="8" fill="#1e1b4b" stroke={hasMonOut ? '#a855f7' : '#334155'} strokeWidth="1.5" />
               <text x="547" y="100" textAnchor="middle" fill="#e9d5ff" fontSize="9.5" fontWeight="800">MON</text>
 
               {/* Right Node: USB Soundcard OUT */}
@@ -627,7 +570,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
           {/* 2-Column 4D IN & OUT Cards */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 shrink-0">
             {/* LEFT: 4D INPUT CARD */}
-            <div className={`io4d-card io4d-card-in p-2.5 flex flex-col gap-2 ${isQuickInConnected || activeInCount > 0 ? 'is-live' : ''}`}>
+            <div className={`io4d-card io4d-card-in p-2.5 flex flex-col gap-2 ${activeInCount > 0 ? 'is-live' : ''}`}>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <span
@@ -635,93 +578,21 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     style={{ boxShadow: activeInCount > 0 ? '0 0 10px #22c55e' : '0 0 8px #facc15' }}
                   />
                   <span className="text-[8.5px] font-extrabold text-emerald-200 uppercase tracking-wide">
-                    Ngõ vào nhanh · IN ({audioDevices.length})
+                    Ngõ vào · IN ({activeInCount}/{audioDevices.length})
                   </span>
                 </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onScanUsbDevices()}
-                    className="io4d-chip text-[6.8px]"
-                  >
-                    Quét lại
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onRoutePreferredKind('USB18')}
-                    className="io4d-chip is-yellow text-[6.8px]"
-                  >
-                    USB 1–8
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  disabled={audioBusy}
+                  onClick={() => onRoutePreferredKind('USB18')}
+                  className={`io4d-chip is-yellow text-[6.8px] ${audioBusy ? 'opacity-55 cursor-wait' : ''}`}
+                >
+                  USB 1–8
+                </button>
               </div>
-
-              <select
-                aria-label="Chọn Soundcard Input"
-                value={effectiveInDev?.deviceId || ''}
-                onChange={(e) => onSelectAudioDeviceId(e.target.value)}
-                className="io4d-sel w-full text-[8px] font-mono-tech"
-              >
-                {audioDevices.length === 0 ? (
-                  <option value="">-- Chưa có Soundcard IN --</option>
-                ) : (
-                  audioDevices.map((d) => (
-                    <option key={d.deviceId} value={d.deviceId}>
-                      {d.shortLabel} ({d.driverKind})
-                    </option>
-                  ))
-                )}
-              </select>
-
-              {/* Interactive CH01..CH12 Chip Grid */}
-              <div className="grid grid-cols-6 gap-1">
-                {inputChannels.slice(0, 12).map((c) => {
-                  const active = quickInChId === c.id;
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => setQuickInChId(c.id)}
-                      className={`io4d-chip text-[6.8px] font-mono-tech ${active ? 'is-green' : ''}`}
-                    >
-                      {c.code}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                disabled={audioBusy}
-                onClick={() => {
-                  if (!effectiveInDev) {
-                    onAutoConnectSoundcardPair();
-                    return;
-                  }
-                  if (isQuickInConnected) {
-                    onToggleMultiInput(
-                      effectiveInDev.deviceId,
-                      effectiveInDev.shortLabel,
-                      effectiveInRoute?.chId ?? quickInChId,
-                      false,
-                    );
-                  } else {
-                    onConnectSoundcardInput(effectiveInDev.deviceId, effectiveInDev.shortLabel, quickInChId);
-                  }
-                }}
-                className={`io4d-btn3d w-full py-1.5 text-[8.5px] ${
-                  isQuickInConnected ? 'io4d-btn-red' : 'io4d-btn-green'
-                } ${audioBusy ? 'opacity-65 cursor-wait' : ''}`}
-              >
-                {audioBusy
-                  ? '⏳ Đang mở Soundcard...'
-                  : isQuickInConnected
-                    ? `⏹ Ngắt IN (${effectiveInDev?.shortLabel || ''})`
-                    : `🔌 Kết nối IN → CH${String(quickInChId).padStart(2, '0')}`}
-              </button>
 
               {/* Real Multi-Input Device List or 4D Radar Empty State */}
-              <div className="space-y-1 max-h-[132px] overflow-y-auto pr-0.5">
+              <div className="space-y-1 max-h-[168px] overflow-y-auto pr-0.5">
                 {audioDevices.length === 0 ? (
                   <div className="io4d-dashed-box px-3 py-2.5 flex items-center gap-3">
                     <div className="io4d-radar">
@@ -767,12 +638,13 @@ export const SetupView: React.FC<SetupViewProps> = ({
                           {spec.tier !== 'generic' && (
                             <button
                               type="button"
+                              disabled={audioBusy}
                               onClick={() => {
                                 onChangeWinAudioProfile(spec.recommendedProfile);
                                 onChangeWinSplitMode(spec.recommendedSplit);
                               }}
                               title={`Tự động tối ưu cho ${d.shortLabel}: ${spec.hint}`}
-                              className="io4d-chip text-[5.8px] !py-[1px] !px-1.5 hidden md:inline"
+                              className={`io4d-chip text-[5.8px] !py-[1px] !px-1.5 hidden md:inline ${audioBusy ? 'opacity-55 cursor-wait' : ''}`}
                             >
                               Tối ưu
                             </button>
@@ -788,6 +660,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                         )}
                         <select
                           aria-label={`Kênh cho Input ${d.shortLabel}`}
+                          disabled={audioBusy}
                           value={targetChId}
                           onChange={(e) =>
                             onChangeMultiInputChannel(d.deviceId, d.shortLabel, Number(e.target.value))
@@ -802,6 +675,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                         </select>
                         <button
                           type="button"
+                          disabled={audioBusy}
                           aria-label={`Bật Input ${d.shortLabel}`}
                           aria-pressed={enabled}
                           onClick={() =>
@@ -809,7 +683,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                           }
                           className={`io4d-chip text-[6.8px] whitespace-nowrap shrink-0 ${
                             enabled ? 'is-green' : ''
-                          }`}
+                          } ${audioBusy ? 'opacity-55 cursor-wait' : ''}`}
                         >
                           {enabled ? 'LIVE' : 'Nối'}
                         </button>
@@ -821,7 +695,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
             </div>
 
             {/* RIGHT: 4D OUTPUT CARD */}
-            <div className={`io4d-card io4d-card-out p-2.5 flex flex-col gap-2 ${isQuickOutConnected || activeOutCount > 0 ? 'is-live' : ''}`}>
+            <div className={`io4d-card io4d-card-out p-2.5 flex flex-col gap-2 ${activeOutCount > 0 ? 'is-live' : ''}`}>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <span
@@ -829,7 +703,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     style={activeOutCount > 0 ? { boxShadow: '0 0 10px #38bdf8' } : undefined}
                   />
                   <span className="text-[8.5px] font-extrabold text-sky-200 uppercase tracking-wide">
-                    Ngõ ra nhanh · OUT ({activeOutCount}/{effectiveOutDevices.length})
+                    Ngõ ra · OUT ({activeOutCount}/{effectiveOutDevices.length})
                   </span>
                 </div>
                 <span className="io4d-chip text-[6.8px] pointer-events-none">
@@ -837,68 +711,8 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 </span>
               </div>
 
-              <select
-                aria-label="Chọn Soundcard Output"
-                value={effectiveOutDev?.deviceId || ''}
-                onChange={(e) => setSelectedOutDeviceId(e.target.value)}
-                className="io4d-sel w-full text-[8px] font-mono-tech"
-              >
-                {outputDevices.length === 0 ? (
-                  <option value="">-- Chưa có Soundcard OUT --</option>
-                ) : (
-                  outputDevices.map((d) => (
-                    <option key={d.deviceId} value={d.deviceId}>
-                      {d.shortLabel}
-                    </option>
-                  ))
-                )}
-              </select>
-
-              {/* Interactive MAIN L/R | AUX | MON Output Bus Chips */}
-              <div className="grid grid-cols-3 gap-1">
-                {OUTPUT_BUS_TARGETS.slice(0, 6).map((b) => {
-                  const active = quickOutBus === b.id;
-                  return (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => setQuickOutBus(b.id)}
-                      className={`io4d-chip text-[6.8px] font-mono-tech ${active ? 'is-blue' : ''}`}
-                    >
-                      {b.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                disabled={audioBusy}
-                onClick={() => {
-                  if (!effectiveOutDev) {
-                    onUnlockAndScanDevices();
-                    return;
-                  }
-                  onToggleMultiOutput(
-                    effectiveOutDev.deviceId,
-                    effectiveOutDev.shortLabel,
-                    effectiveOutRoute?.bus ?? quickOutBus,
-                    !isQuickOutConnected,
-                  );
-                }}
-                className={`io4d-btn3d w-full py-1.5 text-[8.5px] ${
-                  isQuickOutConnected ? 'io4d-btn-red' : 'io4d-btn-blue'
-                } ${audioBusy ? 'opacity-65 cursor-wait' : ''}`}
-              >
-                {audioBusy
-                  ? '⏳ Đang nối ngõ ra...'
-                  : isQuickOutConnected
-                    ? `⏹ Ngắt OUT (${effectiveOutDev?.shortLabel || ''})`
-                    : `🔊 Kết nối OUT → ${quickOutBus}`}
-              </button>
-
               {/* Real Multi-Output Device List or 4D Radar Empty State */}
-              <div className="space-y-1 max-h-[132px] overflow-y-auto pr-0.5">
+              <div className="space-y-1 max-h-[168px] overflow-y-auto pr-0.5">
                 {effectiveOutDevices.length === 0 ? (
                   <div className="io4d-dashed-box px-3 py-2.5 flex items-center gap-3">
                     <div className="io4d-radar">
@@ -939,6 +753,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                         </div>
                         <select
                           aria-label={`Bus cho Output ${d.shortLabel}`}
+                          disabled={audioBusy}
                           value={targetBus}
                           onChange={(e) =>
                             onChangeMultiOutputBus(
@@ -957,14 +772,16 @@ export const SetupView: React.FC<SetupViewProps> = ({
                         </select>
                         <button
                           type="button"
+                          disabled={audioBusy}
                           onClick={() => onTestOutputDevice(d.deviceId, d.shortLabel)}
                           title={`Phát thử tiếng Ping kiểm tra cổng ${d.shortLabel}`}
-                          className="io4d-chip is-yellow text-[6.8px] whitespace-nowrap shrink-0"
+                          className={`io4d-chip is-yellow text-[6.8px] whitespace-nowrap shrink-0 ${audioBusy ? 'opacity-55 cursor-wait' : ''}`}
                         >
                           Ping
                         </button>
                         <button
                           type="button"
+                          disabled={audioBusy}
                           aria-label={`Bật Output ${d.shortLabel}`}
                           aria-pressed={enabled}
                           onClick={() =>
@@ -972,7 +789,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                           }
                           className={`io4d-chip text-[6.8px] whitespace-nowrap shrink-0 ${
                             enabled ? 'is-blue' : ''
-                          }`}
+                          } ${audioBusy ? 'opacity-55 cursor-wait' : ''}`}
                         >
                           {enabled ? 'ON' : 'Nối'}
                         </button>
@@ -1004,6 +821,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <select
                       aria-label="Audio Driver Profile"
+                      disabled={audioBusy}
                       value={winAudioProfile}
                       onChange={(e) => onChangeWinAudioProfile(e.target.value as WinAudioProfile)}
                       className="io4d-sel !py-1 text-[7.3px] font-mono-tech text-emerald-300"
@@ -1015,6 +833,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     </select>
                     <select
                       aria-label="Audio Buffer Size"
+                      disabled={audioBusy}
                       value={audioBufferSamples}
                       onChange={(e) =>
                         onChangeAudioBufferSamples?.(Number(e.target.value) as AudioBufferSize)
@@ -1030,6 +849,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     </select>
                     <select
                       aria-label="USB Channel Split Mode"
+                      disabled={audioBusy}
                       value={winSplitMode}
                       onChange={(e) => onChangeWinSplitMode(e.target.value as WinSoundcardMode)}
                       className="io4d-sel !py-1 text-[7.3px] font-mono-tech text-amber-300"
@@ -1055,9 +875,10 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     {onQuickLowLatency && (
                       <button
                         type="button"
+                        disabled={audioBusy}
                         onClick={onQuickLowLatency}
                         title="Tự chọn Profile + Buffer trễ thấp an toàn theo đúng Soundcard đang kết nối và khởi động lại DSP giữ nguyên cổng IN/OUT"
-                        className="io4d-btn3d io4d-btn-green px-2.5 py-1 text-[7.3px] whitespace-nowrap shrink-0"
+                        className={`io4d-btn3d io4d-btn-green px-2.5 py-1 text-[7.3px] whitespace-nowrap shrink-0 ${audioBusy ? 'opacity-60 cursor-wait' : ''}`}
                       >
                         ⚡ Giảm trễ ngay
                       </button>
@@ -1065,22 +886,24 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     {audioTelemetry.pendingRestart && onApplyAudioLatencyNow && (
                       <button
                         type="button"
+                        disabled={audioBusy}
                         onClick={onApplyAudioLatencyNow}
                         title="Khởi động lại AudioContext với Profile/Buffer mới và tự nối lại toàn bộ Soundcard đang bật"
-                        className="io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] text-amber-200 border border-amber-400/70 whitespace-nowrap shrink-0 animate-pulse"
+                        className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] text-amber-200 border border-amber-400/70 whitespace-nowrap shrink-0 animate-pulse ${audioBusy ? 'opacity-60 cursor-wait' : ''}`}
                       >
                         ↻ Áp dụng ngay
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={onUnlockAndScanDevices}
-                      className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] whitespace-nowrap shrink-0 ${
-                        micPermission === 'granted' ? 'is-toggle-on text-emerald-200' : 'text-amber-200'
-                      }`}
-                    >
-                      {micPermission === 'granted' ? '✓ Mic OK' : 'Cấp quyền Mic'}
-                    </button>
+                    {micPermission !== 'granted' && (
+                      <button
+                        type="button"
+                        disabled={audioBusy}
+                        onClick={onUnlockAndScanDevices}
+                        className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] text-amber-200 whitespace-nowrap shrink-0 ${audioBusy ? 'opacity-60 cursor-wait' : ''}`}
+                      >
+                        Cấp quyền Mic
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={onToggleAutoHotplug}
@@ -1185,21 +1008,6 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
             <button
               type="button"
-              onClick={() => toggleDrawer('diag')}
-              aria-expanded={openDrawer === 'diag'}
-              className={`io4d-btn3d io4d-btn-dark px-3 py-1 text-[7.5px] flex items-center gap-1.5 whitespace-nowrap ${
-                openDrawer === 'diag' ? 'is-toggle-on text-sky-200' : 'text-slate-200'
-              }`}
-            >
-              <span
-                className={`io4d-led !w-[6px] !h-[6px] ${diagHasWarning ? 'bg-amber-400' : 'bg-emerald-400'}`}
-              />
-              <span>Chẩn đoán</span>
-              <span className="text-[7px] opacity-80">{openDrawer === 'diag' ? '▴' : '▾'}</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => toggleDrawer('log')}
               aria-expanded={openDrawer === 'log'}
               className={`io4d-btn3d io4d-btn-dark px-3 py-1 text-[7.5px] flex items-center gap-1.5 whitespace-nowrap ${
@@ -1272,7 +1080,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 {showMidiList && midiBindings.length > 0 && (
                   <div className="border-t border-slate-800 pt-1 space-y-0.5 max-h-16 overflow-y-auto text-[7px] font-mono-tech">
                     {midiBindings.map((b, i) => (
-                      <div key={`${b.midiChannel}-${b.cc}-${b.chId}-${b.target}`} className="flex items-center justify-between text-slate-300">
+                      <div key={`${b.midiChannel}-${b.cc}-${b.chId}-${b.target}-${i}`} className="flex items-center justify-between text-slate-300">
                         <span>
                           CC{b.cc} (Ch{b.midiChannel}) → CH{String(b.chId).padStart(2, '0')} {b.target.toUpperCase()}
                         </span>
@@ -1422,9 +1230,27 @@ export const SetupView: React.FC<SetupViewProps> = ({
                   />
                   <input
                     type="number"
+                    min={1}
+                    max={65535}
                     aria-label="LAN OSC Port"
-                    value={hwState.lanPort}
-                    onChange={(e) => onUpdateHwState({ lanPort: Number(e.target.value) || 10023 })}
+                    value={lanPortDraft}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setLanPortDraft(raw);
+                      const parsed = Number(raw);
+                      if (Number.isInteger(parsed) && parsed >= 1024 && parsed <= 65535) {
+                        onUpdateHwState({ lanPort: parsed });
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = Math.round(Number(lanPortDraft));
+                      const clamped = Number.isFinite(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : 10023;
+                      setLanPortDraft(String(clamped));
+                      onUpdateHwState({ lanPort: clamped });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                    }}
                     className="w-16 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-mono-tech text-sky-300"
                   />
                 </div>
@@ -1492,51 +1318,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
             </div>
           )}
 
-          {/* Drawer 2: System Diagnostics */}
-          {openDrawer === 'diag' && (
-            <div className="bg-[#080c14] border border-slate-800 rounded p-2 flex flex-wrap items-center gap-3 text-[7.5px] font-mono-tech shrink-0">
-              <span className={mediaApiSupported ? 'text-emerald-300' : 'text-rose-300'}>
-                {mediaApiSupported ? '✓ MediaDevices' : '✕ MediaDevices'}
-              </span>
-              <span
-                className={
-                  micPermission === 'granted'
-                    ? 'text-emerald-300'
-                    : micPermission === 'denied'
-                      ? 'text-rose-300'
-                      : 'text-amber-300'
-                }
-              >
-                Mic: {micPermission.toUpperCase()}
-              </span>
-              <span className={audioTelemetry.setSinkIdSupported ? 'text-emerald-300' : 'text-amber-300'}>
-                {audioTelemetry.setSinkIdSupported ? '✓ Multi-Out setSinkId' : '⚠ Default Out Only'}
-              </span>
-              <span className={audioTelemetry.midiSupported ? 'text-emerald-300' : 'text-slate-400'}>
-                {audioTelemetry.midiSupported ? '✓ Web MIDI' : '— No MIDI API'}
-              </span>
-              <span className={hasDesktopBridge ? 'text-cyan-300' : 'text-sky-300'}>
-                {hasDesktopBridge ? '✓ Desktop UDP OSC' : '✓ Server/WS OSC'}
-              </span>
-              <span
-                className={
-                  audioTelemetry.state === 'running'
-                    ? 'text-emerald-300'
-                    : audioTelemetry.state === 'suspended'
-                      ? 'text-amber-300'
-                      : 'text-slate-400'
-                }
-              >
-                DSP: {(audioTelemetry.state || 'idle').toUpperCase()}
-              </span>
-              <span className="text-cyan-300">
-                Latency: {audioTelemetry.ctxBaseLatencyMs ?? audioTelemetry.baseLatencyMs}ms in +{' '}
-                {audioTelemetry.outputLatencyMs ?? 0}ms out (~{audioTelemetry.bufferFrames ?? 256} smp)
-              </span>
-            </div>
-          )}
-
-          {/* Drawer 3: Live Packet Log */}
+          {/* Drawer 2: Live Packet Log */}
           {openDrawer === 'log' && (
             <div className="bg-[#04060a] border border-slate-800 rounded p-2 max-h-[120px] flex flex-col shrink-0">
               <div className="flex items-center justify-between mb-1">
@@ -1574,247 +1356,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
         </div>
       )}
 
-      {/* SUB-TAB 2: CHANNELS & INPUT MATRIX */}
-      {subTab === 'channels' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 flex-1 min-h-0">
-          {/* Left: Selected Channel Appearance & Quick Presets */}
-          <div className="lg:col-span-5 bg-[#080c14] border border-slate-800 rounded-md p-2.5 flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <label className="flex items-center gap-2 min-w-0">
-                <span className="text-[8.5px] font-extrabold text-amber-300 shrink-0">{ch.code}</span>
-                <input
-                  type="text"
-                  maxLength={8}
-                  value={ch.name}
-                  onChange={(e) => onRenameChannel(e.target.value.toUpperCase())}
-                  placeholder="Tên kênh"
-                  aria-label="Channel name"
-                  className="w-28 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[9.5px] font-mono-tech font-bold text-white"
-                />
-              </label>
-              <button
-                type="button"
-                onClick={() => onToggleRecallSafe(ch.id)}
-                aria-pressed={Boolean(ch.recallSafe)}
-                className={`hw-btn px-2 py-1 rounded text-[7.5px] font-extrabold shrink-0 ${
-                  ch.recallSafe ? 'active-yellow' : 'text-slate-300'
-                }`}
-              >
-                {ch.recallSafe ? '🔒 SAFE ON' : '🔓 SAFE'}
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {PRESET_SWATCHES.map((s) => (
-                <button
-                  key={s.color}
-                  type="button"
-                  aria-label={`Scribble color ${s.label}`}
-                  onClick={() => onSetPresetColor(s.color)}
-                  className={`setup-swatch-btn ${!ch.customColor && ch.color === s.color ? 'is-active' : ''}`}
-                  style={{ backgroundColor: s.hex }}
-                />
-              ))}
-              {EXTRA_HEX_SWATCHES.map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  aria-label={`Custom color ${hex}`}
-                  onClick={() => onSetCustomColor(hex)}
-                  className={`setup-swatch-btn ${ch.customColor === hex ? 'is-active' : ''}`}
-                  style={{ backgroundColor: hex }}
-                />
-              ))}
-              <input
-                type="color"
-                aria-label="Chọn màu tự do"
-                value={ch.customColor || '#38bdf8'}
-                onChange={(e) => onSetCustomColor(e.target.value)}
-                className="w-5 h-5 rounded bg-transparent border border-slate-700 cursor-pointer"
-              />
-            </div>
-
-            <div className="grid grid-cols-7 gap-1">
-              {STRIP_ICON_META.map((ic) => {
-                const active = (ch.icon || 'auto') === ic.key;
-                return (
-                  <button
-                    key={ic.key}
-                    type="button"
-                    onClick={() => onSetIcon(ic.key === 'auto' ? null : ic.key)}
-                    aria-pressed={active}
-                    className={`setup-icon-btn ${active ? 'is-active' : ''}`}
-                  >
-                    <StripIconSvg iconKey={ic.key} size={10} />
-                    <span>{ic.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="border-t border-slate-800/80 pt-2 flex flex-col gap-1.5">
-              <span className="text-[7.5px] font-extrabold text-cyan-300 uppercase">
-                Preset Soundcheck ({ch.code})
-              </span>
-              <div className="grid grid-cols-4 gap-1">
-                {(
-                  [
-                    ['vocal_male', 'Vox Nam'],
-                    ['vocal_female', 'Vox Nữ'],
-                    ['mc_speech', 'MC Talk'],
-                    ['kick', 'Kick'],
-                    ['snare', 'Snare'],
-                    ['acoustic', 'Guitar'],
-                    ['music_dj', 'Music'],
-                    ['flat', 'Flat'],
-                  ] as [ChannelStripPresetId, string][]
-                ).map(([pid, lbl]) => (
-                  <button
-                    key={pid}
-                    type="button"
-                    onClick={() => onApplyStripPreset(pid)}
-                    className={`hw-btn py-1 px-1 rounded text-[7.5px] font-bold ${
-                      pid === 'flat' ? 'text-rose-300' : 'text-sky-200'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5 border-t border-slate-800/80 pt-2 mt-auto">
-              <button
-                type="button"
-                onClick={onCopyChannel}
-                className="hw-btn py-1 rounded text-[7.5px] font-bold"
-              >
-                📋 Copy {ch.code}
-              </button>
-              <button
-                type="button"
-                onClick={onPasteChannel}
-                disabled={!hasCopiedChannel}
-                className={`hw-btn py-1 rounded text-[7.5px] font-bold ${
-                  !hasCopiedChannel ? 'opacity-40 cursor-not-allowed' : 'text-amber-300'
-                }`}
-              >
-                📥 Paste vào {ch.code}
-              </button>
-            </div>
-          </div>
-
-          {/* Right: Clean Input Patch Grid */}
-          <div className="lg:col-span-7 bg-[#080c14] border border-slate-800 rounded-md p-2.5 flex flex-col gap-2 min-h-0">
-            <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 pb-1.5">
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setBankPage('1-16')}
-                  aria-pressed={bankPage === '1-16'}
-                  className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold ${
-                    bankPage === '1-16' ? 'active-blue' : ''
-                  }`}
-                >
-                  CH 1–16
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBankPage('17-32')}
-                  aria-pressed={bankPage === '17-32'}
-                  className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-extrabold ${
-                    bankPage === '17-32' ? 'active-blue' : ''
-                  }`}
-                >
-                  CH 17–32
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1">
-                <select
-                  aria-label={`Nguồn Input cho ${ch.code}`}
-                  value={ch.inputSource}
-                  onChange={(e) => onSetChannelInputSource(ch.id, e.target.value)}
-                  className="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-mono-tech font-bold text-emerald-300"
-                >
-                  {CHANNEL_INPUT_SOURCES.map((src) => (
-                    <option key={src} value={src}>
-                      {ch.code}: {src}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label={`Thiết bị Audio vào ${ch.code}`}
-                  defaultValue=""
-                  onChange={(e) => {
-                    if (e.target.value) onAssignDeviceToChannel(ch.id, e.target.value);
-                  }}
-                  className="max-w-[130px] bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-mono-tech text-sky-200"
-                >
-                  <option value="">Thiết bị Live...</option>
-                  {audioDevices.map((d) => (
-                    <option key={d.deviceId} value={d.deviceId}>
-                      {d.shortLabel}
-                    </option>
-                  ))}
-                </select>
-                <label className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-bold text-amber-300 cursor-pointer whitespace-nowrap">
-                  🎵 File
-                  <input
-                    type="file"
-                    accept="audio/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) onUploadFileToChannel(ch.id, f);
-                      e.currentTarget.value = '';
-                    }}
-                  />
-                </label>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 overflow-y-auto flex-1 pr-0.5">
-              {visibleChannels.map((c) => {
-                const isSel = c.id === ch.id;
-                return (
-                  <div
-                    key={c.id}
-                    className={`rounded border p-1.5 flex flex-col gap-1 transition-colors ${
-                      isSel ? 'bg-sky-950/50 border-sky-400' : 'bg-[#04060a] border-slate-800 hover:border-slate-700'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSelectChannel(c.id)}
-                      className="flex items-center justify-between text-[8px] font-extrabold text-left cursor-pointer"
-                    >
-                      <span className={isSel ? 'text-amber-300' : 'text-sky-300'}>
-                        {c.code}{c.recallSafe ? ' 🔒' : ''}
-                      </span>
-                      <span className="text-slate-300 truncate max-w-[58px] font-normal">{c.name}</span>
-                    </button>
-                    <select
-                      aria-label={`Input ${c.code}`}
-                      value={c.inputSource}
-                      onChange={(e) => onSetChannelInputSource(c.id, e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-[7.5px] font-mono-tech font-bold text-emerald-300"
-                    >
-                      {CHANNEL_INPUT_SOURCES.map((src) => (
-                        <option key={src} value={src}>
-                          {src}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* SUB-TAB 3: SHOW & SCENES */}
+      {/* SUB-TAB 2: SHOW & SCENES */}
       {subTab === 'scenes' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 flex-1 min-h-0">
           {/* Left: Show File Export / Import & Reset */}
@@ -1857,8 +1399,16 @@ export const SetupView: React.FC<SetupViewProps> = ({
                   onClick={() => {
                     if (!confirmReset) {
                       setConfirmReset(true);
-                      setTimeout(() => setConfirmReset(false), 3200);
+                      if (confirmResetTimerRef.current) clearTimeout(confirmResetTimerRef.current);
+                      confirmResetTimerRef.current = setTimeout(() => {
+                        confirmResetTimerRef.current = null;
+                        setConfirmReset(false);
+                      }, 3200);
                     } else {
+                      if (confirmResetTimerRef.current) {
+                        clearTimeout(confirmResetTimerRef.current);
+                        confirmResetTimerRef.current = null;
+                      }
                       setConfirmReset(false);
                       onResetConsole();
                     }

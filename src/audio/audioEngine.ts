@@ -302,6 +302,7 @@ export class MixerAudioEngine {
       sampleRate: number;
       channelCount: number;
       latencyMs: number;
+      splitMode?: WinSoundcardMode;
     }
   >();
   outputSinks = new Map<string, { bus: OutputBusTarget; dest: MediaStreamAudioDestinationNode; audioEl: HTMLAudioElement; gainNode: GainNode }>();
@@ -3235,9 +3236,9 @@ export class MixerAudioEngine {
     }
     if (this.ctx) {
       try {
-        await this.ctx.close();
+        await withTimeout(this.ctx.close(), 2000, 'AudioContext.close');
       } catch {
-        // ignore
+        // ignore close timeout/error
       }
     }
     this.ctx = null;
@@ -3304,11 +3305,12 @@ export class MixerAudioEngine {
       label: r.label,
       targetChId: r.routedChannels[0] ?? 1,
       splitMode: (
-        r.routedChannels.length > 2
+        r.splitMode ??
+        (r.routedChannels.length > 2
           ? 'MULTI_CH'
           : r.routedChannels.length === 2
             ? 'STEREO_SPLIT'
-            : 'MONO'
+            : 'MONO')
       ) as WinSoundcardMode,
     }));
     const activeOutputs = Array.from(this.outputSinks.entries()).map(([deviceId, entry]) => ({
@@ -3509,34 +3511,48 @@ export class MixerAudioEngine {
       return { routedChannels: [], channelCount: detectedCh, sampleRate, latencyMs, sampleRateMismatch };
     }
 
-    const source = this.ctx.createMediaStreamSource(stream);
     const gains: GainNode[] = [];
     let splitter: ChannelSplitterNode | null = null;
-
-    if (routedChannels.length === 1) {
-      const chId = routedChannels[0];
-      const chain = this.chains.get(chId)!;
-      const tapGain = this.ctx.createGain();
-      tapGain.gain.value = 1;
-      source.connect(tapGain);
-      tapGain.connect(chain.inputGain);
-      gains.push(tapGain);
-      this.micStreams.set(chId, { stream, node: tapGain, deviceId: opts.deviceId });
-    } else {
-      const splitterCount = Math.max(2, detectedCh);
-      splitter = this.ctx.createChannelSplitter(splitterCount);
-      source.connect(splitter);
-      this.usbAudioSplitter = splitter;
-      routedChannels.forEach((chId, idx) => {
-        const chain = this.chains.get(chId);
-        if (!chain) return;
+    let source: MediaStreamAudioSourceNode;
+    try {
+      source = this.ctx.createMediaStreamSource(stream);
+      if (routedChannels.length === 1) {
+        const chId = routedChannels[0];
+        const chain = this.chains.get(chId)!;
         const tapGain = this.ctx.createGain();
         tapGain.gain.value = 1;
-        splitter!.connect(tapGain, idx);
+        source.connect(tapGain);
         tapGain.connect(chain.inputGain);
         gains.push(tapGain);
         this.micStreams.set(chId, { stream, node: tapGain, deviceId: opts.deviceId });
+      } else {
+        const splitterCount = Math.max(2, detectedCh);
+        splitter = this.ctx.createChannelSplitter(splitterCount);
+        source.connect(splitter);
+        this.usbAudioSplitter = splitter;
+        routedChannels.forEach((chId, idx) => {
+          const chain = this.chains.get(chId);
+          if (!chain) return;
+          const outIdx = Math.min(idx, Math.max(0, splitter!.numberOfOutputs - 1));
+          const tapGain = this.ctx.createGain();
+          tapGain.gain.value = 1;
+          splitter!.connect(tapGain, outIdx);
+          tapGain.connect(chain.inputGain);
+          gains.push(tapGain);
+          this.micStreams.set(chId, { stream, node: tapGain, deviceId: opts.deviceId });
+        });
+      }
+    } catch {
+      gains.forEach((g) => {
+        try { g.disconnect(); } catch { /* ignore */ }
       });
+      try { splitter?.disconnect(); } catch { /* ignore */ }
+      routedChannels.forEach((chId) => {
+        if (this.micStreams.get(chId)?.deviceId === opts.deviceId) {
+          this.micStreams.delete(chId);
+        }
+      });
+      return { routedChannels: [], channelCount: detectedCh, sampleRate, latencyMs, sampleRateMismatch };
     }
 
     if (track && opts.onEnded) {
@@ -3560,6 +3576,7 @@ export class MixerAudioEngine {
       sampleRate,
       channelCount: detectedCh,
       latencyMs,
+      splitMode: opts.splitMode,
     });
 
     return { routedChannels, channelCount: detectedCh, sampleRate, latencyMs, sampleRateMismatch };
@@ -3697,22 +3714,30 @@ export class MixerAudioEngine {
     if (!this.ctx) return { ok: false, error: 'AudioContext chưa sẵn sàng' };
     await this.resumeAudio();
     const ctx = this.ctx;
-    const now = ctx.currentTime;
 
     const existing = this.outputSinks.get(deviceId);
     if (existing) {
+      const t0 = ctx.currentTime + 0.01;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(523.25, now);
-      osc.frequency.setValueAtTime(783.99, now + 0.14);
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+      osc.frequency.setValueAtTime(523.25, t0);
+      osc.frequency.setValueAtTime(783.99, t0 + 0.14);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.14, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.36);
       osc.connect(g);
       g.connect(existing.dest);
-      osc.start(now);
-      osc.stop(now + 0.38);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          g.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+      osc.start(t0);
+      osc.stop(t0 + 0.38);
       return { ok: true };
     }
 
@@ -3720,39 +3745,56 @@ export class MixerAudioEngine {
     const audioEl = document.createElement('audio') as HTMLAudioElement & {
       setSinkId?: (id: string) => Promise<void>;
     };
-    audioEl.srcObject = tempDest.stream;
-    audioEl.autoplay = true;
-    if (typeof audioEl.setSinkId === 'function' && deviceId && deviceId !== 'default') {
-      try {
-        await audioEl.setSinkId(deviceId);
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : 'Không thể chuyển loa đầu ra' };
-      }
-    }
-    try {
-      await audioEl.play();
-    } catch {
-      // continue playing chime
-    }
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(523.25, now);
-    osc.frequency.setValueAtTime(783.99, now + 0.14);
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
-    osc.connect(g);
-    g.connect(tempDest);
-    osc.start(now);
-    osc.stop(now + 0.38);
-    setTimeout(() => {
+    const cleanupTemp = () => {
       try {
         audioEl.pause();
         audioEl.srcObject = null;
       } catch {
         // ignore
       }
+      try {
+        tempDest.stream.getTracks().forEach((t) => t.stop());
+      } catch {
+        // ignore
+      }
+    };
+    audioEl.srcObject = tempDest.stream;
+    audioEl.autoplay = true;
+    if (typeof audioEl.setSinkId === 'function' && deviceId && deviceId !== 'default') {
+      try {
+        await withTimeout(audioEl.setSinkId(deviceId), 3500, 'setSinkId');
+      } catch (err) {
+        cleanupTemp();
+        return { ok: false, error: err instanceof Error ? err.message : 'Không thể chuyển loa đầu ra' };
+      }
+    }
+    try {
+      await withTimeout(audioEl.play(), 2500, 'audio.play');
+    } catch {
+      // continue playing chime
+    }
+    // Capture currentTime AFTER async setSinkId/play so the chime is not scheduled in the past
+    const t0 = ctx.currentTime + 0.015;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(523.25, t0);
+    osc.frequency.setValueAtTime(783.99, t0 + 0.14);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.14, t0 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.36);
+    osc.connect(g);
+    g.connect(tempDest);
+    osc.start(t0);
+    osc.stop(t0 + 0.38);
+    setTimeout(() => {
+      try {
+        osc.disconnect();
+        g.disconnect();
+      } catch {
+        // ignore
+      }
+      cleanupTemp();
     }, 550);
     return { ok: true };
   }
@@ -3763,6 +3805,9 @@ export class MixerAudioEngine {
     try {
       existing.audioEl.pause();
       existing.audioEl.srcObject = null;
+      existing.dest.stream.getTracks().forEach((t) => {
+        try { t.stop(); } catch { /* ignore */ }
+      });
       const srcNode = this.getBusOutputNode(existing.bus);
       try {
         srcNode?.disconnect(existing.gainNode);

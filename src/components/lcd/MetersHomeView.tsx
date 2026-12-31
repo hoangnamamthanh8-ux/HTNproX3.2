@@ -17,11 +17,6 @@ import {
   freqToMusicalNote,
 } from '../../utils/dspMath';
 import { audioEngine } from '../../audio/audioEngine';
-import {
-  ChannelAbSlotState,
-  copyActiveAbSlotToInactive,
-  swapChannelAbSlot,
-} from '../../utils/consoleUpgrades';
 import { CompGateTransferView } from './CompGateTransferView';
 import { ProQ4FloatingHud } from './ProQ4FloatingHud';
 import { SignalFlowLinkDiagram } from './SignalFlowLinkDiagram';
@@ -112,7 +107,7 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   onOpenConnect,
   registerTick,
 }) => {
-  const [topRightMode, setTopRightMode] = useState<'room_rta' | 'ir_phase' | 'vectorscope'>('room_rta');
+  const [topRightMode] = useState<'room_rta' | 'ir_phase' | 'vectorscope'>('room_rta');
   const [rtaSource] = useState<'post' | 'pre' | 'ch'>('ch');
   const [rtaStyle] = useState<'wave' | 'bars' | 'dual'>('dual');
   const [rtaSpeed] = useState<'fast' | 'med' | 'slow'>('med');
@@ -120,24 +115,19 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const [showBandsOverlay] = useState<boolean>(true);
   const [showSplitGhost] = useState<boolean>(true);
   const [spotFreqHz, setSpotFreqHz] = useState<number>(1000);
-  const [rtaHoldOn, setRtaHoldOn] = useState<boolean>(true);
+  const [rtaHoldOn] = useState<boolean>(true);
   const [selected15Idx, setSelected15Idx] = useState<number>(8);
   const [hudBandQ, setHudBandQ] = useState<number>(1.4);
-  const [eqRangeDb, setEqRangeDb] = useState<6 | 12 | 18 | 30>(18);
-  const [hudOpen, setHudOpen] = useState<boolean>(false);
+  const [eqRangeDb] = useState<6 | 12 | 18 | 30>(18);
+  const [hudOpen] = useState<boolean>(false);
   const [eqShapeIdx, setEqShapeIdx] = useState<number>(0);
-  const abStoreRef = useRef<Record<number, ChannelAbSlotState>>({});
-  const [abTick, setAbTick] = useState<number>(0);
   const compGateTickRef = useRef<((info: MeterTickPayload) => void) | null>(null);
   const signalFlowTickRef = useRef<((info: MeterTickPayload) => void) | null>(null);
 
   const homeLevelLRef = useRef<HTMLDivElement | null>(null);
   const homeLevelRRef = useRef<HTMLDivElement | null>(null);
   const homePeakRef = useRef<HTMLSpanElement | null>(null);
-  const tpRef = useRef<HTMLSpanElement | null>(null);
   const lastLimGrRef = useRef<number>(0);
-  const clipBadgeRef = useRef<HTMLSpanElement | null>(null);
-  const clipLatchRef = useRef<boolean>(false);
 
   const proqCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const panel2Eq15CanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1082,29 +1072,12 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   ]);
 
   useEffect(() => {
-    let lastTp = '';
-    let lastClipWritten: boolean | null = null;
     let lastLvlL = -1;
     let lastLvlR = -1;
     let lastPeakTxt = '';
 
     registerTick((info) => {
-      if (tpRef.current && info.tpDb !== lastTp) {
-        lastTp = info.tpDb;
-        tpRef.current.textContent = info.tpDb;
-      }
       lastLimGrRef.current = info.masterGrDb ?? 0;
-      if (info.isClip && !clipLatchRef.current) {
-        clipLatchRef.current = true;
-      }
-      if (clipBadgeRef.current && lastClipWritten !== clipLatchRef.current) {
-        const latched = clipLatchRef.current;
-        lastClipWritten = latched;
-        clipBadgeRef.current.style.opacity = latched ? '1' : '0.28';
-        clipBadgeRef.current.style.backgroundColor = latched ? '#dc2626' : '#0f172a';
-        clipBadgeRef.current.style.color = latched ? '#ffffff' : '#64748b';
-        clipBadgeRef.current.style.borderColor = latched ? '#f87171' : '#334155';
-      }
       const mLvlL = Math.max(4, Math.min(100, Math.round(info.masterLPct ?? info.masterLevelPct)));
       const mLvlR = Math.max(4, Math.min(100, Math.round(info.masterRPct ?? info.masterLevelPct)));
       if (homeLevelLRef.current && mLvlL !== lastLvlL) {
@@ -1201,6 +1174,8 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   };
 
   void onSelectGeqBand;
+  void onToggleRoomEq;
+  void onResetCh15Flat;
   void panel2Eq15CanvasRef;
   void bottom15CanvasRef;
   void dragPanel2IdxRef;
@@ -1215,139 +1190,6 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       <div className="meters-home-right-col">
         {/* Top Hero EQ Panel 1 — Ultra-Glossy Dark-Sapphire 4D */}
         <div className="sap4d-eq-frame flex-1 min-h-0 overflow-hidden !p-0 flex flex-col">
-          {/* Ultra-Slim Dark-Sapphire EQ Toolbar */}
-          <div className="h-[22px] flex items-center justify-between gap-2 px-2 border-b border-sky-400/20 bg-gradient-to-b from-[#0d2a52]/95 to-[#05142b]/98 shrink-0">
-            <div className="flex items-center gap-1 min-w-0 font-mono-tech">
-              <div className="flex items-center gap-0.5 bg-[#030d1e]/80 border border-sky-400/25 rounded px-0.5 py-0.2">
-                {(
-                  [
-                    ['room_rta', 'RTA'],
-                    ['ir_phase', 'IR/PHA'],
-                    ['vectorscope', 'VEC'],
-                  ] as const
-                ).map(([modeId, label]) => (
-                  <button
-                    key={modeId}
-                    type="button"
-                    onClick={() => setTopRightMode(modeId)}
-                    aria-pressed={topRightMode === modeId}
-                    className={`px-1.5 py-0.2 rounded text-[6.5px] font-extrabold cursor-pointer ${
-                      topRightMode === modeId ? 'bg-amber-400/20 text-amber-200' : 'text-neutral-500 hover:text-neutral-200'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              {onToggleRoomEq && (
-                <button
-                  type="button"
-                  onClick={onToggleRoomEq}
-                  aria-pressed={roomEqActive}
-                  className={`px-1.5 py-0.2 rounded border text-[6.5px] font-bold cursor-pointer ${
-                    roomEqActive
-                      ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
-                      : 'border-white/[0.08] text-neutral-400 hover:text-white'
-                  }`}
-                >
-                  ROOM EQ
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setHudOpen((v) => !v)}
-                aria-pressed={hudOpen}
-                className={`px-1.5 py-0.2 rounded border text-[6.5px] font-bold cursor-pointer ${
-                  hudOpen ? 'border-amber-400/50 bg-amber-400/15 text-amber-200' : 'border-white/[0.08] text-neutral-400 hover:text-white'
-                }`}
-                title="Ẩn/Hiện bảng núm xoay nổi EQ"
-              >
-                HUD
-              </button>
-              <button
-                type="button"
-                onClick={() => onResetCh15Flat(selectedChannel.id)}
-                title="Đưa toàn bộ EQ kênh về phẳng 0 dB"
-                className="px-1.5 py-0.2 rounded text-[6.5px] font-bold text-neutral-400 hover:text-white cursor-pointer"
-              >
-                FLAT
-              </button>
-              {onUpdateChannel && (() => {
-                const activeSlot = abStoreRef.current[selectedChannel.id]?.active ?? 'A';
-                void abTick;
-                return (
-                  <div className="flex items-center gap-0.5 bg-black/40 border border-white/[0.07] rounded px-0.5 py-0.2">
-                    <button
-                      type="button"
-                      data-testid="eq-ab-toggle"
-                      onClick={() => {
-                        const res = swapChannelAbSlot(abStoreRef.current[selectedChannel.id], selectedChannel);
-                        abStoreRef.current[selectedChannel.id] = res.nextState;
-                        onUpdateChannel(selectedChannel.id, res.patch);
-                        setAbTick((v) => v + 1);
-                      }}
-                      title={`So sánh thật cấu hình EQ/Dyn A & B trên ${selectedChannel.code} (đang dùng ${activeSlot})`}
-                      className="px-1 py-0.2 rounded text-[6.5px] font-extrabold cursor-pointer"
-                    >
-                      <span className={activeSlot === 'A' ? 'text-amber-300' : 'text-neutral-500'}>A</span>
-                      <span className="text-neutral-600 mx-0.5">/</span>
-                      <span className={activeSlot === 'B' ? 'text-sky-300' : 'text-neutral-500'}>B</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const res = copyActiveAbSlotToInactive(abStoreRef.current[selectedChannel.id], selectedChannel);
-                        abStoreRef.current[selectedChannel.id] = res.nextState;
-                        setAbTick((v) => v + 1);
-                      }}
-                      title={`Sao chép cấu hình ${activeSlot} sang ${activeSlot === 'A' ? 'B' : 'A'} để so sánh tinh chỉnh`}
-                      className="px-1 py-0.2 rounded text-[6px] font-bold text-neutral-400 hover:text-white cursor-pointer"
-                    >
-                      {activeSlot}→{activeSlot === 'A' ? 'B' : 'A'}
-                    </button>
-                  </div>
-                );
-              })()}
-            </div>
-
-            <div className="flex items-center gap-1.5 text-[6.5px] font-mono-tech shrink-0">
-              <span
-                ref={clipBadgeRef}
-                onClick={() => {
-                  clipLatchRef.current = false;
-                }}
-                title="Nhấn để xóa cảnh báo CLIP"
-                className="px-1 py-0.2 rounded border text-[6px] font-extrabold tracking-wider cursor-pointer"
-                style={{ opacity: 0.28, backgroundColor: '#0f172a', color: '#64748b', borderColor: '#334155' }}
-              >
-                CLIP
-              </span>
-              <span className="text-lime-300/90 tabular-nums">
-                <span ref={tpRef}>-14.2 dBTP</span>
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setEqRangeDb((r) => (r === 6 ? 12 : r === 12 ? 18 : r === 18 ? 30 : 6))
-                }
-                title="Đổi biên độ hiển thị dB (±6 / ±12 / ±18 / ±30 dB)"
-                className="px-1.5 py-0.2 rounded bg-amber-400/15 border border-amber-400/60 text-amber-300 font-extrabold text-[6.8px] hover:bg-amber-400/25 cursor-pointer tabular-nums"
-              >
-                {eqRangeDb} dB
-              </button>
-              <button
-                type="button"
-                onClick={() => setRtaHoldOn((v) => !v)}
-                aria-pressed={rtaHoldOn}
-                className={`px-1 py-0.2 rounded text-[6.5px] font-bold cursor-pointer ${
-                  rtaHoldOn ? 'text-amber-300' : 'text-neutral-500 hover:text-neutral-300'
-                }`}
-              >
-                HOLD
-              </button>
-            </div>
-          </div>
-
           {/* Main Pro-Q 4 Canvas + Floating Curved Controller + Slim Neon Stereo Meter Rail */}
           <div className="flex-1 min-h-0 flex relative">
             <div className="flex-1 min-w-0 min-h-0 relative">

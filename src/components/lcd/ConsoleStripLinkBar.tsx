@@ -91,8 +91,8 @@ export const ConsoleStripLinkBar: React.FC<ConsoleStripLinkBarProps> = ({
       <div className="flex items-center gap-0.5 shrink-0">
         <button
           type="button"
-          onClick={() => onNavigatePage('SETUP', ch.isMaster ? 'connect' : 'channels')}
-          title={`Nguồn vào của ${ch.code}: ${s.inputLabel} (Nhấp để mở Setup/Input)`}
+          onClick={() => onNavigatePage('SETUP', 'connect')}
+          title={`Nguồn vào của ${ch.code}: ${s.inputLabel} (Nhấp để mở Setup Kết nối)`}
           className={nodeCls(activeLcdPage === 'SETUP' || activeLcdPage === 'CONNECT', s.inputLive, 'sky')}
         >
           <span className={`w-1.5 h-1.5 rounded-full ${inputRoute ? 'bg-emerald-400' : s.inputLive ? 'bg-sky-400' : 'bg-slate-600'}`} />

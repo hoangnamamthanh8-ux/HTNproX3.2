@@ -334,11 +334,21 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-y-auto pr-1">
-      {/* Unified Single-Row Header: Sub-Tabs + Live Summary + Primary Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 pb-1.5 shrink-0">
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* 4D Unified Header: Title + Sub-Tabs + Live Telemetry + Chunky 3D Actions */}
+      <div className="io4d-card px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span
+              className={`io4d-led ${anyAudioActive ? 'bg-emerald-400 io4d-led-blink-fast' : 'bg-sky-400 io4d-led-blink'}`}
+              style={{ boxShadow: anyAudioActive ? '0 0 10px #22c55e' : '0 0 10px #38bdf8' }}
+            />
+            <span className="text-[10px] font-extrabold tracking-wide text-white whitespace-nowrap">
+              HTNproX · Cài đặt I/O
+            </span>
+          </div>
+
           <div
-            className="flex items-center gap-1 bg-slate-950/80 border border-slate-800 rounded p-0.5"
+            className="flex items-center gap-1 bg-black/45 border border-sky-400/25 rounded-lg p-0.5"
             role="tablist"
             aria-label="Setup & Connectivity Sections"
           >
@@ -357,10 +367,8 @@ export const SetupView: React.FC<SetupViewProps> = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setSubTab(id)}
-                  className={`px-2.5 py-1 rounded text-[8px] font-extrabold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-sky-600/90 text-white shadow-sm'
-                      : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                  className={`io4d-chip px-2 py-0.5 text-[7.5px] whitespace-nowrap shrink-0 ${
+                    active ? 'is-blue' : ''
                   }`}
                 >
                   {lbl}
@@ -369,23 +377,25 @@ export const SetupView: React.FC<SetupViewProps> = ({
             })}
           </div>
 
-          <span
-            className={`px-2 py-0.5 rounded border text-[7.5px] font-mono-tech font-bold whitespace-nowrap tabular-nums ${
-              anyAudioActive
-                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                : 'bg-slate-900 border-slate-800 text-slate-300'
-            }`}
-          >
-            IN {activeInCount} · OUT {activeOutCount} · {Math.round(audioTelemetry.sampleRate / 1000)}kHz / {audioTelemetry.baseLatencyMs}ms
-          </span>
+          <div className="flex items-center gap-1 text-[7px] font-mono-tech font-extrabold tabular-nums">
+            <span className={`io4d-chip px-2 py-0.5 pointer-events-none ${activeInCount > 0 ? 'is-green' : ''}`}>
+              IN {activeInCount}
+            </span>
+            <span className={`io4d-chip px-2 py-0.5 pointer-events-none ${activeOutCount > 0 ? 'is-blue' : ''}`}>
+              OUT {activeOutCount}
+            </span>
+            <span className="px-2 py-0.5 rounded-md border border-sky-400/35 bg-black/45 text-sky-200 whitespace-nowrap">
+              {Math.round(audioTelemetry.sampleRate / 1000)}kHz / {audioTelemetry.baseLatencyMs}ms
+            </span>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1.5">
           {audioTelemetry.state === 'suspended' && (
             <button
               type="button"
               onClick={onResumeAudio}
-              className="hw-btn px-2 py-1 rounded text-[7.5px] font-extrabold active-green whitespace-nowrap shrink-0"
+              className="io4d-btn3d io4d-btn-green px-2.5 py-1 text-[7.5px] whitespace-nowrap shrink-0"
               title="Đánh thức AudioContext đang tạm ngủ"
             >
               ▶ Bật DSP
@@ -394,7 +404,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
           <button
             type="button"
             onClick={onAutoConnectSoundcardPair}
-            className="hw-btn px-2.5 py-1 rounded text-[7.5px] font-extrabold active-green whitespace-nowrap shrink-0"
+            className="io4d-btn3d io4d-btn-lime px-3 py-1 text-[7.8px] whitespace-nowrap shrink-0"
             title="Tự động nhận diện & kết nối Soundcard USB thật đang cắm cho cả Input & Output"
           >
             ⚡ Kết nối nhanh
@@ -405,14 +415,14 @@ export const SetupView: React.FC<SetupViewProps> = ({
               onScanUsbDevices();
               onScanMidi();
             }}
-            className="hw-btn px-2 py-1 rounded text-[7.5px] font-bold text-sky-300 whitespace-nowrap shrink-0"
+            className="io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.5px] text-sky-200 whitespace-nowrap shrink-0"
           >
             🔍 Quét
           </button>
           <button
             type="button"
             onClick={onOpenHwModal}
-            className="hw-btn px-2 py-1 rounded text-[7.5px] font-bold text-cyan-300 whitespace-nowrap shrink-0"
+            className="io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.5px] text-cyan-200 whitespace-nowrap shrink-0"
           >
             I/O Manager
           </button>
@@ -420,7 +430,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
             <button
               type="button"
               onClick={onDisconnectAllSoundcards}
-              className="hw-btn px-2 py-1 rounded text-[7.5px] font-extrabold active-red whitespace-nowrap shrink-0"
+              className="io4d-btn3d io4d-btn-red px-2.5 py-1 text-[7.5px] whitespace-nowrap shrink-0"
               title="Ngắt tất cả Soundcard IN/OUT đang kết nối"
             >
               ⏹ Ngắt
@@ -429,234 +439,261 @@ export const SetupView: React.FC<SetupViewProps> = ({
         </div>
       </div>
 
-      {/* SUB-TAB 1: CONNECTIVITY & SOUNDCARD */}
+      {/* SUB-TAB 1: 4D CONNECTIVITY & SOUNDCARD */}
       {subTab === 'connect' && (
         <div className="flex-1 min-h-0 flex flex-col gap-2">
-          {/* Quick Soundcard IN / OUT Hero Card */}
-          <div className="bg-[#080d17] border border-slate-700/80 rounded-md p-2.5 flex flex-col gap-2 shrink-0">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
-              {/* Quick IN */}
-              <div className="flex flex-col gap-1 bg-slate-950/90 border border-slate-800 rounded p-2">
-                <div className="flex items-center justify-between text-[7.5px] font-extrabold uppercase">
-                  <span className="text-amber-300">Ngõ vào nhanh (IN)</span>
-                  <span className={isQuickInConnected ? 'text-emerald-300' : 'text-slate-500'}>
-                    {isQuickInConnected ? '● Đang nối' : 'Chưa nối'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <select
-                    aria-label="Chọn Soundcard Input"
-                    value={effectiveInDev?.deviceId || ''}
-                    onChange={(e) => onSelectAudioDeviceId(e.target.value)}
-                    className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[8px] font-mono-tech text-sky-200"
-                  >
-                    {audioDevices.length === 0 ? (
-                      <option value="">-- Chưa có Soundcard IN --</option>
-                    ) : (
-                      audioDevices.map((d) => (
-                        <option key={d.deviceId} value={d.deviceId}>
-                          {d.shortLabel} ({d.driverKind})
-                        </option>
-                      ))
-                    )}
-                  </select>
-                  <select
-                    aria-label="Kênh Soundcard Input"
-                    value={quickInChId}
-                    onChange={(e) => setQuickInChId(Number(e.target.value))}
-                    className="bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-[8px] font-mono-tech font-bold text-amber-300 shrink-0"
-                  >
-                    {inputChannels.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.code}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!effectiveInDev) {
-                        onAutoConnectSoundcardPair();
-                        return;
-                      }
-                      if (isQuickInConnected) {
-                        onToggleMultiInput(
-                          effectiveInDev.deviceId,
-                          effectiveInDev.shortLabel,
-                          effectiveInRoute?.chId ?? quickInChId,
-                          false,
-                        );
-                      } else {
-                        onConnectSoundcardInput(effectiveInDev.deviceId, effectiveInDev.shortLabel, quickInChId);
-                      }
-                    }}
-                    className={`hw-btn px-2.5 py-1 rounded text-[8px] font-extrabold whitespace-nowrap shrink-0 ${
-                      isQuickInConnected ? 'active-red' : 'active-green'
-                    }`}
-                  >
-                    {isQuickInConnected ? 'Ngắt IN' : 'Kết nối IN'}
-                  </button>
-                </div>
-              </div>
+          {/* 4D Live Animated SVG Wiring Diagram */}
+          <div className="io4d-card px-2 py-1.5 shrink-0 overflow-hidden">
+            <svg
+              viewBox="0 0 800 124"
+              className="w-full h-[88px] md:h-[98px] select-none"
+              role="img"
+              aria-label="Sơ đồ đấu nối USB Soundcard IN vào Mixer HTNproX và xuất ra USB Soundcard OUT"
+            >
+              <defs>
+                <linearGradient id="io4d-g-in" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#fde68a" stopOpacity="0.24" />
+                  <stop offset="100%" stopColor="#854d0e" stopOpacity="0.16" />
+                </linearGradient>
+                <linearGradient id="io4d-g-mix" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.28" />
+                  <stop offset="100%" stopColor="#0f2947" stopOpacity="0.65" />
+                </linearGradient>
+                <linearGradient id="io4d-g-out" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#60a5fa" stopOpacity="0.24" />
+                  <stop offset="100%" stopColor="#1e3a8a" stopOpacity="0.22" />
+                </linearGradient>
+              </defs>
 
-              {/* Quick OUT */}
-              <div className="flex flex-col gap-1 bg-slate-950/90 border border-slate-800 rounded p-2">
-                <div className="flex items-center justify-between text-[7.5px] font-extrabold uppercase">
-                  <span className="text-emerald-300">Ngõ ra nhanh (OUT)</span>
-                  <span className={isQuickOutConnected ? 'text-sky-300' : 'text-slate-500'}>
-                    {isQuickOutConnected ? '● Đang nối' : 'Chưa nối'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <select
-                    aria-label="Chọn Soundcard Output"
-                    value={effectiveOutDev?.deviceId || ''}
-                    onChange={(e) => setSelectedOutDeviceId(e.target.value)}
-                    className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[8px] font-mono-tech text-emerald-200"
-                  >
-                    {outputDevices.length === 0 ? (
-                      <option value="">-- Chưa có Soundcard OUT --</option>
-                    ) : (
-                      outputDevices.map((d) => (
-                        <option key={d.deviceId} value={d.deviceId}>
-                          {d.shortLabel}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                  <select
-                    aria-label="Bus Soundcard Output"
-                    value={quickOutBus}
-                    onChange={(e) => setQuickOutBus(e.target.value as OutputBusTarget)}
-                    className="bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-[8px] font-mono-tech font-bold text-sky-300 shrink-0"
-                  >
-                    {OUTPUT_BUS_TARGETS.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.label}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!effectiveOutDev) {
-                        onUnlockAndScanDevices();
-                        return;
-                      }
-                      onToggleMultiOutput(
-                        effectiveOutDev.deviceId,
-                        effectiveOutDev.shortLabel,
-                        effectiveOutRoute?.bus ?? quickOutBus,
-                        !isQuickOutConnected,
-                      );
-                    }}
-                    className={`hw-btn px-2.5 py-1 rounded text-[8px] font-extrabold whitespace-nowrap shrink-0 ${
-                      isQuickOutConnected ? 'active-red' : 'active-blue'
-                    }`}
-                  >
-                    {isQuickOutConnected ? 'Ngắt OUT' : 'Kết nối OUT'}
-                  </button>
-                </div>
-              </div>
-            </div>
+              {/* Animated Signal Wires */}
+              <path
+                d="M172 62 C215 62 215 62 252 62"
+                fill="none"
+                stroke={isQuickInConnected || activeInCount > 0 ? '#4ade80' : '#475569'}
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                className={isQuickInConnected || activeInCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+              />
+              <path
+                d="M332 62 L354 62"
+                fill="none"
+                stroke={isQuickInConnected || activeInCount > 0 ? '#22d3ee' : '#475569'}
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                className={isQuickInConnected || activeInCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+              />
+              <path
+                d="M446 62 C472 62 472 28 506 28"
+                fill="none"
+                stroke={quickOutBus === 'MAIN_LR' || activeOutCount > 0 ? '#3b82f6' : '#475569'}
+                strokeWidth="3"
+                strokeLinecap="round"
+                className={isQuickOutConnected || activeOutCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+              />
+              <path
+                d="M446 62 L506 62"
+                fill="none"
+                stroke={quickOutBus === 'IEM1' || quickOutBus === 'MTX1' || activeOutCount > 1 ? '#22d3ee' : '#475569'}
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                className={isQuickOutConnected || activeOutCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+              />
+              <path
+                d="M446 62 C472 62 472 96 506 96"
+                fill="none"
+                stroke={quickOutBus.startsWith('MON') || activeOutCount > 2 ? '#a855f7' : '#475569'}
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                className={isQuickOutConnected || activeOutCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+              />
+              <path
+                d="M588 28 C616 28 616 62 636 62"
+                fill="none"
+                stroke={isQuickOutConnected || activeOutCount > 0 ? '#60a5fa' : '#475569'}
+                strokeWidth="3"
+                strokeLinecap="round"
+                className={isQuickOutConnected || activeOutCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+              />
+              <path
+                d="M588 62 L636 62"
+                fill="none"
+                stroke={isQuickOutConnected || activeOutCount > 0 ? '#38bdf8' : '#475569'}
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                className={isQuickOutConnected || activeOutCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+              />
+              <path
+                d="M588 96 C616 96 616 62 636 62"
+                fill="none"
+                stroke={isQuickOutConnected || activeOutCount > 0 ? '#818cf8' : '#475569'}
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                className={isQuickOutConnected || activeOutCount > 0 ? 'io4d-wire-flow' : 'io4d-wire-idle'}
+              />
 
-            {/* Compact Single-Row Audio Options */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-800/80 pt-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <select
-                  aria-label="Audio Driver Profile"
-                  value={winAudioProfile}
-                  onChange={(e) => onChangeWinAudioProfile(e.target.value as WinAudioProfile)}
-                  className="bg-slate-950 border border-slate-700 rounded px-2 py-0.5 text-[7.5px] font-mono-tech font-bold text-emerald-300"
-                >
-                  <option value="WASAPI_48K">WASAPI 48kHz</option>
-                  <option value="LOW_LATENCY">Low-Latency 48kHz</option>
-                  <option value="WASAPI_44K">USB 1.1 · 44.1kHz</option>
-                </select>
-                <select
-                  aria-label="USB Channel Split Mode"
-                  value={winSplitMode}
-                  onChange={(e) => onChangeWinSplitMode(e.target.value as WinSoundcardMode)}
-                  className="bg-slate-950 border border-slate-700 rounded px-2 py-0.5 text-[7.5px] font-mono-tech font-bold text-amber-300"
-                >
-                  <option value="STEREO_SPLIT">Split L/R → 2CH</option>
-                  <option value="MULTI_CH">Multi-CH (1..8)</option>
-                  <option value="MONO">Mono 1→1</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={onToggleMuteDefaultOut}
-                  aria-pressed={muteDefaultOut}
-                  title="Tắt loa mặc định hệ thống khi xuất qua Soundcard ngoài"
-                  className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-bold whitespace-nowrap shrink-0 ${
-                    muteDefaultOut ? 'active-yellow' : 'text-slate-300'
-                  }`}
-                >
-                  {muteDefaultOut ? '🔇 Tắt loa máy' : '🔈 Loa máy ON'}
-                </button>
-              </div>
+              {/* Left Node: USB Soundcard IN */}
+              <rect x="14" y="22" width="158" height="80" rx="12" fill="url(#io4d-g-in)" stroke="#facc15" strokeWidth="1.8" />
+              <circle cx="38" cy="52" r="10" fill="#0f172a" stroke="#fde047" strokeWidth="1.5" />
+              <circle cx="34" cy="50" r="1.6" fill="#fef08a" />
+              <circle cx="42" cy="50" r="1.6" fill="#fef08a" />
+              <circle cx="38" cy="56" r="1.6" fill="#fef08a" />
+              <text x="56" y="48" fill="#fef08a" fontSize="10.5" fontWeight="800">USB Soundcard IN</text>
+              <text x="56" y="63" fill="#e2e8f0" fontSize="8.5" fontWeight="600">
+                {(effectiveInDev?.shortLabel || 'Chưa chọn').slice(0, 18)}
+              </text>
+              <text x="26" y="88" fill={activeInCount > 0 ? '#86efac' : '#94a3b8'} fontSize="8.5" fontWeight="700">
+                ● {activeInCount > 0 ? `${activeInCount} thiết bị LIVE` : 'XLR / TRS Chờ kết nối'}
+              </text>
 
-              <div className="flex flex-wrap items-center gap-1">
-                <button
-                  type="button"
-                  onClick={onUnlockAndScanDevices}
-                  className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-bold whitespace-nowrap shrink-0 ${
-                    micPermission === 'granted' ? 'text-emerald-300' : 'text-amber-300'
-                  }`}
-                >
-                  {micPermission === 'granted' ? '✓ Mic OK' : 'Cấp quyền Mic'}
-                </button>
-                <button
-                  type="button"
-                  onClick={onToggleAutoHotplug}
-                  aria-pressed={autoHotplug}
-                  className={`hw-btn px-2 py-0.5 rounded text-[7.5px] font-bold whitespace-nowrap shrink-0 ${
-                    autoHotplug ? 'active-green' : 'text-slate-400'
-                  }`}
-                >
-                  Hotplug {autoHotplug ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenWinSoundSettings}
-                  className="hw-btn px-2 py-0.5 rounded text-[7.5px] font-bold text-sky-300 whitespace-nowrap shrink-0"
-                >
-                  {isMacHost ? 'Audio MIDI' : 'Win Sound'}
-                </button>
-              </div>
-            </div>
+              {/* Channel Pill */}
+              <rect x="252" y="42" width="80" height="40" rx="10" fill="#06281a" stroke="#4ade80" strokeWidth="1.6" />
+              <text x="292" y="59" textAnchor="middle" fill="#86efac" fontSize="10.5" fontWeight="800">
+                CH{String(quickInChId).padStart(2, '0')}
+              </text>
+              <text x="292" y="73" textAnchor="middle" fill="#bbf7d0" fontSize="7.5" fontWeight="700">
+                {winSplitMode === 'STEREO_SPLIT' ? 'L/R → 2CH' : winSplitMode === 'MULTI_CH' ? 'USB 1–8' : 'MONO'}
+              </text>
+
+              {/* Center Node: MIXER HTNproX */}
+              <rect x="354" y="20" width="92" height="84" rx="14" fill="url(#io4d-g-mix)" stroke="#22d3ee" strokeWidth="2.2" />
+              <text x="400" y="50" textAnchor="middle" fill="#cffafe" fontSize="10.5" fontWeight="900">MIXER</text>
+              <text x="400" y="65" textAnchor="middle" fill="#ffffff" fontSize="11.5" fontWeight="900">HTNproX</text>
+              <text x="400" y="82" textAnchor="middle" fill="#7dd3fc" fontSize="8" fontWeight="700">
+                {Math.round(audioTelemetry.sampleRate / 1000)}kHz · {audioTelemetry.baseLatencyMs}ms
+              </text>
+
+              {/* Output Bus Pills */}
+              <rect x="506" y="14" width="82" height="28" rx="8" fill="#0d2a5c" stroke={quickOutBus === 'MAIN_LR' ? '#60a5fa' : '#334155'} strokeWidth="1.5" />
+              <text x="547" y="32" textAnchor="middle" fill="#dbeafe" fontSize="9.5" fontWeight="800">MAIN L/R</text>
+
+              <rect x="506" y="48" width="82" height="28" rx="8" fill="#082f49" stroke={quickOutBus === 'IEM1' || quickOutBus === 'MTX1' ? '#22d3ee' : '#334155'} strokeWidth="1.5" />
+              <text x="547" y="66" textAnchor="middle" fill="#cffafe" fontSize="9.5" fontWeight="800">IEM / MTX</text>
+
+              <rect x="506" y="82" width="82" height="28" rx="8" fill="#1e1b4b" stroke={quickOutBus.startsWith('MON') ? '#a855f7' : '#334155'} strokeWidth="1.5" />
+              <text x="547" y="100" textAnchor="middle" fill="#e9d5ff" fontSize="9.5" fontWeight="800">MON</text>
+
+              {/* Right Node: USB Soundcard OUT */}
+              <rect x="636" y="22" width="150" height="80" rx="12" fill="url(#io4d-g-out)" stroke="#60a5fa" strokeWidth="1.8" />
+              <circle cx="660" cy="52" r="10" fill="#0f172a" stroke="#93c5fd" strokeWidth="1.5" />
+              <circle cx="656" cy="50" r="1.6" fill="#bfdbfe" />
+              <circle cx="664" cy="50" r="1.6" fill="#bfdbfe" />
+              <circle cx="660" cy="56" r="1.6" fill="#bfdbfe" />
+              <text x="678" y="48" fill="#bfdbfe" fontSize="10" fontWeight="800">Soundcard OUT</text>
+              <text x="678" y="63" fill="#e2e8f0" fontSize="8.5" fontWeight="600">
+                {(effectiveOutDev?.shortLabel || 'Chưa chọn').slice(0, 16)}
+              </text>
+              <text x="648" y="88" fill={activeOutCount > 0 ? '#93c5fd' : '#94a3b8'} fontSize="8.5" fontWeight="700">
+                ● {activeOutCount > 0 ? `${activeOutCount} ngõ ra đang bật` : 'FOH / IEM Chờ kết nối'}
+              </text>
+            </svg>
           </div>
 
-          {/* Device Lists: Input & Output Side by Side */}
+          {/* 2-Column 4D IN & OUT Cards */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 shrink-0">
-            {/* Multi-Input Devices */}
-            <div className="bg-[#080c14] border border-slate-800 rounded-md p-2 flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-1 border-b border-slate-800/80 pb-1">
-                <span className="text-[8.5px] font-extrabold text-amber-300 uppercase">
-                  Thiết bị Input ({audioDevices.length})
-                </span>
+            {/* LEFT: 4D INPUT CARD */}
+            <div className={`io4d-card io4d-card-in p-2.5 flex flex-col gap-2 ${isQuickInConnected || activeInCount > 0 ? 'is-live' : ''}`}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`io4d-led ${activeInCount > 0 ? 'bg-emerald-400 io4d-led-blink-fast' : 'bg-amber-400'}`}
+                    style={{ boxShadow: activeInCount > 0 ? '0 0 10px #22c55e' : '0 0 8px #facc15' }}
+                  />
+                  <span className="text-[8.5px] font-extrabold text-emerald-200 uppercase tracking-wide">
+                    Ngõ vào nhanh · IN ({audioDevices.length})
+                  </span>
+                </div>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => onScanUsbDevices()}
-                    className="hw-btn px-2 py-0.5 rounded text-[7px] font-bold text-sky-300 whitespace-nowrap"
+                    className="io4d-chip text-[6.8px]"
                   >
                     Quét lại
                   </button>
                   <button
                     type="button"
                     onClick={() => onRoutePreferredKind('USB18')}
-                    className="hw-btn px-2 py-0.5 rounded text-[7px] font-bold text-emerald-300 whitespace-nowrap"
+                    className="io4d-chip is-yellow text-[6.8px]"
                   >
                     USB 1–8
                   </button>
                 </div>
               </div>
 
-              <div className="space-y-1 max-h-[156px] overflow-y-auto pr-0.5">
+              <select
+                aria-label="Chọn Soundcard Input"
+                value={effectiveInDev?.deviceId || ''}
+                onChange={(e) => onSelectAudioDeviceId(e.target.value)}
+                className="io4d-sel w-full text-[8px] font-mono-tech"
+              >
                 {audioDevices.length === 0 ? (
-                  <div className="text-[7.5px] text-slate-400 bg-slate-950/80 border border-dashed border-slate-800 rounded px-2.5 py-3 text-center">
-                    Chưa phát hiện Soundcard Input. Cắm USB và bấm <strong>Quét</strong> hoặc <strong>Cấp quyền Mic</strong>.
+                  <option value="">-- Chưa có Soundcard IN --</option>
+                ) : (
+                  audioDevices.map((d) => (
+                    <option key={d.deviceId} value={d.deviceId}>
+                      {d.shortLabel} ({d.driverKind})
+                    </option>
+                  ))
+                )}
+              </select>
+
+              {/* Interactive CH01..CH12 Chip Grid */}
+              <div className="grid grid-cols-6 gap-1">
+                {inputChannels.slice(0, 12).map((c) => {
+                  const active = quickInChId === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setQuickInChId(c.id)}
+                      className={`io4d-chip text-[6.8px] font-mono-tech ${active ? 'is-green' : ''}`}
+                    >
+                      {c.code}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!effectiveInDev) {
+                    onAutoConnectSoundcardPair();
+                    return;
+                  }
+                  if (isQuickInConnected) {
+                    onToggleMultiInput(
+                      effectiveInDev.deviceId,
+                      effectiveInDev.shortLabel,
+                      effectiveInRoute?.chId ?? quickInChId,
+                      false,
+                    );
+                  } else {
+                    onConnectSoundcardInput(effectiveInDev.deviceId, effectiveInDev.shortLabel, quickInChId);
+                  }
+                }}
+                className={`io4d-btn3d w-full py-1.5 text-[8.5px] ${
+                  isQuickInConnected ? 'io4d-btn-red' : 'io4d-btn-green'
+                }`}
+              >
+                {isQuickInConnected
+                  ? `⏹ Ngắt IN (${effectiveInDev?.shortLabel || ''})`
+                  : `🔌 Kết nối IN → CH${String(quickInChId).padStart(2, '0')}`}
+              </button>
+
+              {/* Real Multi-Input Device List or 4D Radar Empty State */}
+              <div className="space-y-1 max-h-[132px] overflow-y-auto pr-0.5">
+                {audioDevices.length === 0 ? (
+                  <div className="io4d-dashed-box px-3 py-2.5 flex items-center gap-3">
+                    <div className="io4d-radar">
+                      <div className="io4d-radar-sweep" />
+                    </div>
+                    <div className="text-[7.5px] text-slate-300 leading-snug">
+                      <div className="font-extrabold text-emerald-200 mb-0.5">
+                        Đang chờ Soundcard Input...
+                      </div>
+                      Cắm cáp USB và bấm <strong>Quét</strong> hoặc <strong>Cấp quyền Mic</strong>.
+                    </div>
                   </div>
                 ) : (
                   audioDevices.map((d, idx) => {
@@ -669,23 +706,23 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     return (
                       <div
                         key={d.deviceId || `in-${idx}`}
-                        className={`flex items-center justify-between gap-1.5 rounded border px-2 py-1.5 ${
-                          enabled ? 'bg-emerald-950/35 border-emerald-500/50' : 'bg-slate-950 border-slate-800'
+                        className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 ${
+                          enabled ? 'bg-emerald-950/45 border-emerald-400/65' : 'bg-black/35 border-slate-700/70'
                         }`}
                       >
                         <div className="flex items-center gap-1.5 min-w-0 flex-1">
                           <span
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                              enabled ? 'bg-emerald-400' : 'bg-slate-600'
+                            className={`io4d-led !w-[6px] !h-[6px] ${
+                              enabled ? 'bg-emerald-400 io4d-led-blink-fast' : 'bg-slate-600'
                             }`}
                           />
                           <span
-                            className="text-[8px] font-bold text-slate-200 truncate"
+                            className="text-[7.6px] font-bold text-slate-100 truncate"
                             title={`${d.label}${d.usbVidPid ? ` • ${d.usbVidPid}` : ''} — ${spec.hint}`}
                           >
                             {d.shortLabel}
                           </span>
-                          <span className="px-1 py-0.2 rounded border border-slate-700 bg-slate-900 text-[5.8px] font-mono-tech font-bold text-sky-300 shrink-0 hidden sm:inline">
+                          <span className="px-1 py-0.2 rounded border border-slate-700 bg-slate-900 text-[5.6px] font-mono-tech font-bold text-sky-300 shrink-0 hidden sm:inline">
                             {spec.brand}
                           </span>
                           {spec.tier !== 'generic' && (
@@ -696,7 +733,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                                 onChangeWinSplitMode(spec.recommendedSplit);
                               }}
                               title={`Tự động tối ưu cho ${d.shortLabel}: ${spec.hint}`}
-                              className="px-1 py-0.2 rounded bg-sky-900/50 border border-sky-500/50 hover:bg-sky-800 text-[5.8px] font-bold text-sky-200 shrink-0 cursor-pointer hidden md:inline"
+                              className="io4d-chip text-[5.8px] !py-[1px] !px-1.5 hidden md:inline"
                             >
                               Tối ưu
                             </button>
@@ -716,7 +753,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                           onChange={(e) =>
                             onChangeMultiInputChannel(d.deviceId, d.shortLabel, Number(e.target.value))
                           }
-                          className="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-mono-tech font-bold text-amber-300 shrink-0 max-w-[92px]"
+                          className="io4d-sel !py-0.5 !px-1.5 text-[7px] font-mono-tech text-amber-300 shrink-0 max-w-[88px]"
                         >
                           {inputChannels.map((ic) => (
                             <option key={ic.id} value={ic.id}>
@@ -731,8 +768,8 @@ export const SetupView: React.FC<SetupViewProps> = ({
                           onClick={() =>
                             onToggleMultiInput(d.deviceId, d.shortLabel, targetChId, !enabled)
                           }
-                          className={`hw-btn px-2 py-0.5 rounded text-[7px] font-extrabold whitespace-nowrap shrink-0 ${
-                            enabled ? 'active-green' : 'text-emerald-300'
+                          className={`io4d-chip text-[6.8px] whitespace-nowrap shrink-0 ${
+                            enabled ? 'is-green' : ''
                           }`}
                         >
                           {enabled ? 'LIVE' : 'Nối'}
@@ -744,21 +781,93 @@ export const SetupView: React.FC<SetupViewProps> = ({
               </div>
             </div>
 
-            {/* Multi-Output Devices */}
-            <div className="bg-[#080c14] border border-slate-800 rounded-md p-2 flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-1 border-b border-slate-800/80 pb-1">
-                <span className="text-[8.5px] font-extrabold text-emerald-300 uppercase">
-                  Thiết bị Output ({activeOutCount}/{effectiveOutDevices.length})
-                </span>
-                <span className="text-[7px] font-mono-tech text-slate-400">
+            {/* RIGHT: 4D OUTPUT CARD */}
+            <div className={`io4d-card io4d-card-out p-2.5 flex flex-col gap-2 ${isQuickOutConnected || activeOutCount > 0 ? 'is-live' : ''}`}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`io4d-led ${activeOutCount > 0 ? 'bg-sky-400 io4d-led-blink-fast' : 'bg-slate-500'}`}
+                    style={activeOutCount > 0 ? { boxShadow: '0 0 10px #38bdf8' } : undefined}
+                  />
+                  <span className="text-[8.5px] font-extrabold text-sky-200 uppercase tracking-wide">
+                    Ngõ ra nhanh · OUT ({activeOutCount}/{effectiveOutDevices.length})
+                  </span>
+                </div>
+                <span className="io4d-chip text-[6.8px] pointer-events-none">
                   {audioTelemetry.setSinkIdSupported ? 'Multi-Out' : 'Default Out'}
                 </span>
               </div>
 
-              <div className="space-y-1 max-h-[156px] overflow-y-auto pr-0.5">
+              <select
+                aria-label="Chọn Soundcard Output"
+                value={effectiveOutDev?.deviceId || ''}
+                onChange={(e) => setSelectedOutDeviceId(e.target.value)}
+                className="io4d-sel w-full text-[8px] font-mono-tech"
+              >
+                {outputDevices.length === 0 ? (
+                  <option value="">-- Chưa có Soundcard OUT --</option>
+                ) : (
+                  outputDevices.map((d) => (
+                    <option key={d.deviceId} value={d.deviceId}>
+                      {d.shortLabel}
+                    </option>
+                  ))
+                )}
+              </select>
+
+              {/* Interactive MAIN L/R | AUX | MON Output Bus Chips */}
+              <div className="grid grid-cols-3 gap-1">
+                {OUTPUT_BUS_TARGETS.slice(0, 6).map((b) => {
+                  const active = quickOutBus === b.id;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setQuickOutBus(b.id)}
+                      className={`io4d-chip text-[6.8px] font-mono-tech ${active ? 'is-blue' : ''}`}
+                    >
+                      {b.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!effectiveOutDev) {
+                    onUnlockAndScanDevices();
+                    return;
+                  }
+                  onToggleMultiOutput(
+                    effectiveOutDev.deviceId,
+                    effectiveOutDev.shortLabel,
+                    effectiveOutRoute?.bus ?? quickOutBus,
+                    !isQuickOutConnected,
+                  );
+                }}
+                className={`io4d-btn3d w-full py-1.5 text-[8.5px] ${
+                  isQuickOutConnected ? 'io4d-btn-red' : 'io4d-btn-blue'
+                }`}
+              >
+                {isQuickOutConnected
+                  ? `⏹ Ngắt OUT (${effectiveOutDev?.shortLabel || ''})`
+                  : `🔊 Kết nối OUT → ${quickOutBus}`}
+              </button>
+
+              {/* Real Multi-Output Device List or 4D Radar Empty State */}
+              <div className="space-y-1 max-h-[132px] overflow-y-auto pr-0.5">
                 {effectiveOutDevices.length === 0 ? (
-                  <div className="text-[7.5px] text-slate-400 bg-slate-950/80 border border-dashed border-slate-800 rounded px-2.5 py-3 text-center">
-                    Chưa có Soundcard Output đang cắm (tự ẩn thiết bị ảo Loopback / BlackHole).
+                  <div className="io4d-dashed-box px-3 py-2.5 flex items-center gap-3">
+                    <div className="io4d-radar">
+                      <div className="io4d-radar-sweep" />
+                    </div>
+                    <div className="text-[7.5px] text-slate-300 leading-snug">
+                      <div className="font-extrabold text-sky-200 mb-0.5">
+                        Đang chờ Soundcard Output...
+                      </div>
+                      Tự ẩn thiết bị ảo Loopback / BlackHole. Cắm Soundcard thật để xuất âm.
+                    </div>
                   </div>
                 ) : (
                   effectiveOutDevices.map((d, idx) => {
@@ -769,18 +878,18 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     return (
                       <div
                         key={d.deviceId || `out-${idx}`}
-                        className={`flex items-center justify-between gap-1.5 rounded border px-2 py-1.5 ${
-                          enabled ? 'bg-sky-950/40 border-sky-500/60' : 'bg-slate-950 border-slate-800'
+                        className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 ${
+                          enabled ? 'bg-sky-950/50 border-sky-400/65' : 'bg-black/35 border-slate-700/70'
                         }`}
                       >
                         <div className="flex items-center gap-1.5 min-w-0 flex-1">
                           <span
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                              enabled ? 'bg-sky-400' : 'bg-slate-600'
+                            className={`io4d-led !w-[6px] !h-[6px] ${
+                              enabled ? 'bg-sky-400 io4d-led-blink-fast' : 'bg-slate-600'
                             }`}
                           />
                           <span
-                            className="text-[8px] font-bold text-slate-200 truncate"
+                            className="text-[7.6px] font-bold text-slate-100 truncate"
                             title={route?.error || `${d.label}${d.usbVidPid ? ` • ${d.usbVidPid}` : ''}`}
                           >
                             {d.shortLabel}
@@ -796,7 +905,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                               e.target.value as OutputBusTarget,
                             )
                           }
-                          className="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[7.5px] font-mono-tech font-bold text-sky-300 shrink-0"
+                          className="io4d-sel !py-0.5 !px-1.5 text-[7px] font-mono-tech text-sky-300 shrink-0"
                         >
                           {OUTPUT_BUS_TARGETS.map((b) => (
                             <option key={b.id} value={b.id}>
@@ -808,7 +917,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                           type="button"
                           onClick={() => onTestOutputDevice(d.deviceId, d.shortLabel)}
                           title={`Phát thử tiếng Ping kiểm tra cổng ${d.shortLabel}`}
-                          className="hw-btn px-1.5 py-0.5 rounded text-[7px] font-bold text-amber-300 whitespace-nowrap shrink-0"
+                          className="io4d-chip is-yellow text-[6.8px] whitespace-nowrap shrink-0"
                         >
                           Ping
                         </button>
@@ -819,8 +928,8 @@ export const SetupView: React.FC<SetupViewProps> = ({
                           onClick={() =>
                             onToggleMultiOutput(d.deviceId, d.shortLabel, targetBus, !enabled)
                           }
-                          className={`hw-btn px-2 py-0.5 rounded text-[7px] font-extrabold whitespace-nowrap shrink-0 ${
-                            enabled ? 'active-blue' : 'text-sky-300'
+                          className={`io4d-chip text-[6.8px] whitespace-nowrap shrink-0 ${
+                            enabled ? 'is-blue' : ''
                           }`}
                         >
                           {enabled ? 'ON' : 'Nối'}
@@ -833,48 +942,114 @@ export const SetupView: React.FC<SetupViewProps> = ({
             </div>
           </div>
 
-          {/* Collapsible Advanced Drawers Toggle Bar (keeps main screen uncluttered) */}
+          {/* 4D Audio Options Bar */}
+          <div className="io4d-card px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                aria-label="Audio Driver Profile"
+                value={winAudioProfile}
+                onChange={(e) => onChangeWinAudioProfile(e.target.value as WinAudioProfile)}
+                className="io4d-sel !py-1 text-[7.3px] font-mono-tech text-emerald-300"
+              >
+                <option value="WASAPI_48K">WASAPI 48kHz</option>
+                <option value="LOW_LATENCY">Low-Latency 48kHz</option>
+                <option value="WASAPI_44K">USB 1.1 · 44.1kHz</option>
+              </select>
+              <select
+                aria-label="USB Channel Split Mode"
+                value={winSplitMode}
+                onChange={(e) => onChangeWinSplitMode(e.target.value as WinSoundcardMode)}
+                className="io4d-sel !py-1 text-[7.3px] font-mono-tech text-amber-300"
+              >
+                <option value="STEREO_SPLIT">Split L/R → 2CH</option>
+                <option value="MULTI_CH">Multi-CH (1..8)</option>
+                <option value="MONO">Mono 1→1</option>
+              </select>
+              <button
+                type="button"
+                onClick={onToggleMuteDefaultOut}
+                aria-pressed={muteDefaultOut}
+                title="Tắt loa mặc định hệ thống khi xuất qua Soundcard ngoài"
+                className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] whitespace-nowrap shrink-0 ${
+                  muteDefaultOut ? 'is-toggle-on text-amber-200' : 'text-slate-200'
+                }`}
+              >
+                {muteDefaultOut ? '🔇 Tắt loa máy' : '🔈 Loa máy ON'}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onUnlockAndScanDevices}
+                className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] whitespace-nowrap shrink-0 ${
+                  micPermission === 'granted' ? 'is-toggle-on text-emerald-200' : 'text-amber-200'
+                }`}
+              >
+                {micPermission === 'granted' ? '✓ Mic OK' : 'Cấp quyền Mic'}
+              </button>
+              <button
+                type="button"
+                onClick={onToggleAutoHotplug}
+                aria-pressed={autoHotplug}
+                className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] whitespace-nowrap shrink-0 ${
+                  autoHotplug ? 'is-toggle-on text-emerald-200' : 'text-slate-300'
+                }`}
+              >
+                Hotplug {autoHotplug ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenWinSoundSettings}
+                className="io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] text-sky-200 whitespace-nowrap shrink-0"
+              >
+                {isMacHost ? 'Audio MIDI' : 'Win Sound'}
+              </button>
+            </div>
+          </div>
+
+          {/* Collapsible 4D Advanced Drawers Toggle Bar */}
           <div className="flex flex-wrap items-center gap-1.5 shrink-0 pt-0.5">
             <button
               type="button"
               onClick={() => toggleDrawer('network')}
               aria-expanded={openDrawer === 'network'}
-              className={`hw-btn px-2.5 py-1 rounded text-[7.5px] font-bold flex items-center gap-1.5 whitespace-nowrap ${
-                openDrawer === 'network' ? 'active-blue' : 'text-slate-300'
+              className={`io4d-btn3d io4d-btn-dark px-3 py-1 text-[7.5px] flex items-center gap-1.5 whitespace-nowrap ${
+                openDrawer === 'network' ? 'is-toggle-on text-sky-200' : 'text-slate-200'
               }`}
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full ${netAnyConnected ? 'bg-emerald-400' : 'bg-slate-600'}`}
+                className={`io4d-led !w-[6px] !h-[6px] ${netAnyConnected ? 'bg-emerald-400 io4d-led-blink-fast' : 'bg-slate-600'}`}
               />
               <span>MIDI / LAN / Wi-Fi OSC</span>
-              <span className="text-[7px] opacity-75">{openDrawer === 'network' ? '▴' : '▾'}</span>
+              <span className="text-[7px] opacity-80">{openDrawer === 'network' ? '▴' : '▾'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => toggleDrawer('diag')}
               aria-expanded={openDrawer === 'diag'}
-              className={`hw-btn px-2.5 py-1 rounded text-[7.5px] font-bold flex items-center gap-1.5 whitespace-nowrap ${
-                openDrawer === 'diag' ? 'active-blue' : 'text-slate-300'
+              className={`io4d-btn3d io4d-btn-dark px-3 py-1 text-[7.5px] flex items-center gap-1.5 whitespace-nowrap ${
+                openDrawer === 'diag' ? 'is-toggle-on text-sky-200' : 'text-slate-200'
               }`}
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full ${diagHasWarning ? 'bg-amber-400' : 'bg-emerald-400'}`}
+                className={`io4d-led !w-[6px] !h-[6px] ${diagHasWarning ? 'bg-amber-400' : 'bg-emerald-400'}`}
               />
               <span>Chẩn đoán</span>
-              <span className="text-[7px] opacity-75">{openDrawer === 'diag' ? '▴' : '▾'}</span>
+              <span className="text-[7px] opacity-80">{openDrawer === 'diag' ? '▴' : '▾'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => toggleDrawer('log')}
               aria-expanded={openDrawer === 'log'}
-              className={`hw-btn px-2.5 py-1 rounded text-[7.5px] font-bold flex items-center gap-1.5 whitespace-nowrap ${
-                openDrawer === 'log' ? 'active-blue' : 'text-slate-300'
+              className={`io4d-btn3d io4d-btn-dark px-3 py-1 text-[7.5px] flex items-center gap-1.5 whitespace-nowrap ${
+                openDrawer === 'log' ? 'is-toggle-on text-sky-200' : 'text-slate-200'
               }`}
             >
               <span>Nhật ký ({hwState.packetLogs.length})</span>
-              <span className="text-[7px] opacity-75">{openDrawer === 'log' ? '▴' : '▾'}</span>
+              <span className="text-[7px] opacity-80">{openDrawer === 'log' ? '▴' : '▾'}</span>
             </button>
           </div>
 

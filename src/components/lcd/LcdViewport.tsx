@@ -54,7 +54,6 @@ const AutoFbeView = React.lazy(() => import('./AutoFbeView').then((m) => ({ defa
 const ChEqView = React.lazy(() => import('./ChEqView').then((m) => ({ default: m.ChEqView })));
 const EffectsView = React.lazy(() => import('./EffectsView').then((m) => ({ default: m.EffectsView })));
 const HeaterDynView = React.lazy(() => import('./HeaterDynView').then((m) => ({ default: m.HeaterDynView })));
-const InOutPatchbayView = React.lazy(() => import('./InOutPatchbayView').then((m) => ({ default: m.InOutPatchbayView })));
 const MatrixMr32View = React.lazy(() => import('./MatrixMr32View').then((m) => ({ default: m.MatrixMr32View })));
 const SetupView = React.lazy(() => import('./SetupView').then((m) => ({ default: m.SetupView })));
 
@@ -315,7 +314,6 @@ const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
   { page: 'LIBRARY', label: 'HEATER DYN' },
   { page: 'EFFECTS', label: 'EFFECTS' },
   { page: 'AUTOFBE', label: 'AUTO FBE' },
-  { page: 'MUTEG', label: 'IN/OUT' },
   { page: 'MATRIX', label: 'MATRIX' },
 ];
 
@@ -1096,38 +1094,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
         )}
 
 
-        {activeLcdPage === 'MUTEG' && (
-          <InOutPatchbayView
-            channels={props.channels}
-            selectedChId={selectedChannel.id}
-            usbAudioActive={usbAudioActive}
-            muteGroups={props.muteGroups}
-            matrixMr32={props.matrixMr32}
-            outputDevices={props.outputDevices}
-            multiOutputRoutes={props.multiOutputRoutes}
-            onToggleMuteGroup={props.onToggleMuteGroup}
-            onAllMuteToggle={props.onAllMuteToggle}
-            onClearSolo={props.onClearSolo}
-            onSelectChannel={props.onSelectChannel}
-            onUpdateChannel={props.onUpdateChannel}
-            onUpdateMatrixBus={props.onUpdateMatrixBus}
-            onOpenEffectsSlot={(slotId) => {
-              props.onSelectFxSlot(slotId);
-              onSelectLcdPage('EFFECTS');
-            }}
-            onOpenConnect={() => {
-              if (props.onNavigatePage) props.onNavigatePage('SETUP', 'connect');
-              else onSelectLcdPage('CONNECT');
-            }}
-            onNavigatePage={(page) => {
-              if (props.onNavigatePage) props.onNavigatePage(page);
-              else onSelectLcdPage(page);
-            }}
-            registerTick={props.registerTick}
-          />
-        )}
-
-        {activeLcdPage === 'MATRIX' && (
+        {(activeLcdPage === 'MATRIX' || activeLcdPage === 'MUTEG') && (
           <MatrixMr32View
             channels={props.channels}
             selectedChannel={selectedChannel}
@@ -1138,6 +1105,16 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             autoDucking={props.autoDucking}
             duckingActive={props.duckingActive}
             ecoCpuMode={props.ecoCpuMode}
+            outputDevices={props.outputDevices}
+            multiOutputRoutes={props.multiOutputRoutes}
+            onOpenEffectsSlot={(slotId) => {
+              props.onSelectFxSlot(slotId);
+              onSelectLcdPage('EFFECTS');
+            }}
+            onOpenConnect={() => {
+              if (props.onNavigatePage) props.onNavigatePage('SETUP', 'connect');
+              else onSelectLcdPage('CONNECT');
+            }}
             onUpdateMatrixBus={props.onUpdateMatrixBus}
             onToggleMatrixLink={props.onToggleMatrixLink}
             onSelectMatrixBus={props.onSelectMatrixBus}
@@ -1188,7 +1165,10 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
           />
         </button>
         {BEZEL_TABS.map((t) => {
-          const isAct = activeLcdPage === t.page || (t.page === 'SETUP' && activeLcdPage === 'CONNECT');
+          const isAct =
+            activeLcdPage === t.page ||
+            (t.page === 'SETUP' && activeLcdPage === 'CONNECT') ||
+            (t.page === 'MATRIX' && activeLcdPage === 'MUTEG');
           return (
             <button
               key={t.page}

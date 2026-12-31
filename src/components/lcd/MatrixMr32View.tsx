@@ -15,6 +15,8 @@ import {
   MatrixOutputBus,
   MatrixSourceBank,
   MixerChannel,
+  MultiOutputRoute,
+  ScannedOutputDevice,
 } from '../../types/mixer';
 import {
   MatrixBusDspClipboard,
@@ -28,6 +30,7 @@ import {
 } from '../../utils/dspMath';
 import { LiveSignalMatrixGrid } from './LiveSignalMatrixGrid';
 import { MeterTickPayload } from './MetersHomeView';
+import { SignalFlowLinkDiagram } from './SignalFlowLinkDiagram';
 import { SpeakerAlignView } from './SpeakerAlignView';
 
 interface MatrixMr32ViewProps {
@@ -40,6 +43,10 @@ interface MatrixMr32ViewProps {
   autoDucking: boolean;
   duckingActive: boolean;
   ecoCpuMode?: boolean;
+  outputDevices?: ScannedOutputDevice[];
+  multiOutputRoutes?: MultiOutputRoute[];
+  onOpenEffectsSlot?: (slotId: 1 | 2 | 3 | 4) => void;
+  onOpenConnect?: () => void;
   onUpdateMatrixBus: (
     busId: MatrixBusId,
     updater: (bus: MatrixOutputBus) => Partial<MatrixOutputBus>,
@@ -95,6 +102,10 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
   autoDucking,
   duckingActive,
   ecoCpuMode = false,
+  outputDevices,
+  multiOutputRoutes,
+  onOpenEffectsSlot,
+  onOpenConnect,
   onUpdateMatrixBus,
   onToggleMatrixLink,
   onSelectMatrixBus,
@@ -126,6 +137,7 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
   const [meterTab, setMeterTab] = useState<UtilityMeterTab>('CH1-16');
   const [copiedBusDsp, setCopiedBusDsp] = useState<MatrixBusDspClipboard | null>(null);
   const liveGridTickRef = useRef<((info: MeterTickPayload) => void) | null>(null);
+  const signalFlowTickRef = useRef<((info: MeterTickPayload) => void) | null>(null);
 
   const ledLevelRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const ledGrRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -221,6 +233,9 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
 
       if (liveGridTickRef.current) {
         liveGridTickRef.current(info);
+      }
+      if (signalFlowTickRef.current) {
+        signalFlowTickRef.current(info);
       }
     });
     return () => registerTick(null);
@@ -404,19 +419,35 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
         </div>
       </div>
 
-      {/* TAB 0: LIVE SIGNAL LED MATRIX (FX / AUX / MON / MAIN L/R) */}
+      {/* TAB 0: 4D LIVE SIGNAL LED MATRIX + SIGNAL FLOW DIAGRAM */}
       {viewMode === 'LIVE_LEDS' && (
-        <LiveSignalMatrixGrid
-          channels={channels}
-          selectedChannel={selectedChannel}
-          matrixMr32={matrixMr32}
-          onSelectChannel={onSelectChannel}
-          onUpdateChannel={onUpdateChannel}
-          onUpdateMatrixCrosspoint={onUpdateMatrixCrosspoint}
-          onRegisterLiveTick={(fn) => {
-            liveGridTickRef.current = fn;
-          }}
-        />
+        <div className="mx4d-root flex-1 min-h-0 flex flex-col gap-2 overflow-y-auto pr-0.5 rounded-lg">
+          <LiveSignalMatrixGrid
+            channels={channels}
+            selectedChannel={selectedChannel}
+            matrixMr32={matrixMr32}
+            onSelectChannel={onSelectChannel}
+            onUpdateChannel={onUpdateChannel}
+            onUpdateMatrixCrosspoint={onUpdateMatrixCrosspoint}
+            onRegisterLiveTick={(fn) => {
+              liveGridTickRef.current = fn;
+            }}
+          />
+          <SignalFlowLinkDiagram
+            channels={channels}
+            selectedChId={selectedChannel.id}
+            matrixMr32={matrixMr32}
+            outputDevices={outputDevices}
+            multiOutputRoutes={multiOutputRoutes}
+            onSelectChannel={onSelectChannel}
+            onUpdateChannel={onUpdateChannel}
+            onOpenEffectsSlot={onOpenEffectsSlot}
+            onOpenConnect={onOpenConnect}
+            onRegisterLiveTick={(fn) => {
+              signalFlowTickRef.current = fn;
+            }}
+          />
+        </div>
       )}
 
       {/* TAB 1: MATRIX MR32 32×6 ROUTING & OUTPUT MASTERS */}

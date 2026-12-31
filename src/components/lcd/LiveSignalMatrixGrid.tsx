@@ -22,6 +22,7 @@ export interface LiveSignalMatrixGridProps {
 }
 
 type TapMode = 'PRE' | 'POST';
+type RangeFilter = 'CH1-12' | 'CH13-24' | 'CH25-32' | 'ALL';
 
 const FX_COLS: { label: string; sub: string; sendIdx: number }[] = [
   { label: 'FX1', sub: 'REV', sendIdx: 0 },
@@ -66,10 +67,6 @@ function getChSourceId(chId: number): string {
   return `CH${chId}`;
 }
 
-/**
- * 3D tactile routing matrix with live audio-driven illuminated pad domes.
- * Deduplicated layout: removed redundant MODE columns and repeated per-row DSP text.
- */
 export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
   channels,
   selectedChannel,
@@ -79,7 +76,7 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
   onUpdateMatrixCrosspoint,
   onRegisterLiveTick,
 }) => {
-  const [rangeFilter, setRangeFilter] = useState<'CH1-16' | 'CH17-32' | 'ALL'>('CH1-16');
+  const [rangeFilter, setRangeFilter] = useState<RangeFilter>('CH1-12');
   const [auxGlobalTap, setAuxGlobalTap] = useState<TapMode>('PRE');
   const [monGlobalTap, setMonGlobalTap] = useState<TapMode>('PRE');
   const [auxColTap, setAuxColTap] = useState<Record<number, TapMode>>({
@@ -100,8 +97,9 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
 
   const visibleChannels = useMemo(() => {
     const inputs = channels.filter((c) => c.kind === 'input');
-    if (rangeFilter === 'CH1-16') return inputs.filter((c) => c.id >= 1 && c.id <= 16);
-    if (rangeFilter === 'CH17-32') return inputs.filter((c) => c.id >= 17 && c.id <= 32);
+    if (rangeFilter === 'CH1-12') return inputs.filter((c) => c.id >= 1 && c.id <= 12);
+    if (rangeFilter === 'CH13-24') return inputs.filter((c) => c.id >= 13 && c.id <= 24);
+    if (rangeFilter === 'CH25-32') return inputs.filter((c) => c.id >= 25 && c.id <= 32);
     return inputs;
   }, [channels, rangeFilter]);
 
@@ -109,10 +107,9 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
     let lastSelectedTxt = '';
     const lastIntensity = new Map<string, number>();
 
-    const applyLedGlow = (
+    const applyOrbPulse = (
       el: HTMLSpanElement,
       key: string,
-      colorKind: 'fx' | 'aux' | 'auxPost' | 'mon' | 'main',
       isOn: boolean,
       sigNorm: number,
       isMuted: boolean,
@@ -120,38 +117,20 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
       if (!isOn) {
         if (lastIntensity.get(key) !== -1) {
           lastIntensity.set(key, -1);
-          el.style.opacity = '0.32';
-          el.style.transform = 'scale(0.88)';
-          el.style.boxShadow = 'inset 0 1px 2px rgba(0,0,0,0.9)';
-          el.style.background = '#0a1220';
-          el.style.borderColor = '#25354f';
+          el.style.transform = '';
+          el.style.filter = '';
         }
         return;
       }
-      const effectiveSig = isMuted ? 0.05 : Math.max(0.1, Math.min(1, sigNorm));
-      const bucket = Math.round(effectiveSig * 16);
+      const effectiveSig = isMuted ? 0.04 : Math.max(0.08, Math.min(1, sigNorm));
+      const bucket = Math.round(effectiveSig * 14);
       if (lastIntensity.get(key) === bucket) return;
       lastIntensity.set(key, bucket);
 
-      const glowPx = Math.round(4 + effectiveSig * 14);
-      const scale = (0.94 + effectiveSig * 0.22).toFixed(2);
-      const alpha = (0.5 + effectiveSig * 0.5).toFixed(2);
-      const isHot = !isMuted && effectiveSig > 0.62;
-
-      el.style.opacity = isMuted ? '0.45' : '1';
+      const scale = (0.94 + effectiveSig * 0.24).toFixed(2);
+      const bright = isMuted ? '0.52' : (0.88 + effectiveSig * 0.45).toFixed(2);
       el.style.transform = `scale(${scale})`;
-
-      const cfg = {
-        fx: [isHot ? '#fff' : '#fed7aa', '#fb923c', '#c2410c', '#fdba74', `rgba(249,115,22,${alpha})`],
-        aux: [isHot ? '#fff' : '#86efac', '#22c55e', '#15803d', '#4ade80', `rgba(34,197,94,${alpha})`],
-        auxPost: [isHot ? '#fff' : '#fde68a', '#f59e0b', '#b45309', '#fbbf24', `rgba(245,158,11,${alpha})`],
-        mon: [isHot ? '#fff' : '#e9d5ff', '#a855f7', '#6b21a8', '#c084fc', `rgba(168,85,247,${alpha})`],
-        main: [isHot ? '#fff' : '#bae6fd', '#38bdf8', '#0369a1', '#7dd3fc', `rgba(56,189,248,${alpha})`],
-      }[colorKind];
-
-      el.style.background = `radial-gradient(circle at 38% 34%, ${cfg[0]} 0%, ${cfg[1]} 45%, ${cfg[2]} 100%)`;
-      el.style.borderColor = isHot ? '#ffffff' : cfg[3];
-      el.style.boxShadow = `0 0 ${glowPx}px ${cfg[4]}, inset 0 0 3px rgba(255,255,255,0.65)`;
+      el.style.filter = `brightness(${bright})`;
     };
 
     onRegisterLiveTick((info) => {
@@ -183,24 +162,27 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
         if (group === 'fx') {
           const sendPct = getSendPct(ch, colIdx);
           const isOn = sendPct > 2;
-          const sig = baseSig * faderFactor * (sendPct / 100 + 0.3);
-          applyLedGlow(el, key, 'fx', isOn, sig, ch.mute);
+          const sig = baseSig * faderFactor * (sendPct / 100 + 0.25);
+          applyOrbPulse(el, key, isOn, sig, ch.mute);
         } else if (group === 'aux') {
           const sendPct = getSendPct(ch, colIdx + 4);
           const isOn = sendPct > 2;
           const tap = auxColTap[colIdx] ?? auxGlobalTap;
-          const sig = tap === 'POST' ? baseSig * faderFactor * (sendPct / 100 + 0.25) : baseSig * (sendPct / 100 + 0.25);
-          applyLedGlow(el, key, tap === 'POST' ? 'auxPost' : 'aux', isOn, sig, ch.mute && tap === 'POST');
+          const sig =
+            tap === 'POST'
+              ? baseSig * faderFactor * (sendPct / 100 + 0.25)
+              : baseSig * (sendPct / 100 + 0.25);
+          applyOrbPulse(el, key, isOn, sig, ch.mute && tap === 'POST');
         } else if (group === 'mon') {
           const busId = (colIdx + 1) as MatrixBusId;
           const xp = mtx.buses[busId]?.crosspoints[getChSourceId(chId)];
           const isOn = Boolean(xp?.on);
           const sig = baseSig * ((xp?.levelPct ?? 78) / 100 + 0.25);
-          applyLedGlow(el, key, 'mon', isOn, sig, ch.mute && (xp?.tap ?? monGlobalTap) === 'POST');
+          applyOrbPulse(el, key, isOn, sig, ch.mute && (xp?.tap ?? monGlobalTap) === 'POST');
         } else if (group === 'main') {
           const isOn = !ch.mute;
           const sig = baseSig * faderFactor * 1.15;
-          applyLedGlow(el, key, 'main', isOn, sig, ch.mute);
+          applyOrbPulse(el, key, isOn, sig, ch.mute);
         }
       });
     });
@@ -245,17 +227,19 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-hidden">
-      {/* Compact single-line Matrix Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#060d1b] border border-sky-900/45 rounded-lg px-2.5 py-1.5 shrink-0">
+    <div className="mx4d-panel rounded-xl overflow-hidden flex flex-col shrink-0">
+      {/* Compact 4D Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 border-b border-white/10 bg-black/30">
         <div className="flex items-center gap-1">
-          {(['CH1-16', 'CH17-32', 'ALL'] as const).map((r) => (
+          {(['CH1-12', 'CH13-24', 'CH25-32', 'ALL'] as RangeFilter[]).map((r) => (
             <button
               key={r}
               type="button"
               onClick={() => setRangeFilter(r)}
-              className={`hw-btn px-2.5 py-0.5 rounded text-[7px] font-extrabold ${
-                rangeFilter === r ? 'active-blue' : 'text-slate-300'
+              className={`mx4d-pill px-2.5 py-1 text-[7px] font-extrabold cursor-pointer transition border ${
+                rangeFilter === r
+                  ? 'bg-[#2ea8ff]/25 border-[#2ea8ff] text-sky-100 shadow-[0_0_10px_rgba(46,168,255,0.45)]'
+                  : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
               }`}
             >
               {r}
@@ -263,14 +247,14 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
           ))}
         </div>
 
-        <div className="flex items-center gap-2 text-[7px] font-mono-tech tabular-nums">
+        <div className="flex items-center gap-1.5 text-[7px] font-mono-tech tabular-nums">
           <button
             type="button"
             onClick={toggleAuxAll}
-            className={`px-2 py-0.5 rounded border font-extrabold cursor-pointer transition ${
+            className={`mx4d-pill px-2.5 py-1 border font-extrabold cursor-pointer transition ${
               auxGlobalTap === 'PRE'
-                ? 'border-emerald-400/70 bg-emerald-950/60 text-emerald-200'
-                : 'border-amber-400/70 bg-amber-950/60 text-amber-200'
+                ? 'border-[#25e86e]/80 bg-[#25e86e]/20 text-emerald-200'
+                : 'border-amber-400/80 bg-amber-500/20 text-amber-200'
             }`}
           >
             AUX: {auxGlobalTap}
@@ -278,36 +262,106 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
           <button
             type="button"
             onClick={() => setMonGlobalTap((m) => (m === 'PRE' ? 'POST' : 'PRE'))}
-            className={`px-2 py-0.5 rounded border font-extrabold cursor-pointer transition ${
+            className={`mx4d-pill px-2.5 py-1 border font-extrabold cursor-pointer transition ${
               monGlobalTap === 'PRE'
-                ? 'border-emerald-400/70 bg-emerald-950/60 text-emerald-200'
-                : 'border-purple-400/70 bg-purple-950/60 text-purple-200'
+                ? 'border-[#25e86e]/80 bg-[#25e86e]/20 text-emerald-200'
+                : 'border-[#b45cff]/80 bg-[#b45cff]/25 text-purple-200'
             }`}
           >
             MON: {monGlobalTap}
           </button>
-          <span ref={levelTextRef} className="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-sky-200 font-bold">
+          <span
+            ref={levelTextRef}
+            className="mx4d-pill px-2.5 py-1 bg-black/50 border border-sky-400/40 text-sky-200 font-bold"
+          >
             {selectedChannel.code} 0%
           </span>
         </div>
       </div>
 
-      {/* 3D Tactile Matrix Grid (zero duplicate MODE or SIGNAL PATH columns) */}
-      <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-sky-900/50 bg-[#040812] shadow-inner">
+      {/* 4D Glossy Orb LED Matrix Grid */}
+      <div className="overflow-x-auto">
         <table className="w-full border-collapse text-center table-fixed min-w-[740px]">
-          <thead className="sticky top-0 z-20 bg-[#060d1c]">
+          <thead className="sticky top-0 z-20 bg-[#0d1118]/95 backdrop-blur-sm">
+            {/* Group Header Row */}
             <tr>
-              <th className="w-[74px] sticky left-0 z-30 bg-[#060d1c] border-b border-r border-sky-900/45 px-1.5 py-1.5 text-[7.5px] font-extrabold text-sky-200 text-left">
-                KÊNH
+              <th
+                rowSpan={2}
+                className="w-[82px] sticky left-0 z-30 bg-gradient-to-b from-[#171d28] to-[#0b0e14] border-b border-r border-white/12 px-2 py-1.5 text-left align-middle"
+              >
+                <div className="text-[8.5px] font-extrabold tracking-widest text-white leading-none">
+                  MATRIX
+                </div>
+                <div className="text-[6.5px] font-mono-tech text-sky-300/85 mt-0.5 leading-none">
+                  HTNproX
+                </div>
+                <div className="flex items-center gap-1 mt-1">
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-[#25e86e]"
+                    style={{ boxShadow: '0 0 8px #25e86e' }}
+                  />
+                  <span className="text-[5.5px] font-bold text-emerald-300 tracking-wide">
+                    ĐÃ LƯU
+                  </span>
+                </div>
               </th>
 
+              <th
+                colSpan={4}
+                className="py-1 text-[7.5px] font-extrabold tracking-widest text-[#ff8a00] border-r border-white/10"
+                style={{
+                  borderBottom: '2px solid #ff8a00',
+                  boxShadow: '0 2px 10px -2px rgba(255,138,0,0.5)',
+                  background: 'linear-gradient(180deg, rgba(255,138,0,0.16), transparent)',
+                }}
+              >
+                FX
+              </th>
+              <th
+                colSpan={6}
+                className="py-1 text-[7.5px] font-extrabold tracking-widest text-[#25e86e] border-r border-white/10"
+                style={{
+                  borderBottom: '2px solid #25e86e',
+                  boxShadow: '0 2px 10px -2px rgba(37,232,110,0.5)',
+                  background: 'linear-gradient(180deg, rgba(37,232,110,0.15), transparent)',
+                }}
+              >
+                AUX
+              </th>
+              <th
+                colSpan={5}
+                className="py-1 text-[7.5px] font-extrabold tracking-widest text-[#b45cff] border-r border-white/10"
+                style={{
+                  borderBottom: '2px solid #b45cff',
+                  boxShadow: '0 2px 10px -2px rgba(180,92,255,0.5)',
+                  background: 'linear-gradient(180deg, rgba(180,92,255,0.16), transparent)',
+                }}
+              >
+                MON
+              </th>
+              <th
+                className="w-[62px] py-1 text-[7.5px] font-extrabold tracking-widest text-[#2ea8ff]"
+                style={{
+                  borderBottom: '2px solid #2ea8ff',
+                  boxShadow: '0 2px 10px -2px rgba(46,168,255,0.55)',
+                  background: 'linear-gradient(180deg, rgba(46,168,255,0.18), transparent)',
+                }}
+              >
+                MAIN
+              </th>
+            </tr>
+
+            {/* Sub-header Row */}
+            <tr className="bg-[#0b0f17]">
               {FX_COLS.map((c) => (
                 <th
                   key={c.label}
-                  className="border-b border-r border-orange-500/25 bg-gradient-to-b from-orange-950/45 to-[#070d18] px-0.5 py-1"
+                  className="border-b border-r border-white/8 px-0.5 py-1"
                 >
-                  <div className="text-[7.2px] font-extrabold text-orange-200 leading-none">{c.label}</div>
-                  <div className="text-[5.5px] font-mono-tech text-orange-300/75 mt-0.5">{c.sub}</div>
+                  <div className="text-[7px] font-extrabold text-orange-200 leading-none">{c.label}</div>
+                  <div className="mt-0.5 inline-block mx4d-pill px-1 py-[1px] text-[5px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                    POST
+                  </div>
                 </th>
               ))}
 
@@ -316,20 +370,28 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
                 return (
                   <th
                     key={c.label}
-                    className="border-b border-r border-emerald-500/25 bg-gradient-to-b from-emerald-950/45 to-[#070e14] px-0.5 py-1"
+                    className="border-b border-r border-white/8 px-0.5 py-1"
                   >
                     <button
                       type="button"
-                      onClick={() => setAuxColTap((p) => ({ ...p, [idx]: tap === 'PRE' ? 'POST' : 'PRE' }))}
+                      onClick={() =>
+                        setAuxColTap((p) => ({ ...p, [idx]: tap === 'PRE' ? 'POST' : 'PRE' }))
+                      }
                       title={`Đổi PRE/POST cho ${c.label}`}
-                      className="w-full cursor-pointer group"
+                      className="w-full cursor-pointer group flex flex-col items-center gap-0.5"
                     >
-                      <div className="text-[7.2px] font-extrabold text-emerald-200 leading-none group-hover:text-white">
+                      <span className="text-[7px] font-extrabold text-emerald-200 leading-none group-hover:text-white">
                         {c.label}
-                      </div>
-                      <div className={`text-[5.2px] font-mono-tech mt-0.5 font-bold ${tap === 'POST' ? 'text-amber-300' : 'text-emerald-300/80'}`}>
+                      </span>
+                      <span
+                        className={`mx4d-pill px-1 py-[1px] text-[5px] font-extrabold border ${
+                          tap === 'POST'
+                            ? 'bg-amber-500/25 text-amber-200 border-amber-400/60'
+                            : 'bg-[#25e86e]/20 text-emerald-200 border-[#25e86e]/60'
+                        }`}
+                      >
                         {tap}
-                      </div>
+                      </span>
                     </button>
                   </th>
                 );
@@ -338,16 +400,20 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
               {MON_COLS.map((c) => (
                 <th
                   key={c.label}
-                  className="border-b border-r border-purple-500/25 bg-gradient-to-b from-purple-950/45 to-[#090817] px-0.5 py-1"
+                  className="border-b border-r border-white/8 px-0.5 py-1"
                 >
-                  <div className="text-[7.2px] font-extrabold text-purple-200 leading-none">{c.label}</div>
-                  <div className="text-[5.2px] font-mono-tech text-purple-300/75 mt-0.5">{monGlobalTap}</div>
+                  <div className="text-[7px] font-extrabold text-purple-200 leading-none">{c.label}</div>
+                  <div className="mt-0.5 inline-block mx4d-pill px-1 py-[1px] text-[5px] font-extrabold bg-[#b45cff]/20 text-purple-200 border border-[#b45cff]/50">
+                    {monGlobalTap}
+                  </div>
                 </th>
               ))}
 
-              <th className="w-[64px] border-b border-l border-sky-400/45 bg-gradient-to-b from-sky-900/55 to-[#061224] px-0.5 py-1">
-                <div className="text-[7.2px] font-extrabold text-sky-100 leading-none">MAIN</div>
-                <div className="text-[5.5px] font-mono-tech text-sky-300/85 mt-0.5">L / R</div>
+              <th className="border-b border-white/8 px-0.5 py-1">
+                <div className="text-[7px] font-extrabold text-sky-100 leading-none">L / R</div>
+                <div className="mt-0.5 inline-block mx4d-pill px-1 py-[1px] text-[5px] font-extrabold bg-[#2ea8ff]/20 text-sky-200 border border-[#2ea8ff]/50">
+                  FOH
+                </div>
               </th>
             </tr>
           </thead>
@@ -356,38 +422,40 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
             {visibleChannels.map((ch, rowIdx) => {
               const isSel = ch.id === selectedChannel.id;
               const rowBg = isSel
-                ? 'bg-[#0e203d]'
+                ? 'bg-[#132844]/90'
                 : rowIdx % 2 === 0
-                  ? 'bg-[#050b16]'
-                  : 'bg-[#070f1d]';
+                  ? 'bg-[#0a0d14]'
+                  : 'bg-[#0e121b]';
               const srcId = getChSourceId(ch.id);
 
               return (
                 <tr
                   key={ch.id}
                   onClick={() => onSelectChannel(ch.id)}
-                  className={`${rowBg} hover:bg-[#102342] transition-colors cursor-pointer`}
+                  className={`${rowBg} hover:bg-[#172c48] transition-colors cursor-pointer`}
                 >
                   {/* Sticky Channel Label */}
                   <td
-                    className={`sticky left-0 z-10 ${rowBg} border-b border-r border-[#16233a] px-1.5 py-1 text-left whitespace-nowrap ${
-                      isSel ? 'text-sky-200' : 'text-slate-100'
+                    className={`sticky left-0 z-10 ${rowBg} border-b border-r border-white/10 px-2 py-1 text-left whitespace-nowrap ${
+                      isSel ? 'text-sky-200 shadow-[inset_3px_0_0_#2ea8ff]' : 'text-slate-100'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-[7.5px] font-mono-tech font-extrabold">{ch.code}</span>
-                      <span className="text-[5.8px] text-slate-400 truncate max-w-[34px]">{ch.name}</span>
+                      <span className="text-[5.8px] text-slate-400 truncate max-w-[38px]">
+                        {ch.name}
+                      </span>
                     </div>
                   </td>
 
-                  {/* FX1..FX4 3D Tactile Pads */}
+                  {/* FX1..FX4 4D Glossy Orbs */}
                   {FX_COLS.map((c, idx) => {
                     const sendPct = getSendPct(ch, c.sendIdx);
                     const isOn = sendPct > 2;
                     return (
                       <td
                         key={c.label}
-                        className="border-b border-r border-orange-500/12 py-[3px] px-[2px]"
+                        className="border-b border-r border-white/5 p-0"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleToggleSend(ch, c.sendIdx, 55);
@@ -398,33 +466,28 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
                           type="button"
                           aria-label={`${ch.code} send ${c.label}`}
                           aria-pressed={isOn}
-                          className={`mtx3d-pad ${isOn ? 'is-on-fx' : ''}`}
+                          className="mx4d-cell-btn w-full h-[22px] flex items-center justify-center"
                         >
                           <span
                             ref={setLedRef(`${ch.id}:fx:${idx}`)}
-                            className="w-2.5 h-2.5 rounded-full border transition-transform duration-75"
-                            style={{
-                              background: isOn
-                                ? 'radial-gradient(circle at 38% 34%, #fed7aa 0%, #fb923c 45%, #c2410c 100%)'
-                                : '#0a1220',
-                              borderColor: isOn ? '#fdba74' : '#25354f',
-                              opacity: isOn ? 1 : 0.32,
-                            }}
+                            style={{ '--c': '#ff8a00' } as React.CSSProperties}
+                            className={`mx4d-led w-[13px] h-[13px] ${isOn ? 'mx4d-led-on' : 'mx4d-led-off'}`}
                           />
                         </button>
                       </td>
                     );
                   })}
 
-                  {/* AUX 1..6 3D Tactile Pads */}
+                  {/* AUX 1..6 4D Glossy Orbs */}
                   {AUX_COLS.map((c, idx) => {
                     const sendPct = getSendPct(ch, c.sendIdx);
                     const isOn = sendPct > 2;
                     const tap = auxColTap[idx] ?? auxGlobalTap;
+                    const orbColor = tap === 'POST' ? '#fbbf24' : '#25e86e';
                     return (
                       <td
                         key={c.label}
-                        className="border-b border-r border-emerald-500/12 py-[3px] px-[2px]"
+                        className="border-b border-r border-white/5 p-0"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleToggleSend(ch, c.sendIdx, 50);
@@ -435,34 +498,26 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
                           type="button"
                           aria-label={`${ch.code} send ${c.label}`}
                           aria-pressed={isOn}
-                          className={`mtx3d-pad ${isOn ? (tap === 'POST' ? 'is-on-auxpost' : 'is-on-aux') : ''}`}
+                          className="mx4d-cell-btn w-full h-[22px] flex items-center justify-center"
                         >
                           <span
                             ref={setLedRef(`${ch.id}:aux:${idx}`)}
-                            className="w-2.5 h-2.5 rounded-full border transition-transform duration-75"
-                            style={{
-                              background: isOn
-                                ? tap === 'POST'
-                                  ? 'radial-gradient(circle at 38% 34%, #fde68a 0%, #f59e0b 45%, #b45309 100%)'
-                                  : 'radial-gradient(circle at 38% 34%, #86efac 0%, #22c55e 45%, #15803d 100%)'
-                                : '#0a1220',
-                              borderColor: isOn ? (tap === 'POST' ? '#fbbf24' : '#4ade80') : '#25354f',
-                              opacity: isOn ? 1 : 0.32,
-                            }}
+                            style={{ '--c': orbColor } as React.CSSProperties}
+                            className={`mx4d-led w-[13px] h-[13px] ${isOn ? 'mx4d-led-on' : 'mx4d-led-off'}`}
                           />
                         </button>
                       </td>
                     );
                   })}
 
-                  {/* MON 1..5 3D Tactile Pads */}
+                  {/* MON 1..5 4D Glossy Orbs */}
                   {MON_COLS.map((c, idx) => {
                     const xp = matrixMr32.buses[c.busId]?.crosspoints[srcId] ?? DEFAULT_XP;
                     const isOn = Boolean(xp.on);
                     return (
                       <td
                         key={c.label}
-                        className="border-b border-r border-purple-500/12 py-[3px] px-[2px]"
+                        className="border-b border-r border-white/5 p-0"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleToggleMon(ch.id, c.busId);
@@ -473,27 +528,21 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
                           type="button"
                           aria-label={`${ch.code} route ${c.label}`}
                           aria-pressed={isOn}
-                          className={`mtx3d-pad ${isOn ? 'is-on-mon' : ''}`}
+                          className="mx4d-cell-btn w-full h-[22px] flex items-center justify-center"
                         >
                           <span
                             ref={setLedRef(`${ch.id}:mon:${idx}`)}
-                            className="w-2.5 h-2.5 rounded-full border transition-transform duration-75"
-                            style={{
-                              background: isOn
-                                ? 'radial-gradient(circle at 38% 34%, #e9d5ff 0%, #a855f7 45%, #6b21a8 100%)'
-                                : '#0a1220',
-                              borderColor: isOn ? '#c084fc' : '#25354f',
-                              opacity: isOn ? 1 : 0.32,
-                            }}
+                            style={{ '--c': '#b45cff' } as React.CSSProperties}
+                            className={`mx4d-led w-[13px] h-[13px] ${isOn ? 'mx4d-led-on' : 'mx4d-led-off'}`}
                           />
                         </button>
                       </td>
                     );
                   })}
 
-                  {/* MAIN L/R 3D Tactile Pad */}
+                  {/* MAIN L/R 4D Glossy Orb */}
                   <td
-                    className="border-b border-l border-sky-500/25 py-[3px] px-[3px]"
+                    className="border-b border-white/5 p-0"
                     onClick={(e) => {
                       e.stopPropagation();
                       handleToggleMain(ch);
@@ -504,18 +553,12 @@ export const LiveSignalMatrixGrid: React.FC<LiveSignalMatrixGridProps> = ({
                       type="button"
                       aria-label={`${ch.code} to MAIN L/R`}
                       aria-pressed={!ch.mute}
-                      className={`mtx3d-pad ${!ch.mute ? 'is-on-main' : ''}`}
+                      className="mx4d-cell-btn w-full h-[22px] flex items-center justify-center"
                     >
                       <span
                         ref={setLedRef(`${ch.id}:main:0`)}
-                        className="w-2.5 h-2.5 rounded-full border transition-transform duration-75"
-                        style={{
-                          background: !ch.mute
-                            ? 'radial-gradient(circle at 38% 34%, #bae6fd 0%, #38bdf8 45%, #0369a1 100%)'
-                            : '#0a1220',
-                          borderColor: !ch.mute ? '#7dd3fc' : '#25354f',
-                          opacity: !ch.mute ? 1 : 0.32,
-                        }}
+                        style={{ '--c': '#2ea8ff' } as React.CSSProperties}
+                        className={`mx4d-led w-[14px] h-[14px] ${!ch.mute ? 'mx4d-led-on' : 'mx4d-led-off'}`}
                       />
                     </button>
                   </td>

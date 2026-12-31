@@ -81,7 +81,7 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
         : ch.kind === 'fx'
           ? ' fx-cap'
           : '';
-    const stripCls = `ch-strip-card${isSelected ? ' is-selected' : ''}${ch.isMaster ? ' is-master' : ''}${ch.linked ? ' is-linked' : ''}`;
+    const stripCls = `ch-strip-card fd4d-strip${isSelected ? ' is-selected' : ''}${ch.isMaster ? ' is-master' : ''}${ch.linked ? ' is-linked' : ''}`;
 
     const routeTag =
       ch.kind === 'input'
@@ -200,9 +200,9 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
             }
           }}
           style={customLcdStyle}
-          className={`strip-ch-tile ${
+          className={`strip-ch-tile fd4d-header ${
             !isSelected && !ch.customColor ? `scribble-${ch.color}` : ''
-          } ${isSelected ? `is-selected-ch${useAltCyanSelected ? ' is-alt-cyan' : ''}` : ''}`}
+          } ${isSelected ? `is-selected-ch is-angled${useAltCyanSelected ? ' is-alt-cyan' : ''}` : ''}`}
           title={`Chọn ${ch.code} ${ch.name} • Nhấn đúp mở chi tiết kênh`}
         >
           <span className="strip-ch-sel-led" aria-hidden="true" />
@@ -309,7 +309,7 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
           onClick={() => onToggleSolo(ch.id)}
           aria-pressed={ch.solo}
           aria-label={`Solo ${ch.code} ${ch.name}`}
-          className={`strip-solo-key ${ch.solo ? 'is-active' : ''}`}
+          className={`strip-solo-key fd4d-btn ${ch.solo ? 'is-active is-yellow' : ''}`}
         >
           SOLO
         </button>
@@ -320,19 +320,19 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
           onClick={() => onToggleMute(ch.id)}
           aria-pressed={ch.mute}
           aria-label={`Mute ${ch.code} ${ch.name}`}
-          className={`strip-mute-key ${ch.mute ? 'is-active' : ''}`}
+          className={`strip-mute-key fd4d-btn ${ch.mute ? 'is-active is-red' : ''}`}
         >
           MUTE
         </button>
 
-        <div className="fader-db-row">
+        <div className="fader-db-row fd4d-lcd-db px-1">
           <span
             className={
               isSof
                 ? 'text-sky-300'
                 : ch.isMaster
                   ? 'text-rose-300'
-                  : 'text-slate-300'
+                  : 'text-sky-200'
             }
           >
             {isSof ? `${Math.round(valPct)}%` : faderToDbLabel(valPct)}
@@ -360,7 +360,7 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(valPct)}
-              className="fader-track"
+              className="fader-track fd4d-groove"
               onPointerDown={(e) => {
                 e.preventDefault();
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -439,7 +439,7 @@ export const FaderStrip: React.FC<FaderStripProps> = React.memo(
               <div className="fader-tick" style={{ bottom: '32%' }} />
               <div className="fader-tick" style={{ bottom: '14%' }} />
               <div
-                className={`fader-cap${capClass}`}
+                className={`fader-cap fd4d-cap${capClass}`}
                 style={{ bottom: `${valPct}%` }}
               />
             </div>

@@ -168,10 +168,10 @@ export const ConsoleStripLinkBar: React.FC<ConsoleStripLinkBarProps> = ({
 
         <button
           type="button"
-          onClick={() => onNavigatePage('MUTEG')}
-          title="Nhóm Group / DCA / Mute Group & Sơ đồ tín hiệu"
+          onClick={() => onNavigatePage('MATRIX')}
+          title="Matrix & Sơ đồ luồng tín hiệu"
           className={nodeCls(
-            activeLcdPage === 'MUTEG',
+            activeLcdPage === 'MATRIX' || activeLcdPage === 'MUTEG',
             s.busLabel !== 'MAIN',
             s.busMuted ? 'rose' : 'purple',
           )}

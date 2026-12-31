@@ -198,7 +198,6 @@ const LCD_PAGE_CYCLE: LcdPageId[] = [
   'LIBRARY',
   'EFFECTS',
   'AUTOFBE',
-  'MUTEG',
   'MATRIX',
 ];
 
@@ -1093,7 +1092,7 @@ export default function App() {
           ? audioEngine.getMatrixTelemetry()
           : undefined;
       const fxInLevels =
-        s.activeLcdPage === 'EFFECTS' || s.activeLcdPage === 'MUTEG'
+        s.activeLcdPage === 'EFFECTS' || s.activeLcdPage === 'MATRIX' || s.activeLcdPage === 'MUTEG'
           ? audioEngine.getFxInputLevels()
           : undefined;
 
@@ -3148,7 +3147,6 @@ export default function App() {
       'LIBRARY',
       'EFFECTS',
       'AUTOFBE',
-      'MUTEG',
       'MATRIX',
     ];
     const onKeyDown = (e: KeyboardEvent) => {

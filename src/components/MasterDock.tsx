@@ -65,7 +65,7 @@ const DriveFaderStrip: React.FC<DriveFaderStripProps> = React.memo(({
     <div
       id={`drive-strip-${way.id}`}
       data-testid={`drive-strip-${way.id}`}
-      className={`drive-strip-card is-${way.id}`}
+      className={`drive-strip-card fd4d-strip is-${way.id}`}
       onDoubleClick={(e) => {
         const target = e.target as HTMLElement;
         if (target.closest('.strip-solo-key') || target.closest('.strip-mute-key') || target.closest('.drive-pol-btn')) {
@@ -78,7 +78,7 @@ const DriveFaderStrip: React.FC<DriveFaderStripProps> = React.memo(({
         type="button"
         onClick={() => (onOpenDrivePopup ? onOpenDrivePopup(way.id) : onOpenDriveRack?.())}
         title={`DRV${index + 1} ${way.label} (${way.shortRange}) — nhấn đúp chỉnh cắt tần số & AUX/MON`}
-        className={`drive-strip-badge is-${way.id}`}
+        className={`drive-strip-badge fd4d-header is-${way.id}`}
       >
         <div className="text-[5.5px] font-mono-tech font-extrabold opacity-85 leading-none">
           DRV{index + 1}{way.routeTarget && way.routeTarget !== 'MAIN' ? `→${way.routeTarget}` : ''}
@@ -98,7 +98,7 @@ const DriveFaderStrip: React.FC<DriveFaderStripProps> = React.memo(({
           aria-pressed={way.solo}
           aria-label={`Solo Drive ${way.label}`}
           title={`Solo dải ${way.label}`}
-          className={`strip-solo-key ${way.solo ? 'is-active' : ''}`}
+          className={`strip-solo-key fd4d-btn ${way.solo ? 'is-active is-yellow' : ''}`}
         >
           S
         </button>
@@ -108,7 +108,7 @@ const DriveFaderStrip: React.FC<DriveFaderStripProps> = React.memo(({
           aria-pressed={way.polarity}
           aria-label={`Đảo pha Drive ${way.label}`}
           title={way.polarity ? `Đảo pha 180° (${way.label})` : `Pha thuận 0° (${way.label})`}
-          className={`drive-pol-btn ${way.polarity ? 'is-active' : ''}`}
+          className={`drive-pol-btn fd4d-btn ${way.polarity ? 'is-active is-cyan' : ''}`}
         >
           Ø
         </button>
@@ -120,12 +120,12 @@ const DriveFaderStrip: React.FC<DriveFaderStripProps> = React.memo(({
         onClick={() => onToggleMute(way.id)}
         aria-pressed={way.mute}
         aria-label={`Mute Drive ${way.label}`}
-        className={`strip-mute-key ${way.mute ? 'is-active' : ''}`}
+        className={`strip-mute-key fd4d-btn ${way.mute ? 'is-active is-red' : ''}`}
       >
         MUTE
       </button>
 
-      <div className="fader-db-row">
+      <div className="fader-db-row fd4d-lcd-db px-1">
         <span className={dbTextClass}>{faderToDbLabel(way.faderPct)}</span>
       </div>
 
@@ -139,7 +139,7 @@ const DriveFaderStrip: React.FC<DriveFaderStripProps> = React.memo(({
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.round(way.faderPct)}
-            className="fader-track"
+            className="fader-track fd4d-groove"
             onPointerDown={(e) => {
               e.preventDefault();
               e.currentTarget.setPointerCapture(e.pointerId);
@@ -210,7 +210,7 @@ const DriveFaderStrip: React.FC<DriveFaderStripProps> = React.memo(({
             <div className="fader-tick" style={{ bottom: '32%' }} />
             <div className="fader-tick" style={{ bottom: '14%' }} />
             <div
-              className={`fader-cap drive-cap-${way.id}`}
+              className={`fader-cap fd4d-cap drive-cap-${way.id}`}
               style={{ bottom: `${way.faderPct}%` }}
             />
           </div>
@@ -335,8 +335,8 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
 
   return (
     <section className="flex-1 min-h-0 flex flex-col gap-1">
-      {/* Bank / Layer Selector Strip */}
-      <div className="flex items-center justify-between gap-2 px-1 shrink-0">
+      {/* 4D Bank / Layer Selector Strip */}
+      <div className="fd4d-panel flex items-center justify-between gap-2 px-1.5 py-1 shrink-0">
         <div
           className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5"
           role="tablist"
@@ -346,8 +346,8 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
             const isActive = b.id === activeBankLayer;
             const activeCls = isActive
               ? b.id === '1-12fx'
-                ? 'active-green'
-                : 'active-blue'
+                ? 'is-green'
+                : 'is-cyan'
               : '';
             return (
               <button
@@ -356,12 +356,19 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => onSelectBankLayer(b.id)}
-                className={`hw-btn px-2 py-0.5 rounded text-[8.5px] font-extrabold shrink-0 whitespace-nowrap ${activeCls}`}
+                className={`fd4d-btn px-2.5 py-0.5 text-[8.5px] font-extrabold shrink-0 whitespace-nowrap ${activeCls}`}
               >
                 {b.label}
               </button>
             );
           })}
+          <span className="ml-1 hidden sm:inline-flex items-center gap-1 text-[7px] font-mono-tech font-extrabold text-emerald-300 tracking-wider shrink-0">
+            <span
+              className="fd4d-led-dot bg-emerald-400"
+              style={{ boxShadow: '0 0 8px #22c55e' }}
+            />
+            AUTO
+          </span>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -371,7 +378,7 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
               data-testid="bank-unmute-all-btn"
               onClick={onUnmuteAll}
               title="Bỏ mute tất cả các kênh đầu vào đang tắt tiếng"
-              className="hw-btn px-2 py-0.5 rounded text-[8px] font-extrabold active-red whitespace-nowrap"
+              className="fd4d-btn is-red px-2 py-0.5 text-[8px] font-extrabold whitespace-nowrap"
             >
               UNMUTE ({mutedCount})
             </button>
@@ -381,7 +388,7 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
               type="button"
               onClick={onClearSolo}
               title="Tắt tất cả kênh đang SOLO"
-              className="hw-btn px-2 py-0.5 rounded text-[8px] font-extrabold active-yellow whitespace-nowrap"
+              className="fd4d-btn is-yellow px-2 py-0.5 text-[8px] font-extrabold whitespace-nowrap"
             >
               CLR SOLO ({soloCount})
             </button>
@@ -432,17 +439,26 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
 
           <div
             id="cluster-drive-rack"
-            className="drive-rack-dock w-[164px] shrink-0"
+            className="drive-rack-dock fd4d-panel w-[164px] shrink-0 p-0.5 flex flex-col"
             aria-label="Drive 3-Way Faders"
           >
             <button
               type="button"
               onClick={onOpenDriveRack}
               title="Mở trang Matrix / Drive DSP"
-              className="drive-rack-header"
+              className="fd4d-drive-bracket w-full cursor-pointer hover:brightness-125 transition mb-0.5"
             >
-              <span className="text-amber-300">DRIVE 3-WAY</span>
-              <span className="text-slate-400">DSP</span>
+              <span
+                className="fd4d-drive-bracket-line"
+                style={{ background: 'linear-gradient(90deg, transparent, #22d3ee)' }}
+              />
+              <span className="text-[6.6px] font-mono-tech font-extrabold text-cyan-200 tracking-wider whitespace-nowrap">
+                DRIVE 3-WAY
+              </span>
+              <span
+                className="fd4d-drive-bracket-line"
+                style={{ background: 'linear-gradient(90deg, #22d3ee, transparent)' }}
+              />
             </button>
             <div className="flex-1 min-h-0 flex gap-[2px] items-stretch">
               {DRIVE_WAY_IDS.map((wayId, idx) => (
@@ -462,70 +478,93 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
             </div>
           </div>
 
-          <div className="master-dock-side flex-1 flex flex-col justify-between gap-1">
-            <div>
-              <div className="text-[7px] font-extrabold text-amber-300 uppercase tracking-wider mb-0.5">
-                Assign SOF
+          <div className="master-dock-side flex-1 flex flex-col justify-between gap-1 pl-1">
+            <div className="fd4d-panel p-1">
+              <div className="flex items-center justify-between mb-0.5">
+                <span className="text-[6.8px] font-extrabold text-amber-300 uppercase tracking-wider">
+                  Assign SOF
+                </span>
+                <span
+                  className={`fd4d-led-dot ${sendsOnFaderIdx !== null ? 'bg-cyan-300' : 'bg-slate-600'}`}
+                  style={sendsOnFaderIdx !== null ? { boxShadow: '0 0 8px #22d3ee' } : undefined}
+                />
               </div>
-              <div className="grid grid-cols-2 gap-0.5">
-                {SOF_LABELS.map((lbl, idx) => (
-                  <button
-                    key={lbl}
-                    type="button"
-                    onClick={() => onToggleSof(idx)}
-                    aria-pressed={sendsOnFaderIdx === idx}
-                    className={`hw-btn py-0.5 rounded text-[6.5px] font-extrabold ${sendsOnFaderIdx === idx ? 'active-blue' : ''}`}
-                  >
-                    {lbl.split(':')[0]}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <div className="text-[7px] font-extrabold text-sky-300 uppercase tracking-wider mb-0.5">
-                Scenes
-              </div>
-              <button
-                type="button"
-                onClick={onSaveCurrentScene}
-                className="hw-btn w-full py-0.5 rounded text-[7px] font-extrabold mb-0.5 text-emerald-300"
-              >
-                SAVE SCN
-              </button>
-              <div className="grid grid-cols-4 gap-0.5">
-                {[1, 2, 3, 4, 5, 6, 7, 8].map((slot) => {
-                  const hasSaved = savedSceneSlots.includes(slot);
-                  const sTitle = sceneNames[slot] || `Scene ${slot}`;
+              <div className="grid grid-cols-2 gap-1">
+                {SOF_LABELS.map((lbl, idx) => {
+                  const active = sendsOnFaderIdx === idx;
                   return (
                     <button
-                      key={slot}
+                      key={lbl}
                       type="button"
-                      onClick={() => onLoadScene(slot)}
-                      aria-pressed={currentSceneSlot === slot}
-                      title={
-                        hasSaved
-                          ? `SC0${slot}: ${sTitle} (Đã lưu • Alt+${slot})`
-                          : `SC0${slot}: ${sTitle} (Trống • Alt+${slot})`
-                      }
-                      className={`hw-btn py-0.5 rounded text-[6.5px] font-extrabold flex items-center justify-center ${
-                        currentSceneSlot === slot
-                          ? 'active-blue'
-                          : hasSaved
-                            ? 'text-emerald-300 border-b-2 border-b-emerald-400'
-                            : 'text-slate-400'
-                      }`}
+                      onClick={() => onToggleSof(idx)}
+                      aria-pressed={active}
+                      className={`fd4d-btn py-0.5 text-[6.5px] font-extrabold flex items-center justify-center gap-0.5 ${active ? 'is-cyan' : ''}`}
                     >
-                      S{slot}
+                      <span>{lbl.split(':')[0]}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div>
-              <div className="text-[7px] font-extrabold text-rose-400 uppercase tracking-wider mb-0.5">
-                Mute Grp
+            <div className="fd4d-panel p-1">
+              <div className="flex items-center justify-between mb-0.5">
+                <span className="text-[6.8px] font-extrabold text-sky-300 uppercase tracking-wider">
+                  Scenes
+                </span>
+                <span className="text-[6px] font-mono-tech text-emerald-300 font-bold">
+                  S{currentSceneSlot}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onSaveCurrentScene}
+                className="fd4d-btn is-green w-full py-0.5 text-[7px] font-extrabold mb-1"
+              >
+                SAVE SCN
+              </button>
+              <div className="grid grid-cols-4 gap-0.5">
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((slot) => {
+                  const hasSaved = savedSceneSlots.includes(slot);
+                  const isActive = currentSceneSlot === slot;
+                  const sTitle = sceneNames[slot] || `Scene ${slot}`;
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      onClick={() => onLoadScene(slot)}
+                      aria-pressed={isActive}
+                      title={
+                        hasSaved
+                          ? `SC0${slot}: ${sTitle} (Đã lưu • Alt+${slot})`
+                          : `SC0${slot}: ${sTitle} (Trống • Alt+${slot})`
+                      }
+                      className={`fd4d-btn py-0.5 text-[6.4px] font-extrabold flex items-center justify-center gap-[2px] ${
+                        isActive ? 'is-cyan' : hasSaved ? 'text-emerald-300' : 'text-slate-400'
+                      }`}
+                    >
+                      {hasSaved && !isActive && (
+                        <span
+                          className="fd4d-led-dot bg-emerald-400 !w-[4px] !h-[4px]"
+                          style={{ boxShadow: '0 0 5px #22c55e' }}
+                        />
+                      )}
+                      <span>S{slot}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="fd4d-panel p-1">
+              <div className="flex items-center justify-between mb-0.5">
+                <span className="text-[6.8px] font-extrabold text-rose-400 uppercase tracking-wider">
+                  Mute Grp
+                </span>
+                <span
+                  className={`fd4d-led-dot ${muteGroups.some(Boolean) ? 'bg-rose-400' : 'bg-slate-600'}`}
+                  style={muteGroups.some(Boolean) ? { boxShadow: '0 0 8px #ef4444' } : undefined}
+                />
               </div>
               <div className="grid grid-cols-3 gap-0.5">
                 {[0, 1, 2, 3, 4, 5].map((idx) => (
@@ -534,7 +573,7 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
                     type="button"
                     onClick={() => onToggleMuteGroup(idx)}
                     aria-pressed={muteGroups[idx]}
-                    className={`hw-btn py-0.5 rounded text-[6.5px] font-extrabold ${muteGroups[idx] ? 'active-red' : ''}`}
+                    className={`fd4d-btn py-0.5 text-[6.5px] font-extrabold ${muteGroups[idx] ? 'is-red' : ''}`}
                   >
                     M{idx + 1}
                   </button>

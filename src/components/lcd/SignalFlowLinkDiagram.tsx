@@ -227,66 +227,50 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
           : 'mx4d-panel rounded-xl p-2.5 flex flex-col gap-2 shrink-0 overflow-x-auto'
       }
     >
-      {/* Header */}
-      <div
-        className={`flex flex-wrap items-center justify-between gap-1.5 border-b border-sky-400/20 ${
-          compact ? 'pb-1' : 'pb-1.5'
-        }`}
-      >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span
-            className={`mx4d-led mx4d-led-on shrink-0 ${compact ? 'w-2 h-2' : 'w-3 h-3'}`}
-            style={{ '--c': '#25e86e' } as React.CSSProperties}
-          />
-          <h2
-            className={`font-extrabold tracking-widest text-sky-100 leading-none whitespace-nowrap ${
-              compact ? 'text-[7.5px]' : 'text-[10.5px]'
-            }`}
-          >
-            {compact ? 'SƠ ĐỒ LIÊN KẾT' : 'SƠ ĐỒ LUỒNG TÍN HIỆU'}
-          </h2>
-          <span
-            className={`mx4d-pill font-mono-tech font-bold bg-[#2ea8ff]/18 border border-[#2ea8ff]/50 text-sky-200 whitespace-nowrap ${
-              compact ? 'px-1.5 py-[1px] text-[5.8px]' : 'px-2 py-0.5 text-[6.5px]'
-            }`}
-          >
-            {selCh?.code} {selCh?.name}
-          </span>
-          {!compact && (
+      {/* Header (hidden on main screen compact panel — keep diagram only) */}
+      {!compact && (
+        <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-sky-400/20 pb-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className="mx4d-led mx4d-led-on shrink-0 w-3 h-3"
+              style={{ '--c': '#25e86e' } as React.CSSProperties}
+            />
+            <h2 className="font-extrabold tracking-widest text-sky-100 leading-none whitespace-nowrap text-[10.5px]">
+              SƠ ĐỒ LUỒNG TÍN HIỆU
+            </h2>
+            <span className="mx4d-pill font-mono-tech font-bold bg-[#2ea8ff]/18 border border-[#2ea8ff]/50 text-sky-200 whitespace-nowrap px-2 py-0.5 text-[6.5px]">
+              {selCh?.code} {selCh?.name}
+            </span>
             <span className="text-[6.8px] font-bold text-emerald-300 hidden sm:inline">
               Chống nghẹt tiếng · 1 EQ duy nhất (Đã bỏ GEQ31)
             </span>
-          )}
-        </div>
+          </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => onOpenConnect?.()}
-            className={`mx4d-pill font-extrabold flex items-center gap-1 cursor-pointer border transition ${
-              compact ? 'px-1.5 py-[2px] text-[5.8px]' : 'px-2.5 py-1 text-[6.8px]'
-            } ${
-              hasConnectedOutput
-                ? 'bg-[#25e86e]/15 border-[#25e86e]/65 text-emerald-100'
-                : 'bg-amber-500/15 border-amber-400/65 text-amber-100'
-            }`}
-          >
-            <Orb id="soundcard-out" color={hasConnectedOutput ? '#25e86e' : '#fbbf24'} size={compact ? 6 : 8} />
-            <span className={compact ? 'max-w-[92px] truncate' : 'max-w-[140px] truncate'}>
-              {outDeviceLabel}
-            </span>
-          </button>
-          {onSwitchToClassicPatchbay && !compact && (
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={onSwitchToClassicPatchbay}
-              className="mx4d-pill px-2.5 py-1 text-[6.8px] font-extrabold bg-white/5 border border-white/20 text-slate-200 hover:bg-white/10 cursor-pointer"
+              onClick={() => onOpenConnect?.()}
+              className={`mx4d-pill font-extrabold flex items-center gap-1 cursor-pointer border transition px-2.5 py-1 text-[6.8px] ${
+                hasConnectedOutput
+                  ? 'bg-[#25e86e]/15 border-[#25e86e]/65 text-emerald-100'
+                  : 'bg-amber-500/15 border-amber-400/65 text-amber-100'
+              }`}
             >
-              Patchbay dây
+              <Orb id="soundcard-out" color={hasConnectedOutput ? '#25e86e' : '#fbbf24'} size={8} />
+              <span className="max-w-[140px] truncate">{outDeviceLabel}</span>
             </button>
-          )}
+            {onSwitchToClassicPatchbay && (
+              <button
+                type="button"
+                onClick={onSwitchToClassicPatchbay}
+                className="mx4d-pill px-2.5 py-1 text-[6.8px] font-extrabold bg-white/5 border border-white/20 text-slate-200 hover:bg-white/10 cursor-pointer"
+              >
+                Patchbay dây
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Main 4D Flow Diagram */}
       <div

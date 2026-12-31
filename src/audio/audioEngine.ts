@@ -1642,7 +1642,7 @@ export class MixerAudioEngine {
     d.hpf.frequency.setTargetAtTime(ch.hpfOn ? ch.hpfFreq : 15, now, 0.015);
     d.lpf.frequency.setTargetAtTime(ch.lpfOn ? ch.lpfFreq : 20000, now, 0.015);
 
-    const eqActive = ch.eqOn && (!hd.stages || hd.stages.eq !== false);
+    const eqActive = ch.eqOn && (ch.kind === 'fx' || !hd.stages || hd.stages.eq !== false);
     const usePeq = this.channelEqMode === 'PEQ' || ch.kind === 'fx';
     const peqMult = eqActive && usePeq ? amtScale : 0;
     const eq15Mult = eqActive && !usePeq ? amtScale : 0;
@@ -2918,9 +2918,12 @@ export class MixerAudioEngine {
     const revASlot = findSlotForEngine('REVERB_A');
     if (revASlot && this.fxReverbConvolver) {
       const p = revASlot.pluginParams;
+      const hiCutVal = p?.highCut ?? p?.hiCut;
+      const loCutVal = p?.lowCut ?? p?.loCut;
+      const preDelayVal = p?.predelay ?? p?.preDelay;
       const rev = computeReverbIrParams(
         p?.decay !== undefined ? Math.min(100, Math.max(0, (p.decay / 6) * 100)) : revASlot.p1,
-        p?.hiCut !== undefined ? Math.min(100, Math.max(0, ((p.hiCut - 1500) / 16500) * 100)) : revASlot.p3,
+        hiCutVal !== undefined ? Math.min(100, Math.max(0, ((hiCutVal - 1500) / 16500) * 100)) : revASlot.p3,
         revASlot.engine.toLowerCase().includes('plate'),
       );
       const revKey = `${rev.seconds.toFixed(1)}_${rev.decayExp.toFixed(1)}_${this.fxReverbShape}`;
@@ -2929,14 +2932,51 @@ export class MixerAudioEngine {
         const nextIr = this.createImpulseResponse(rev.seconds, rev.decayExp, this.fxReverbShape);
         if (nextIr) this.fxReverbConvolver.buffer = nextIr;
       }
-      const preSec = p?.preDelay !== undefined ? Math.max(0, Math.min(0.18, p.preDelay / 1000)) : rev.preDelaySec;
-      const hpfHz = p?.loCut !== undefined ? Math.max(20, Math.min(600, p.loCut)) : 95;
-      const lpfHz = p?.hiCut !== undefined ? Math.max(1500, Math.min(20000, p.hiCut)) : rev.lpfHz;
-      const revWet = revASlot.power ? (typeof p?.mix === 'number' ? Math.max(0, Math.min(1.25, p.mix / 100)) : 1.05) : 0;
+      const preSec = preDelayVal !== undefined ? Math.max(0, Math.min(0.2, preDelayVal / 1000)) : rev.preDelaySec;
+      const hpfHz = loCutVal !== undefined ? Math.max(20, Math.min(1000, loCutVal)) : 95;
+      const lpfHz = hiCutVal !== undefined ? Math.max(1000, Math.min(20000, hiCutVal)) : rev.lpfHz;
+      const baseMixGain = typeof p?.mix === 'number' ? Math.max(0, Math.min(1.25, p.mix / 100)) : 1.05;
+      const revWet = revASlot.power ? baseMixGain : 0;
       this.fxReverbPreDelay?.delayTime.setTargetAtTime(preSec, now, 0.02);
       this.fxReverbHpf?.frequency.setTargetAtTime(hpfHz, now, 0.03);
       this.fxReverbLpf?.frequency.setTargetAtTime(lpfHz, now, 0.03);
       this.fxReverbWetGain?.gain.setTargetAtTime(revWet, now, 0.02);
+
+      // Drive already-connected Engine A tone, ER/Tail, modulation, pan & M/S stereo width nodes
+      if (this.fxReverbLowShelf && typeof p?.lowShelf === 'number') {
+        this.fxReverbLowShelf.gain.setTargetAtTime(Math.max(-12, Math.min(12, p.lowShelf)), now, 0.025);
+      }
+      if (this.fxReverbHighShelf && typeof p?.highShelf === 'number') {
+        this.fxReverbHighShelf.gain.setTargetAtTime(Math.max(-12, Math.min(12, p.highShelf)), now, 0.025);
+      }
+      if (this.fxReverbEarlyGain) {
+        const erFromDb = typeof p?.erLevel === 'number' ? Math.pow(10, Math.max(-24, Math.min(0, p.erLevel)) / 20) : null;
+        const erFromPct =
+          typeof p?.erTail === 'number'
+            ? p.erTail / 100
+            : typeof p?.earlyLate === 'number'
+              ? p.earlyLate / 100
+              : null;
+        if (erFromDb !== null || erFromPct !== null) {
+          const erGain = Math.max(0, Math.min(0.85, (erFromDb ?? 0.45) * (erFromPct !== null ? erFromPct * 1.4 : 0.7)));
+          this.fxReverbEarlyGain.gain.setTargetAtTime(erGain, now, 0.025);
+        }
+      }
+      if (this.fxReverbModLfo && typeof p?.modRate === 'number') {
+        this.fxReverbModLfo.frequency.setTargetAtTime(Math.max(0.05, Math.min(5, p.modRate)), now, 0.03);
+      }
+      if (this.fxReverbModDepth) {
+        const modVal = p?.modDepth ?? p?.chorusMod;
+        if (typeof modVal === 'number') {
+          this.fxReverbModDepth.gain.setTargetAtTime((Math.max(0, Math.min(100, modVal)) / 100) * 0.005, now, 0.03);
+        }
+      }
+      if (this.fxReverbPanner && typeof p?.pan === 'number') {
+        this.fxReverbPanner.pan.setTargetAtTime(Math.max(-1, Math.min(1, p.pan / 100)), now, 0.02);
+      }
+      if (this.fxReverbMsSideGain && typeof p?.stereoWidth === 'number') {
+        this.fxReverbMsSideGain.gain.setTargetAtTime(Math.max(0, Math.min(2, p.stereoWidth / 100)), now, 0.025);
+      }
     } else {
       this.fxReverbWetGain?.gain.setTargetAtTime(0, now, 0.02);
     }
@@ -2945,9 +2985,12 @@ export class MixerAudioEngine {
     const revBSlot = findSlotForEngine('REVERB_B');
     if (revBSlot && this.fxPlateConvolver) {
       const pB = revBSlot.pluginParams;
+      const hiCutB = pB?.highCut ?? pB?.hiCut;
+      const loCutB = pB?.lowCut ?? pB?.loCut;
+      const preDelayB = pB?.predelay ?? pB?.preDelay;
       const plate = computeReverbIrParams(
         pB?.decay !== undefined ? Math.min(100, Math.max(0, (pB.decay / 6) * 100)) : revBSlot.p1,
-        pB?.hiCut !== undefined ? Math.min(100, Math.max(0, ((pB.hiCut - 1500) / 16500) * 100)) : revBSlot.p3,
+        hiCutB !== undefined ? Math.min(100, Math.max(0, ((hiCutB - 1500) / 16500) * 100)) : revBSlot.p3,
         revBSlot.engine.toLowerCase().includes('plate'),
       );
       const plateKey = `${plate.seconds.toFixed(1)}_${plate.decayExp.toFixed(1)}`;
@@ -2956,9 +2999,9 @@ export class MixerAudioEngine {
         const nextIr = this.createImpulseResponse(plate.seconds, plate.decayExp);
         if (nextIr) this.fxPlateConvolver.buffer = nextIr;
       }
-      const preSec = pB?.preDelay !== undefined ? Math.max(0, Math.min(0.18, pB.preDelay / 1000)) : plate.preDelaySec;
-      const hpfHz = pB?.loCut !== undefined ? Math.max(20, Math.min(600, pB.loCut)) : 90;
-      const lpfHz = pB?.hiCut !== undefined ? Math.max(1500, Math.min(20000, pB.hiCut)) : plate.lpfHz;
+      const preSec = preDelayB !== undefined ? Math.max(0, Math.min(0.2, preDelayB / 1000)) : plate.preDelaySec;
+      const hpfHz = loCutB !== undefined ? Math.max(20, Math.min(1000, loCutB)) : 90;
+      const lpfHz = hiCutB !== undefined ? Math.max(1000, Math.min(20000, hiCutB)) : plate.lpfHz;
       const revBWet = revBSlot.power ? (typeof pB?.mix === 'number' ? Math.max(0, Math.min(1.25, pB.mix / 100)) : 1.0) : 0;
       this.fxPlatePreDelay?.delayTime.setTargetAtTime(preSec, now, 0.02);
       this.fxPlateHpf?.frequency.setTargetAtTime(hpfHz, now, 0.03);

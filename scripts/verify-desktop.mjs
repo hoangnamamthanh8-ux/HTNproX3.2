@@ -19,11 +19,16 @@ const requiredFiles = [
   'electron/main.cjs',
   'electron/preload.cjs',
   'electron-builder.yml',
+  'electron-builder.win.yml',
+  'electron-builder.mac.yml',
+  'BUILD_WIN_EXE.bat',
+  'BUILD_MAC_DMG.command',
   'scripts/ensure-build-assets.mjs',
   'scripts/build-desktop.mjs',
   'scripts/mac-after-pack.cjs',
   'scripts/build-win7.bat',
   'scripts/build-mac.sh',
+  '.github/workflows/build-win.yml',
   '.github/workflows/build-mac.yml',
 ];
 

@@ -364,6 +364,15 @@ export interface EchoParams {
   modDepthPct: number;
 }
 
+export type FxEqBandType = 'bell' | 'highpass' | 'lowshelf' | 'highshelf' | 'notch';
+
+export interface FxEqBand {
+  type: FxEqBandType;
+  freq: number;
+  gain: number;
+  q: number;
+}
+
 export interface FxSlotState {
   power: boolean;
   engine: string;
@@ -376,6 +385,7 @@ export interface FxSlotState {
   p2: number;
   p3: number;
   pluginParams?: Record<string, number>;
+  eqBands?: FxEqBand[];
   insertTargetChId?: number;
   echo?: EchoParams;
   title: string;

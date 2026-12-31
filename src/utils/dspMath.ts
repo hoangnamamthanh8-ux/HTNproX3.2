@@ -49,6 +49,18 @@ export function faderToDbLabel(pct: number): string {
   return (db >= 0 ? '+' : '') + db.toFixed(1);
 }
 
+export function faderPctToDb(pct: number): number {
+  if (pct <= 0) return -60;
+  const clamped = Math.max(0, Math.min(100, pct));
+  return clamped >= 82 ? ((clamped - 82) / 18) * 10 : ((clamped - 82) / 82) * 60;
+}
+
+export function dbToFaderPct(db: number): number {
+  if (db <= -60) return 0;
+  if (db >= 10) return 100;
+  return db >= 0 ? 82 + (db / 10) * 18 : 82 + (db / 60) * 82;
+}
+
 export function formatHzCompact(hz: number): string {
   return hz >= 1000
     ? `${(hz / 1000).toFixed(hz >= 10000 ? 0 : 1)}k`
@@ -2106,6 +2118,8 @@ export function computeDelaySlotDspParams(
   let baseMs = 240;
   if (echo?.bpmSync) {
     baseMs = computeDelayMsFromBpm(bpm, echo.bpmDivision);
+  } else if (typeof p.delayTime === 'number') {
+    baseMs = p.delayTime;
   } else if (typeof p.timeL === 'number') {
     baseMs = p.timeL;
   } else if (typeof p.baseMs === 'number') {
@@ -2122,6 +2136,8 @@ export function computeDelaySlotDspParams(
   let rMult = 1.05;
   if (echo?.mode === 'PING_PONG') {
     rMult = 0.5;
+  } else if (typeof p.delayRatio === 'number') {
+    rMult = Math.max(0.25, Math.min(1.6, p.delayRatio / 100));
   } else if (typeof p.ratioR === 'number') {
     rMult = Math.max(0.25, Math.min(1.6, p.ratioR / 100));
   } else if (typeof p.swing === 'number') {
@@ -2152,10 +2168,30 @@ export function computeDelaySlotDspParams(
         : 0.18;
   const crossFeedback = active ? Math.max(0, Math.min(0.82, crossRaw * fb)) : 0;
 
-  const preDelayMs = typeof p.preDelay === 'number' ? p.preDelay : echo?.preDelayMs ?? 12;
+  const preDelayMs =
+    typeof p.predelay === 'number'
+      ? p.predelay
+      : typeof p.preDelay === 'number'
+        ? p.preDelay
+        : echo?.preDelayMs ?? 12;
   const preDelaySec = Math.max(0, Math.min(0.2, preDelayMs / 1000));
-  const hpfHz = Math.max(20, Math.min(800, typeof p.loCut === 'number' ? p.loCut : echo?.hpfHz ?? 85));
-  const rawLpf = typeof p.hiCut === 'number' ? p.hiCut : echo?.lpfHz ?? 11500;
+  const hpfHz = Math.max(
+    20,
+    Math.min(
+      1000,
+      typeof p.lowCut === 'number'
+        ? p.lowCut
+        : typeof p.loCut === 'number'
+          ? p.loCut
+          : echo?.hpfHz ?? 85,
+    ),
+  );
+  const rawLpf =
+    typeof p.highCut === 'number'
+      ? p.highCut
+      : typeof p.hiCut === 'number'
+        ? p.hiCut
+        : echo?.lpfHz ?? 11500;
   const lpfHz =
     echo?.mode === 'MOD_TAPE' || typeof p.warmth === 'number'
       ? Math.max(1500, Math.min(rawLpf, 9500 - ((p.warmth ?? 45) / 100) * 2800))
@@ -2203,35 +2239,51 @@ export function computeModulationSlotDspParams(slot: FxSlotState): ComputedModul
     0.05,
     Math.min(
       5.5,
-      typeof p.speed === 'number'
-        ? p.speed
-        : isPitch
-          ? 0.35
-          : 0.25 + (slot.p1 / 100) * 2.8,
+      typeof p.flangerRate === 'number' && isFlanger
+        ? p.flangerRate
+        : typeof p.chorusRate === 'number' && !isFlanger
+          ? p.chorusRate
+          : typeof p.modRate === 'number'
+            ? p.modRate
+            : typeof p.speed === 'number'
+              ? p.speed
+              : isPitch
+                ? 0.35
+                : 0.25 + (slot.p1 / 100) * 2.8,
     ),
   );
 
   const baseMs = isFlanger
-    ? typeof p.manual === 'number'
-      ? p.manual
-      : 4.5
+    ? typeof p.flangerDelay === 'number'
+      ? p.flangerDelay
+      : typeof p.manual === 'number'
+        ? p.manual
+        : 4.5
     : isPhaser
       ? 2.8
       : isPitch
         ? typeof p.delayA === 'number'
           ? Math.max(4, p.delayA)
           : 12
-        : typeof p.preDelay === 'number'
-          ? p.preDelay
-          : 14;
+        : typeof p.chorusDelay === 'number'
+          ? p.chorusDelay
+          : typeof p.preDelay === 'number'
+            ? p.preDelay
+            : 14;
   const baseDelaySec = Math.max(0.001, Math.min(0.045, baseMs / 1000));
 
   const depthPct =
-    typeof p.depth === 'number'
-      ? p.depth
-      : isPitch
-        ? Math.min(100, Math.abs(p.pitchA ?? 9) * 2.2)
-        : slot.p2;
+    typeof p.flangerDepth === 'number' && isFlanger
+      ? p.flangerDepth
+      : typeof p.chorusDepth === 'number' && !isFlanger
+        ? p.chorusDepth
+        : typeof p.modDepth === 'number'
+          ? p.modDepth
+          : typeof p.depth === 'number'
+            ? p.depth
+            : isPitch
+              ? Math.min(100, Math.abs(p.pitchA ?? 9) * 2.2)
+              : slot.p2;
   const maxSwingSec = isFlanger ? 0.0032 : isPhaser ? 0.0022 : isPitch ? 0.0018 : 0.0065;
   const depthSec = active
     ? Math.min(baseDelaySec * 0.85, (0.08 + (Math.max(0, Math.min(100, depthPct)) / 100) * 0.92) * maxSwingSec)
@@ -2246,7 +2298,10 @@ export function computeModulationSlotDspParams(slot: FxSlotState): ComputedModul
   else if (isPhaser && typeof p.resonance === 'number') fbPct = p.resonance;
   const feedbackGain = active ? Math.max(-0.78, Math.min(0.78, fbPct / 100)) : 0;
 
-  const loCutHz = Math.max(20, Math.min(600, typeof p.loCut === 'number' ? p.loCut : 90));
+  const loCutHz = Math.max(
+    20,
+    Math.min(1000, typeof p.lowCut === 'number' ? p.lowCut : typeof p.loCut === 'number' ? p.loCut : 90),
+  );
   const mixPct = typeof p.mix === 'number' ? p.mix : 50 + (slot.p2 / 100) * 40;
   const mixNorm = Math.max(0, Math.min(1, mixPct / 100));
 

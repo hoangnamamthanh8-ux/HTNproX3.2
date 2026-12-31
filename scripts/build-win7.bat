@@ -37,8 +37,8 @@ if errorlevel 1 goto :err
 
 echo.
 echo [THANH CONG] Cac file cai dat Windows (.exe) da duoc tao trong thu muc:
-dir /b release\*.exe 2>nul
-echo Thu muc: %CD%\release\
+dir /b release-win\*.exe 2>nul
+echo Thu muc: %CD%\release-win\
 pause
 exit /b 0
 

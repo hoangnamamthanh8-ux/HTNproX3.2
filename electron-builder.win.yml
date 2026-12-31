@@ -1,0 +1,52 @@
+appId: com.htnprox.x32console
+productName: HTNproX X32
+copyright: Copyright © 2026 HTNproX Audio
+electronVersion: 22.3.27
+asar: true
+npmRebuild: false
+
+directories:
+  output: release-win
+  buildResources: build
+
+files:
+  - dist/**/*
+  - electron/**/*
+  - build/icon.ico
+  - build/icon.png
+  - package.json
+
+extraMetadata:
+  main: electron/main.cjs
+
+win:
+  icon: build/icon.ico
+  requestedExecutionLevel: asInvoker
+  artifactName: ${productName}-${version}-win-${arch}-portable.${ext}
+  target:
+    - target: nsis
+      arch:
+        - x64
+        - ia32
+    - target: portable
+      arch:
+        - x64
+        - ia32
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+  shortcutName: HTNproX X32 Console
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
+
+portable:
+  artifactName: ${productName}-${version}-win-${arch}-portable.${ext}

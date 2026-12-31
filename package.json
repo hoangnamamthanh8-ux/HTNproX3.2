@@ -15,6 +15,8 @@
     "build:win:x64": "node scripts/build-desktop.mjs --win --x64",
     "build:win:ia32": "node scripts/build-desktop.mjs --win --ia32",
     "build:mac": "node scripts/build-desktop.mjs --mac",
+    "build:mac:arm64": "node scripts/build-desktop.mjs --mac --arm64",
+    "build:mac:x64": "node scripts/build-desktop.mjs --mac --x64",
     "build:mac:local": "node scripts/build-desktop.mjs --mac --current-arch",
     "build:all": "node scripts/build-desktop.mjs --win --mac",
     "preview": "vite preview --host 0.0.0.0 --port 3000",

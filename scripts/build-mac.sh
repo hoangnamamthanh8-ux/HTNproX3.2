@@ -49,13 +49,13 @@ else
 fi
 
 # Strip quarantine attributes on generated macOS bundles so local launch is smooth
-xattr -cr release/*.dmg release/*.zip release/mac*/*.app 2>/dev/null || true
+xattr -cr release-mac/*.dmg release-mac/*.zip release-mac/mac*/*.app 2>/dev/null || true
 
 echo ""
 echo "[THANH CONG] Cac file cai dat macOS (.dmg & .zip) da duoc tao trong thu muc:"
-ls -lh release/*.dmg release/*.zip 2>/dev/null || true
-echo "Thu muc: $ROOT_DIR/release/"
+ls -lh release-mac/*.dmg release-mac/*.zip 2>/dev/null || true
+echo "Thu muc: $ROOT_DIR/release-mac/"
 
 if command -v open >/dev/null 2>&1; then
-  open "$ROOT_DIR/release" 2>/dev/null || true
+  open "$ROOT_DIR/release-mac" 2>/dev/null || true
 fi

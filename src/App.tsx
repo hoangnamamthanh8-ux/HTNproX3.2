@@ -684,6 +684,7 @@ export default function App() {
         skipWorklet:
           Boolean(prev) &&
           !masterChanged &&
+          prev!.fxRack === fxRackState &&
           prev!.monoSum === monoSumActive &&
           prev!.licenseActivated === licenseState.activated,
         skipFxRack:
@@ -4626,8 +4627,14 @@ export default function App() {
           <FxSlotPopup
             slotId={fxPopupSlotId}
             slot={slot}
+            allSlots={fxRackState.slots}
             fxChannel={fxCh}
             onClose={() => setFxPopupSlotId(null)}
+            onSwitchSlot={(sid) => {
+              setSelectedChId(32 + sid);
+              setFxPopupSlotId(sid);
+              setFxRackState((p) => ({ ...p, activeSlot: sid }));
+            }}
             onUpdateSlot={(sid, patch) => {
               ensureAudio();
               setFxRackState((p) => {
@@ -4635,6 +4642,10 @@ export default function App() {
                 const resolved = typeof patch === 'function' ? patch(cur) : patch;
                 return { ...p, slots: { ...p.slots, [sid]: { ...cur, ...resolved } } };
               });
+            }}
+            onUpdateFxChannel={(chId, patch) => {
+              ensureAudio();
+              setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, ...patch } : c)));
             }}
             onUpdateReturnFader={handleFaderChange}
             onToggleReturnMute={handleToggleMute}

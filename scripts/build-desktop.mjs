@@ -91,15 +91,14 @@ function detachStaleMacVolumes() {
   }
 }
 
-function packageMacFallbackDmgAndZip(arch, version) {
-  const releaseDir = path.join(rootDir, 'release');
+function packageMacFallbackDmgAndZip(arch, version, releaseDir) {
   const macDirCandidates = [
     path.join(releaseDir, `mac-${arch}`),
     path.join(releaseDir, 'mac'),
   ];
   const appSourceDir = macDirCandidates.find((d) => fs.existsSync(path.join(d, 'HTNproX X32.app')));
   if (!appSourceDir) {
-    throw new Error(`Could not locate HTNproX X32.app for ${arch} in release/`);
+    throw new Error(`Could not locate HTNproX X32.app for ${arch} in ${releaseDir}/`);
   }
 
   const appPath = path.join(appSourceDir, 'HTNproX X32.app');
@@ -134,6 +133,15 @@ function packageMacFallbackDmgAndZip(arch, version) {
   }
 }
 
+const winConfig = fs.existsSync(path.join(rootDir, 'electron-builder.win.yml'))
+  ? 'electron-builder.win.yml'
+  : 'electron-builder.yml';
+const macConfig = fs.existsSync(path.join(rootDir, 'electron-builder.mac.yml'))
+  ? 'electron-builder.mac.yml'
+  : 'electron-builder.yml';
+const winOutDir = winConfig === 'electron-builder.win.yml' ? 'release-win' : 'release';
+const macOutDir = macConfig === 'electron-builder.mac.yml' ? 'release-mac' : 'release';
+
 if (isWinTarget) {
   let winArches = ['x64', 'ia32'];
   if (currentArchOnly) {
@@ -148,8 +156,8 @@ if (isWinTarget) {
   const canRunWineOrWin = process.platform === 'win32' || hasCommand('wine') || hasCommand('wine64');
 
   if (canRunWineOrWin) {
-    console.log(`[3/3] Packaging Windows 7+ Setup & Portable (.exe ${winArches.join(', ')})...`);
-    execSync(`npx electron-builder --win nsis portable ${archFlags} --config electron-builder.yml`, {
+    console.log(`[3/3] Packaging Windows 7+ Setup & Portable (.exe ${winArches.join(', ')}) using ${winConfig}...`);
+    execSync(`npx electron-builder --win nsis portable ${archFlags} --config ${winConfig}`, {
       stdio: 'inherit',
       cwd: rootDir,
       env,
@@ -158,9 +166,9 @@ if (isWinTarget) {
     console.log(
       `[3/3] Wine is not installed on ${process.platform}; packaging Windows Portable (.zip + unpacked .exe for ${winArches.join(', ')})...`,
     );
-    console.log('      (Run on Windows or install Wine / use GitHub Actions windows-latest for NSIS Setup .exe)');
+    console.log('      (Run BUILD_WIN_EXE.bat on Windows or trigger GitHub Actions "Build Windows EXE (Separate)" for Setup .exe)');
     execSync(
-      `npx electron-builder --win zip ${archFlags} -c.win.signAndEditExecutable=false --config electron-builder.yml`,
+      `npx electron-builder --win zip ${archFlags} -c.win.signAndEditExecutable=false --config ${winConfig}`,
       {
         stdio: 'inherit',
         cwd: rootDir,
@@ -185,21 +193,22 @@ if (isMacTarget) {
 
   if (process.platform !== 'darwin') {
     console.log(
-      `[3/3] Non-macOS host (${process.platform}); packaging macOS App bundles (.app + .zip for ${targetArches.join(', ')})...`,
+      `[3/3] Non-macOS host (${process.platform}); packaging macOS App bundles (.app + .zip for ${targetArches.join(', ')}) using ${macConfig}...`,
     );
-    console.log('      (Run on macOS or GitHub Actions macos-15-intel to additionally wrap into .dmg)');
+    console.log('      (Run BUILD_MAC_DMG.command on macOS or trigger GitHub Actions "Build macOS DMG (Separate)" for .dmg)');
     const macArchFlags = targetArches.map((a) => `--${a}`).join(' ');
-    execSync(`npx electron-builder --mac zip ${macArchFlags} --config electron-builder.yml`, {
+    execSync(`npx electron-builder --mac zip ${macArchFlags} --config ${macConfig}`, {
       stdio: 'inherit',
       cwd: rootDir,
       env,
     });
   } else {
+    const macReleaseDir = path.join(rootDir, macOutDir);
     for (const arch of targetArches) {
       detachStaleMacVolumes();
-      console.log(`[3/3] Packaging macOS (${arch}) App (.dmg & .zip)...`);
+      console.log(`[3/3] Packaging macOS (${arch}) App (.dmg & .zip) using ${macConfig}...`);
       try {
-        execSync(`npx electron-builder --mac dmg zip --${arch} --config electron-builder.yml`, {
+        execSync(`npx electron-builder --mac dmg zip --${arch} --config ${macConfig}`, {
           stdio: 'inherit',
           cwd: rootDir,
           env,
@@ -208,31 +217,36 @@ if (isMacTarget) {
         console.warn(`[WARN] electron-builder DMG failed for ${arch}, attempting native --dir + hdiutil fallback...`);
         detachStaleMacVolumes();
         const macDirCandidates = [
-          path.join(rootDir, 'release', `mac-${arch}`, 'HTNproX X32.app'),
-          path.join(rootDir, 'release', 'mac', 'HTNproX X32.app'),
+          path.join(macReleaseDir, `mac-${arch}`, 'HTNproX X32.app'),
+          path.join(macReleaseDir, 'mac', 'HTNproX X32.app'),
         ];
         if (!macDirCandidates.some((p) => fs.existsSync(p))) {
-          execSync(`npx electron-builder --mac dir --${arch} --config electron-builder.yml`, {
+          execSync(`npx electron-builder --mac dir --${arch} --config ${macConfig}`, {
             stdio: 'inherit',
             cwd: rootDir,
             env,
           });
         }
-        packageMacFallbackDmgAndZip(arch, version);
+        packageMacFallbackDmgAndZip(arch, version, macReleaseDir);
       }
       detachStaleMacVolumes();
     }
   }
 }
 
-const releaseDir = path.join(rootDir, 'release');
-if (fs.existsSync(releaseDir)) {
-  const outputs = fs
-    .readdirSync(releaseDir)
-    .filter((f) => /\.(exe|dmg|zip)$/i.test(f) && !f.endsWith('.blockmap'));
-  console.log('\n[DONE] Generated desktop installers/packages in release/:');
-  for (const f of outputs) {
-    const sizeMb = (fs.statSync(path.join(releaseDir, f)).size / (1024 * 1024)).toFixed(1);
-    console.log(`  - release/${f} (${sizeMb} MB)`);
+const dirsToPrint = new Set();
+if (isWinTarget) dirsToPrint.add(winOutDir);
+if (isMacTarget) dirsToPrint.add(macOutDir);
+for (const dirName of dirsToPrint) {
+  const fullOutDir = path.join(rootDir, dirName);
+  if (fs.existsSync(fullOutDir)) {
+    const outputs = fs
+      .readdirSync(fullOutDir)
+      .filter((f) => /\.(exe|dmg|zip)$/i.test(f) && !f.endsWith('.blockmap'));
+    console.log(`\n[DONE] Generated desktop installers/packages in ${dirName}/:`);
+    for (const f of outputs) {
+      const sizeMb = (fs.statSync(path.join(fullOutDir, f)).size / (1024 * 1024)).toFixed(1);
+      console.log(`  - ${dirName}/${f} (${sizeMb} MB)`);
+    }
   }
 }

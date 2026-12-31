@@ -109,15 +109,11 @@ export function buildChannelSignalSummary(
       : ch.inputSource || 'LOCAL';
   const inputLive = isMaster || Boolean(opts.inputRouteLabel) || ch.inputSource !== 'OFF';
 
-  const eqActive = isMaster ? Boolean(opts.roomEqActive || opts.geqActive || ch.eqOn) : Boolean(ch.eqOn);
+  const eqActive = isMaster ? Boolean(opts.roomEqActive || ch.eqOn) : Boolean(ch.eqOn);
   const eqLabel = isMaster
-    ? opts.roomEqActive && opts.geqActive
-      ? 'PRO-Q+GEQ'
-      : opts.roomEqActive
-        ? 'PRO-Q ON'
-        : opts.geqActive
-          ? 'GEQ 31'
-          : 'EQ'
+    ? opts.roomEqActive
+      ? 'PRO-Q ON'
+      : 'EQ'
     : ch.eqOn
       ? ch.hpfOn
         ? `EQ ${Math.round(ch.hpfFreq)}`

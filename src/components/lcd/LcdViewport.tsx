@@ -429,12 +429,12 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
       id="console-lcd-shell"
       data-lcd-theme={lcdTheme}
       data-lcd-contrast={lcdContrast}
-      className={`flex-1 min-w-0 min-h-[340px] xl:min-h-0 mixer-module p-1.5 flex gap-1.5 xl:h-full ${lcdExpanded ? 'lcd-expanded' : ''}`}
+      className={`flex-1 min-w-0 min-h-[340px] xl:min-h-0 sap4d-module p-1.5 flex gap-1.5 xl:h-full ${lcdExpanded ? 'lcd-expanded' : ''}`}
     >
       {/* Main Black-Glass LCD Screen */}
-      <div className="flex-1 min-w-0 lcd-glass-surface border-2 rounded-md p-1.5 flex flex-col overflow-hidden">
+      <div className="flex-1 min-w-0 lcd-glass-surface border border-sky-400/35 rounded-lg p-1.5 flex flex-col overflow-hidden bg-[#020a18]">
         {/* Top Console Status Strip */}
-        <div className="relative flex items-center justify-between gap-2 lcd-status-strip border rounded px-2 py-0.5 mb-1 shrink-0 text-[8px] font-mono-tech">
+        <div className="relative flex items-center justify-between gap-2 sap4d-lcd-top px-2 py-0.5 mb-1 shrink-0 text-[8px] font-mono-tech">
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
@@ -895,6 +895,17 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onClearFbeNotches={props.onClearFbeNotches}
             onToggleFbeNotch={props.onToggleFbeNotch}
             lastFbeEvent={props.lastFbeEvent}
+            matrixMr32={props.matrixMr32}
+            outputDevices={props.outputDevices}
+            multiOutputRoutes={props.multiOutputRoutes}
+            onOpenEffectsSlot={(slotId) => {
+              props.onSelectFxSlot(slotId);
+              onSelectLcdPage('EFFECTS');
+            }}
+            onOpenConnect={() => {
+              if (props.onNavigatePage) props.onNavigatePage('SETUP', 'connect');
+              else onSelectLcdPage('CONNECT');
+            }}
             registerTick={props.registerTick}
           />
         )}
@@ -1175,7 +1186,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
               type="button"
               onClick={() => onSelectLcdPage(t.page)}
               aria-pressed={isAct}
-              className={`bezel-btn hw-btn flex-1 rounded text-[7.5px] font-extrabold px-1 flex items-center justify-center gap-0.5 ${isAct ? 'active-blue' : ''}`}
+              className={`sap4d-bezel-btn flex-1 text-[7.5px] font-extrabold px-1 flex items-center justify-center gap-0.5 ${isAct ? 'sap4d-bezel-active' : ''}`}
             >
               <span>{t.label}</span>
             </button>

@@ -10,7 +10,6 @@ import {
   FX2_CH_ID,
   FX3_CH_ID,
   FX4_CH_ID,
-  GEQ_31_FREQS,
   HI_FREQS,
   LO_FREQS,
   MASTER_CH_ID,
@@ -321,7 +320,7 @@ export class MixerAudioEngine {
   private testGenLevelDb = -18;
   private testGenSweepTimer: number | null = null;
   channelEqMode: 'PEQ' | 'EQ15' = 'PEQ';
-  masterEqMode: 'GEQ31' | 'PROQ' = 'GEQ31';
+  masterEqMode: 'GEQ31' | 'PROQ' = 'PROQ';
   auxMonTapMode: 'PRE' | 'POST' = 'PRE';
   fxReturnToAuxEnabled = false;
   private lastGeqState: GeqState | null = null;
@@ -413,15 +412,8 @@ export class MixerAudioEngine {
       return bf;
     });
 
-    // True 31-Band 1/3-octave ISO Graphic EQ filters (20Hz..20kHz)
-    this.masterGeqFilters = GEQ_31_FREQS.map((f) => {
-      const bf = ctx.createBiquadFilter();
-      bf.type = 'peaking';
-      bf.frequency.value = f;
-      bf.Q.value = 4.32;
-      bf.gain.value = 0;
-      return bf;
-    });
+    // GEQ31 removed to avoid stacked/redundant master EQ filtering
+    this.masterGeqFilters = [];
 
     this.masterSubDelay = ctx.createDelay(0.05);
     this.masterSubDelay.delayTime.value = 0.0012;
@@ -1933,10 +1925,9 @@ export class MixerAudioEngine {
     this.persistSignalFlowOptions();
   }
 
-  setMasterEqMode(mode: 'GEQ31' | 'PROQ') {
-    this.masterEqMode = mode;
+  setMasterEqMode(_mode: 'GEQ31' | 'PROQ') {
+    this.masterEqMode = 'PROQ';
     this.persistSignalFlowOptions();
-    if (this.lastGeqState) this.updateMasterGeq(this.lastGeqState, this.lastLicenseActivated);
     if (this.lastProQBands) {
       this.updateMasterRoomEq(this.lastProQBands, this.lastRoomEqActive, this.lastLicenseActivated);
     }
@@ -1993,8 +1984,8 @@ export class MixerAudioEngine {
     this.lastLicenseActivated = licenseActivated;
     if (!this.ctx || this.masterProQFilters.length === 0) return;
     const now = this.ctx.currentTime;
-    // Strictly 1 Master EQ active at a time (never stack GEQ31 + Pro-Q)
-    const allowProQ = roomEqActive && licenseActivated && this.masterEqMode === 'PROQ';
+    // Single Master EQ path (Pro-Q / Room EQ only; GEQ31 removed)
+    const allowProQ = roomEqActive && licenseActivated;
     const specs = extractMasterProQFilterSpecs(proQBands, allowProQ);
     this.masterProQFilters.forEach((bf, idx) => {
       const spec = specs[idx];
@@ -2020,13 +2011,8 @@ export class MixerAudioEngine {
         0.02,
       );
     }
-    const bands = geq.abSlot === 'B' ? geq.bandsB : geq.bandsA;
-    // Strictly 1 Master EQ active at a time (never stack GEQ31 + Pro-Q)
-    const allowGeq = geq.active && licenseActivated && this.masterEqMode === 'GEQ31';
-    this.masterGeqFilters.forEach((gf, i) => {
-      const gVal = allowGeq ? bands[i] || 0 : 0;
-      gf.gain.setTargetAtTime(gVal, now, 0.02);
-    });
+    // GEQ31 completely removed; keep HPF/LPF/Sub Delay above active.
+    void geq.active;
   }
 
   updateMaster(
@@ -3729,7 +3715,7 @@ export class MixerAudioEngine {
           this.channelEqMode = s.channelEqMode;
         }
         if (s.masterEqMode === 'GEQ31' || s.masterEqMode === 'PROQ') {
-          this.masterEqMode = s.masterEqMode;
+          this.masterEqMode = 'PROQ';
         }
         if (s.auxMonTapMode === 'PRE' || s.auxMonTapMode === 'POST') {
           this.setAuxMonTapMode(s.auxMonTapMode);

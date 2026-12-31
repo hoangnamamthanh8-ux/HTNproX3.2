@@ -1686,7 +1686,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
               />
             </label>
             <p className="text-[7.5px] text-slate-400 leading-relaxed">
-              Bao gồm 32 kênh, Matrix MR32, FX1–8, EQ, GEQ 31-Band, IN/OUT và cấu hình Soundcard.
+              Bao gồm 32 kênh, Matrix MR32, FX1–8, EQ 15-Band, Pro-Q và cấu hình Soundcard.
             </p>
             {onResetConsole && (
               <div className="mt-auto border-t border-slate-800 pt-2">

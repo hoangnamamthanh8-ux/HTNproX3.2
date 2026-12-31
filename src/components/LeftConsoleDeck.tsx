@@ -92,8 +92,8 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
         {/* Sub-Column 1: Talkback/Mon + Config/Preamp + Gate/Dynamics */}
         <div className="sm:w-[202px] sm:shrink-0 flex flex-col justify-between gap-1 h-full">
           {/* TALKBACK / MONITOR */}
-          <div className="mixer-module p-1.5">
-            <div className="flex items-center justify-between border-b border-slate-800/80 pb-0.5 mb-1">
+          <div className="sap4d-module p-1.5">
+            <div className="flex items-center justify-between border-b border-sky-400/20 pb-0.5 mb-1">
               <span className="text-[8.5px] font-extrabold tracking-wider text-slate-300 uppercase">
                 Talkback / Mon
               </span>
@@ -112,7 +112,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                   type="button"
                   onClick={onToggleTalkback}
                   aria-pressed={talkbackActive}
-                  className={`hw-btn w-full px-1.5 py-0.5 rounded text-[8px] font-extrabold ${talkbackActive ? 'active-red' : ''}`}
+                  className={`sap4d-btn w-full px-1.5 py-0.5 rounded text-[8px] font-extrabold ${talkbackActive ? 'active-red' : ''}`}
                   title="Giảm nhẹ nhạc nền để đàm thoại"
                 >
                   TALKBACK
@@ -152,8 +152,8 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
           </div>
 
           {/* CONFIG / PREAMP */}
-          <div className="mixer-module p-1.5 flex-1 flex flex-col justify-between">
-            <div className="flex items-center justify-between gap-1 border-b border-slate-800/80 pb-0.5">
+          <div className="sap4d-module p-1.5 flex-1 flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-1 border-b border-sky-400/20 pb-0.5">
               <div className="flex items-center gap-1">
                 <span className="text-[8.5px] font-extrabold tracking-wider text-slate-300 uppercase">
                   Preamp
@@ -173,7 +173,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                     type="button"
                     onClick={onSetUnitySelected}
                     title={`Đưa fader ${ch.code} về 0.0 dB (Unity)`}
-                    className="hw-btn px-1 py-0.5 rounded text-[6.5px] font-mono-tech font-extrabold text-cyan-300 shrink-0"
+                    className="sap4d-btn px-1 py-0.5 rounded text-[6.5px] font-mono-tech font-extrabold text-cyan-200 shrink-0"
                   >
                     0dB
                   </button>
@@ -237,7 +237,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                 type="button"
                 onClick={() => onToggleChannelFlag('phantom48v')}
                 aria-pressed={ch.phantom48v}
-                className={`hw-btn py-0.5 rounded text-[7.5px] font-extrabold ${ch.phantom48v ? 'active-red' : ''}`}
+                className={`sap4d-btn py-0.5 rounded text-[7.5px] font-extrabold ${ch.phantom48v ? 'active-red' : ''}`}
               >
                 48V
               </button>
@@ -245,7 +245,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                 type="button"
                 onClick={() => onToggleChannelFlag('phase')}
                 aria-pressed={ch.phase}
-                className={`hw-btn py-0.5 rounded text-[7.5px] font-extrabold ${ch.phase ? 'active-blue' : ''}`}
+                className={`sap4d-btn py-0.5 rounded text-[7.5px] font-extrabold ${ch.phase ? 'active-blue' : ''}`}
               >
                 Ø 180
               </button>
@@ -253,7 +253,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                 type="button"
                 onClick={() => onToggleChannelFlag('hpfOn')}
                 aria-pressed={ch.hpfOn}
-                className={`hw-btn py-0.5 rounded text-[7.5px] font-extrabold ${ch.hpfOn ? 'active-blue' : ''}`}
+                className={`sap4d-btn py-0.5 rounded text-[7.5px] font-extrabold ${ch.hpfOn ? 'active-blue' : ''}`}
               >
                 LCUT
               </button>
@@ -261,8 +261,8 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
           </div>
 
           {/* GATE & DYNAMICS */}
-          <div className="mixer-module p-1.5 flex-1 flex flex-col justify-between">
-            <div className="flex items-center justify-between border-b border-slate-800/80 pb-0.5">
+          <div className="sap4d-module p-1.5 flex-1 flex flex-col justify-between">
+            <div className="flex items-center justify-between border-b border-sky-400/20 pb-0.5">
               <span className="text-[8.5px] font-extrabold tracking-wider text-slate-300 uppercase">
                 Gate &amp; Dyn
               </span>
@@ -334,7 +334,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                 type="button"
                 onClick={() => onToggleChannelFlag('gateOn')}
                 aria-pressed={ch.gateOn}
-                className={`hw-btn py-0.5 rounded text-[7.5px] font-extrabold ${ch.gateOn ? 'active-green' : ''}`}
+                className={`sap4d-btn py-0.5 rounded text-[7.5px] font-extrabold ${ch.gateOn ? 'active-green' : ''}`}
               >
                 GATE
               </button>
@@ -342,7 +342,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                 type="button"
                 onClick={() => onToggleChannelFlag('compOn')}
                 aria-pressed={ch.compOn}
-                className={`hw-btn py-0.5 rounded text-[7.5px] font-extrabold ${ch.compOn ? 'active-amber active-yellow' : ''}`}
+                className={`sap4d-btn py-0.5 rounded text-[7.5px] font-extrabold ${ch.compOn ? 'active-amber active-yellow' : ''}`}
               >
                 COMP
               </button>
@@ -353,7 +353,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
         {/* Sub-Column 2: DSP Transport + 4-Band Equaliser */}
         <div className="sm:w-[140px] sm:shrink-0 flex flex-col justify-between gap-1 h-full">
           {/* DSP ENGINE + LIVE MIC */}
-          <div className="mixer-module p-1.5">
+          <div className="sap4d-module p-1.5">
             <div className="flex items-center justify-between mb-1">
               <span className="text-[8px] font-extrabold text-slate-300 uppercase">
                 AUDIO I/O
@@ -392,7 +392,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
               type="button"
               onClick={onToggleUsbMic}
               title={usbAudioActive ? 'Nhấn để ngắt kết nối USB Soundcard / Mic' : 'Kết nối tự động USB Soundcard / Mic'}
-              className={`hw-btn w-full py-0.5 rounded text-[7.5px] font-bold truncate px-1 ${ch.inputSource === 'MIC' || usbAudioActive ? 'active-green' : ''}`}
+              className={`sap4d-btn w-full py-0.5 rounded text-[7.5px] font-bold truncate px-1 ${ch.inputSource === 'MIC' || usbAudioActive ? 'active-green' : ''}`}
             >
               {usbAudioActive && usbActiveLabel
                 ? `🎙 ${usbActiveLabel.slice(0, 12)}`
@@ -401,16 +401,16 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
           </div>
 
           {/* 4-BAND EQUALISER */}
-          <div className="mixer-module p-1.5 flex-1 flex flex-col justify-between">
-            <div className="flex items-center justify-between border-b border-slate-800/80 pb-0.5">
-              <span className="text-[8.5px] font-extrabold tracking-wider text-slate-300 uppercase">
+          <div className="sap4d-module p-1.5 flex-1 flex flex-col justify-between">
+            <div className="flex items-center justify-between border-b border-sky-400/20 pb-0.5">
+              <span className="text-[8.5px] font-extrabold tracking-wider text-sky-100 uppercase">
                 Equaliser
               </span>
               <button
                 type="button"
                 onClick={() => onToggleChannelFlag('eqOn')}
                 aria-pressed={ch.eqOn}
-                className={`hw-btn px-1.5 py-0.5 rounded text-[7.5px] font-extrabold ${ch.eqOn ? 'active-green' : ''}`}
+                className={`sap4d-btn px-1.5 py-0.5 rounded text-[7.5px] font-extrabold ${ch.eqOn ? 'active-green' : ''}`}
               >
                 EQ ON
               </button>
@@ -430,7 +430,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                   type="button"
                   onClick={() => onSelectEqBand(bandKey)}
                   aria-pressed={activeEqBand === bandKey}
-                  className={`hw-btn py-0.5 rounded text-[7px] font-extrabold ${activeEqBand === bandKey ? 'active-yellow' : ''}`}
+                  className={`sap4d-btn py-0.5 rounded text-[7px] font-extrabold ${activeEqBand === bandKey ? 'active-yellow' : ''}`}
                 >
                   {label}
                 </button>
@@ -492,7 +492,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                 type="button"
                 onClick={onOpenViewEq}
                 title="Mở đồ thị 4-Band Parametric EQ"
-                className="hw-btn py-1 rounded text-[7px] font-extrabold whitespace-nowrap"
+                className="sap4d-btn py-1 rounded text-[7px] font-extrabold whitespace-nowrap"
               >
                 PEQ
               </button>
@@ -501,7 +501,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                   type="button"
                   onClick={onOpenEqRta}
                   title="Mở 15-Band EQ & RTA cho kênh đang chọn"
-                  className="hw-btn py-1 rounded text-[7px] font-extrabold text-cyan-300 whitespace-nowrap"
+                  className="sap4d-btn py-1 rounded text-[7px] font-extrabold text-cyan-200 whitespace-nowrap"
                 >
                   EQ/RTA
                 </button>
@@ -512,7 +512,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                 type="button"
                 onClick={onToggleSoloSelected}
                 aria-pressed={ch.solo}
-                className={`hw-btn py-1 rounded text-[7px] font-extrabold whitespace-nowrap ${ch.solo ? 'active-yellow' : ''}`}
+                className={`sap4d-btn py-1 rounded text-[7px] font-extrabold whitespace-nowrap ${ch.solo ? 'active-yellow' : ''}`}
               >
                 SOLO
               </button>
@@ -522,9 +522,9 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
       </div>
 
       {/* 2. COMPACT MAIN BUS STRIP */}
-      <div className="xl:w-[84px] xl:shrink-0 mixer-module p-1.5 flex flex-col justify-between h-full">
-        <div className="flex items-center justify-between border-b border-slate-800/80 pb-0.5">
-          <span className="text-[8.5px] font-extrabold text-slate-300 uppercase">
+      <div className="xl:w-[84px] xl:shrink-0 sap4d-module p-1.5 flex flex-col justify-between h-full">
+        <div className="flex items-center justify-between border-b border-sky-400/20 pb-0.5">
+          <span className="text-[8.5px] font-extrabold text-sky-100 uppercase">
             Main Bus
           </span>
         </div>
@@ -533,7 +533,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
           type="button"
           onClick={() => onToggleChannelFlag('xtecInsert')}
           aria-pressed={ch.xtecInsert}
-          className={`hw-btn w-full py-1 rounded text-[7px] font-extrabold ${ch.xtecInsert ? 'active-blue' : ''}`}
+          className={`sap4d-btn w-full py-1 rounded text-[7px] font-extrabold ${ch.xtecInsert ? 'active-blue' : ''}`}
         >
           XTEC INS
         </button>
@@ -578,7 +578,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
             type="button"
             onClick={onToggleMonoSum}
             aria-pressed={monoSumActive}
-            className={`hw-btn w-full py-0.5 rounded text-[7.5px] font-extrabold ${monoSumActive ? 'active-orange' : ''}`}
+            className={`sap4d-btn w-full py-0.5 rounded text-[7.5px] font-extrabold ${monoSumActive ? 'active-orange' : ''}`}
           >
             MONO
           </button>
@@ -586,7 +586,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
             type="button"
             onClick={onToggleMainStereo}
             aria-pressed={!masterChannel.mute}
-            className={`hw-btn w-full py-0.5 rounded text-[7.5px] font-extrabold ${!masterChannel.mute ? 'active-orange' : ''}`}
+            className={`sap4d-btn w-full py-0.5 rounded text-[7.5px] font-extrabold ${!masterChannel.mute ? 'active-red' : ''}`}
           >
             MAIN LR
           </button>
@@ -594,14 +594,14 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
             type="button"
             onClick={onToggleAutoFbe}
             aria-pressed={autoFbeActive}
-            className={`hw-btn w-full py-0.5 rounded text-[7.5px] font-extrabold ${autoFbeActive ? 'active-orange' : ''}`}
+            className={`sap4d-btn w-full py-0.5 rounded text-[7.5px] font-extrabold ${autoFbeActive ? 'active-orange' : ''}`}
           >
             🛡 FBE
           </button>
           <button
             type="button"
             onClick={onCycleView}
-            className="hw-btn w-full py-0.5 rounded text-[7.5px] font-extrabold"
+            className="sap4d-btn active-blue w-full py-0.5 rounded text-[7.5px] font-extrabold"
           >
             VIEW
           </button>

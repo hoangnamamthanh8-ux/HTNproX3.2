@@ -16,6 +16,7 @@ export interface SignalFlowLinkDiagramProps {
   onOpenConnect?: () => void;
   onNavigatePage?: (page: 'HOME' | 'AUTOFBE' | 'EFFECTS' | 'MATRIX' | 'CONNECT' | 'SETUP') => void;
   onSwitchToClassicPatchbay?: () => void;
+  compact?: boolean;
   onRegisterLiveTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
 }
 
@@ -55,6 +56,7 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
   onOpenEffectsSlot,
   onOpenConnect,
   onSwitchToClassicPatchbay,
+  compact = false,
   onRegisterLiveTick,
 }) => {
   const ledRefs = useRef<Map<string, HTMLSpanElement>>(new Map());
@@ -90,8 +92,8 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
     setFlowOpts(audioEngine.getSignalFlowOptions());
   };
 
-  const handleToggleMasterEqMode = (mode: 'GEQ31' | 'PROQ') => {
-    audioEngine.setMasterEqMode(mode);
+  const handleToggleMasterEqMode = () => {
+    audioEngine.setMasterEqMode('PROQ');
     setFlowOpts(audioEngine.getSignalFlowOptions());
   };
 
@@ -218,39 +220,63 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
   );
 
   return (
-    <div className="mx4d-panel rounded-xl p-2.5 flex flex-col gap-2 shrink-0 overflow-x-auto">
+    <div
+      className={
+        compact
+          ? 'w-full h-full flex flex-col gap-1.5 overflow-x-auto overflow-y-hidden px-1 py-1 no-scrollbar'
+          : 'mx4d-panel rounded-xl p-2.5 flex flex-col gap-2 shrink-0 overflow-x-auto'
+      }
+    >
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-white/10">
-        <div className="flex items-center gap-2 min-w-0">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-1.5 border-b border-sky-400/20 ${
+          compact ? 'pb-1' : 'pb-1.5'
+        }`}
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
           <span
-            className="mx4d-led mx4d-led-on w-3 h-3 shrink-0"
+            className={`mx4d-led mx4d-led-on shrink-0 ${compact ? 'w-2 h-2' : 'w-3 h-3'}`}
             style={{ '--c': '#25e86e' } as React.CSSProperties}
           />
-          <h2 className="text-[10.5px] font-extrabold tracking-widest text-white leading-none">
-            SƠ ĐỒ LUỒNG TÍN HIỆU
+          <h2
+            className={`font-extrabold tracking-widest text-sky-100 leading-none whitespace-nowrap ${
+              compact ? 'text-[7.5px]' : 'text-[10.5px]'
+            }`}
+          >
+            {compact ? 'SƠ ĐỒ LIÊN KẾT' : 'SƠ ĐỒ LUỒNG TÍN HIỆU'}
           </h2>
-          <span className="mx4d-pill px-2 py-0.5 text-[6.5px] font-mono-tech font-bold bg-[#2ea8ff]/15 border border-[#2ea8ff]/45 text-sky-200">
+          <span
+            className={`mx4d-pill font-mono-tech font-bold bg-[#2ea8ff]/18 border border-[#2ea8ff]/50 text-sky-200 whitespace-nowrap ${
+              compact ? 'px-1.5 py-[1px] text-[5.8px]' : 'px-2 py-0.5 text-[6.5px]'
+            }`}
+          >
             {selCh?.code} {selCh?.name}
           </span>
-          <span className="text-[6.8px] font-bold text-emerald-300 hidden sm:inline">
-            Chống nghẹt tiếng · 1 EQ duy nhất
-          </span>
+          {!compact && (
+            <span className="text-[6.8px] font-bold text-emerald-300 hidden sm:inline">
+              Chống nghẹt tiếng · 1 EQ duy nhất (Đã bỏ GEQ31)
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => onOpenConnect?.()}
-            className={`mx4d-pill px-2.5 py-1 text-[6.8px] font-extrabold flex items-center gap-1.5 cursor-pointer border transition ${
+            className={`mx4d-pill font-extrabold flex items-center gap-1 cursor-pointer border transition ${
+              compact ? 'px-1.5 py-[2px] text-[5.8px]' : 'px-2.5 py-1 text-[6.8px]'
+            } ${
               hasConnectedOutput
                 ? 'bg-[#25e86e]/15 border-[#25e86e]/65 text-emerald-100'
                 : 'bg-amber-500/15 border-amber-400/65 text-amber-100'
             }`}
           >
-            <Orb id="soundcard-out" color={hasConnectedOutput ? '#25e86e' : '#fbbf24'} size={8} />
-            <span className="max-w-[140px] truncate">{outDeviceLabel}</span>
+            <Orb id="soundcard-out" color={hasConnectedOutput ? '#25e86e' : '#fbbf24'} size={compact ? 6 : 8} />
+            <span className={compact ? 'max-w-[92px] truncate' : 'max-w-[140px] truncate'}>
+              {outDeviceLabel}
+            </span>
           </button>
-          {onSwitchToClassicPatchbay && (
+          {onSwitchToClassicPatchbay && !compact && (
             <button
               type="button"
               onClick={onSwitchToClassicPatchbay}
@@ -263,7 +289,11 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
       </div>
 
       {/* Main 4D Flow Diagram */}
-      <div className="flex flex-col gap-2 min-w-[820px]">
+      <div
+        className={`flex flex-col ${
+          compact ? 'gap-1 flex-1 min-h-0 justify-between min-w-[660px]' : 'gap-2 min-w-[820px]'
+        }`}
+      >
         {/* ROW 1: INPUT + CHANNEL STRIP (1..6) -> MAIN L/R BUS */}
         <div className="flex items-stretch gap-1.5">
           {/* Input Meter Block */}
@@ -475,37 +505,20 @@ export const SignalFlowLinkDiagram: React.FC<SignalFlowLinkDiagramProps> = ({
           {/* MASTER CHAIN (EQ -> COMP -> LIM -> MAIN L/R) */}
           <div className="flex items-stretch gap-1 w-[268px] shrink-0">
             <div
-              className="mx4d-chain-cell mx4d-flow-on flex-[1.25] p-1.5 flex flex-col justify-between gap-1"
+              className="mx4d-chain-cell mx4d-flow-on flex-[1.2] p-1.5 flex flex-col justify-between gap-1"
               style={{ '--c': '#2ea8ff' } as React.CSSProperties}
             >
               <div className="flex items-center justify-between">
                 <span className="text-[5.8px] font-extrabold text-sky-100">MST EQ</span>
                 <Orb id="master-eq" color="#2ea8ff" />
               </div>
-              <div className="grid grid-cols-2 gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => handleToggleMasterEqMode('GEQ31')}
-                  className={`mx4d-pill py-[2px] text-[5px] font-extrabold cursor-pointer border ${
-                    flowOpts.masterEqMode === 'GEQ31'
-                      ? 'bg-[#2ea8ff]/45 border-sky-200 text-white'
-                      : 'bg-black/40 border-white/15 text-slate-400'
-                  }`}
-                >
-                  GEQ31
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleToggleMasterEqMode('PROQ')}
-                  className={`mx4d-pill py-[2px] text-[5px] font-extrabold cursor-pointer border ${
-                    flowOpts.masterEqMode === 'PROQ'
-                      ? 'bg-[#2ea8ff]/45 border-sky-200 text-white'
-                      : 'bg-black/40 border-white/15 text-slate-400'
-                  }`}
-                >
-                  15-BAND
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleToggleMasterEqMode}
+                className="mx4d-pill py-[2px] text-[5.2px] font-extrabold cursor-pointer border bg-[#2ea8ff]/40 border-sky-200 text-white"
+              >
+                PRO-Q / 15B
+              </button>
             </div>
 
             <div

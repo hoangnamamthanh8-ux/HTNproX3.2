@@ -659,7 +659,7 @@ export const CompGateTransferView: React.FC<CompGateTransferViewProps> = ({
                   onClick={onOpenLegacyGeq}
                   className="hw-btn px-2 py-0.5 rounded text-[7px] font-extrabold text-slate-300 hover:text-sky-200"
                 >
-                  GEQ 31 / ROOM
+                  ROOM EQ
                 </button>
               )}
             </div>

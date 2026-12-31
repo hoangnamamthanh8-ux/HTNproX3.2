@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, systemPreferences } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, systemPreferences } = require('electron');
 const dgram = require('dgram');
 const fs = require('fs');
 const os = require('os');
@@ -150,15 +150,46 @@ async function ensureMacAudioPermissions() {
   });
 }
 
+function resolveAppIconPath() {
+  const preferredName = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, 'build', preferredName) : '',
+    process.resourcesPath ? path.join(process.resourcesPath, 'build', 'icon.png') : '',
+    path.join(__dirname, '..', 'build', preferredName),
+    path.join(__dirname, '..', 'build', 'icon.png'),
+    path.join(__dirname, '..', 'dist', 'assets', 'aistudio', 'htnpro_logo_text_cutout_45f3f0f1.png'),
+    path.join(__dirname, '..', 'public', 'assets', 'aistudio', 'htnpro_logo_text_cutout_45f3f0f1.png'),
+  ].filter(Boolean);
+  return candidates.find((p) => {
+    try {
+      return fs.existsSync(p) && fs.statSync(p).size > 0;
+    } catch {
+      return false;
+    }
+  });
+}
+
+function loadAppIcon() {
+  const iconPath = resolveAppIconPath();
+  if (!iconPath) return undefined;
+  try {
+    const img = nativeImage.createFromPath(iconPath);
+    if (!img.isEmpty()) return img;
+  } catch {
+    // Fallback to raw path below
+  }
+  return iconPath;
+}
+
 function createWindow() {
-  const iconFile = process.platform === 'win32' ? '../build/icon.ico' : '../build/icon.png';
+  const appIcon = loadAppIcon();
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1120,
     minHeight: 720,
     backgroundColor: '#070a0f',
-    icon: path.join(__dirname, iconFile),
+    icon: appIcon,
     title: 'HTNproX X32 Vintage Console 32CH',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: process.platform === 'darwin' ? { x: 14, y: 12 } : undefined,
@@ -170,6 +201,14 @@ function createWindow() {
       backgroundThrottling: false,
     },
   });
+
+  if (process.platform === 'darwin' && app.dock && appIcon) {
+    try {
+      app.dock.setIcon(appIcon);
+    } catch {
+      // Ignore if Dock icon cannot be set in current session
+    }
+  }
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) {

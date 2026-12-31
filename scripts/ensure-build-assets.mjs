@@ -353,6 +353,7 @@ function buildIco(items) {
       }
       const andStride = Math.floor((size + 31) / 32) * 4;
       const andRows = Buffer.alloc(andStride * size);
+      bih.writeUInt32LE(xorRows.length + andRows.length, 20);
       imgData = Buffer.concat([bih, xorRows, andRows]);
     }
 
@@ -536,11 +537,42 @@ export function ensureBuildAssets(rootDir = process.cwd(), { force = false } = {
     console.log(`[build-assets] Generated ${path.relative(rootDir, plistPath)}`);
   }
 
+  const sourceLogoPath = path.join(rootDir, SOURCE_LOGO_REL);
+  const icnsHasRetinaChunks = (p) => {
+    try {
+      const buf = fs.readFileSync(p);
+      return (
+        buf.length > 16 &&
+        buf.subarray(0, 4).toString('ascii') === 'icns' &&
+        buf.includes(Buffer.from('ic11', 'ascii')) &&
+        buf.includes(Buffer.from('ic12', 'ascii')) &&
+        buf.includes(Buffer.from('ic13', 'ascii')) &&
+        buf.includes(Buffer.from('ic14', 'ascii'))
+      );
+    } catch {
+      return false;
+    }
+  };
+  const isStaleComparedToLogo = (p) => {
+    if (!fs.existsSync(sourceLogoPath) || !hasNonEmpty(p)) return false;
+    try {
+      return fs.statSync(sourceLogoPath).mtimeMs > fs.statSync(p).mtimeMs;
+    } catch {
+      return false;
+    }
+  };
+
   const needIcons =
-    force || !hasNonEmpty(iconPngPath) || !hasNonEmpty(iconIcoPath) || !hasNonEmpty(iconIcnsPath);
+    force ||
+    !hasNonEmpty(iconPngPath) ||
+    !hasNonEmpty(iconIcoPath) ||
+    !hasNonEmpty(iconIcnsPath) ||
+    !icnsHasRetinaChunks(iconIcnsPath) ||
+    isStaleComparedToLogo(iconPngPath) ||
+    isStaleComparedToLogo(iconIcoPath) ||
+    isStaleComparedToLogo(iconIcnsPath);
 
   if (needIcons) {
-    const sourceLogoPath = path.join(rootDir, SOURCE_LOGO_REL);
     let srcW = 512;
     let srcH = 512;
     let srcRgba = null;
@@ -566,7 +598,7 @@ export function ensureBuildAssets(rootDir = process.cwd(), { force = false } = {
 
     const png1024 = encodePng(1024, 1024, resize(1024));
     const png512 = encodePng(512, 512, resize(512));
-    if (force || !hasNonEmpty(iconPngPath)) {
+    if (force || !hasNonEmpty(iconPngPath) || isStaleComparedToLogo(iconPngPath)) {
       fs.writeFileSync(iconPngPath, png1024);
       console.log(`[build-assets] Generated ${path.relative(rootDir, iconPngPath)} (${png1024.length} bytes)`);
     }
@@ -582,13 +614,18 @@ export function ensureBuildAssets(rootDir = process.cwd(), { force = false } = {
       icoItems.push({ size: s, png, rgba });
     }
 
-    if (force || !hasNonEmpty(iconIcoPath)) {
+    if (force || !hasNonEmpty(iconIcoPath) || isStaleComparedToLogo(iconIcoPath)) {
       const icoBytes = buildIco(icoItems);
       fs.writeFileSync(iconIcoPath, icoBytes);
       console.log(`[build-assets] Generated ${path.relative(rootDir, iconIcoPath)} (${icoBytes.length} bytes)`);
     }
 
-    if (force || !hasNonEmpty(iconIcnsPath)) {
+    if (
+      force ||
+      !hasNonEmpty(iconIcnsPath) ||
+      !icnsHasRetinaChunks(iconIcnsPath) ||
+      isStaleComparedToLogo(iconIcnsPath)
+    ) {
       const icnsBytes = buildIcns([
         ['icp4', pngBySize[16]],
         ['icp5', pngBySize[32]],
@@ -597,6 +634,10 @@ export function ensureBuildAssets(rootDir = process.cwd(), { force = false } = {
         ['ic08', pngBySize[256]],
         ['ic09', pngBySize[512]],
         ['ic10', pngBySize[1024]],
+        ['ic11', pngBySize[32]],
+        ['ic12', pngBySize[64]],
+        ['ic13', pngBySize[256]],
+        ['ic14', pngBySize[512]],
       ]);
       fs.writeFileSync(iconIcnsPath, icnsBytes);
       console.log(`[build-assets] Generated ${path.relative(rootDir, iconIcnsPath)} (${icnsBytes.length} bytes)`);

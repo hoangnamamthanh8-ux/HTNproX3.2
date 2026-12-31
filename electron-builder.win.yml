@@ -16,6 +16,13 @@ files:
   - build/icon.png
   - package.json
 
+extraResources:
+  - from: build
+    to: build
+    filter:
+      - icon.ico
+      - icon.png
+
 extraMetadata:
   main: electron/main.cjs
 

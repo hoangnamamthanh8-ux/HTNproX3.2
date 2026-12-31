@@ -28,7 +28,11 @@ import {
 } from '../types/mixer';
 import { parseAutoFxEchoParams } from '../utils/dspMath';
 
-export const APP_LOGO_URL = '/assets/aistudio/htnpro_logo_text_cutout_45f3f0f1.png';
+const APP_BASE_URL =
+  typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.BASE_URL
+    ? import.meta.env.BASE_URL
+    : './';
+export const APP_LOGO_URL = `${APP_BASE_URL}assets/aistudio/htnpro_logo_text_cutout_45f3f0f1.png`;
 export const MASTER_CH_ID = 63;
 export const FX1_CH_ID = 33;
 export const FX2_CH_ID = 34;

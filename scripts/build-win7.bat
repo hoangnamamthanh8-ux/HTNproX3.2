@@ -13,10 +13,8 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if not exist build\icon.ico (
-  echo [INFO] Dang tao tu dong icon va tai nguyen desktop trong build\...
-  call node scripts/ensure-build-assets.mjs
-)
+echo [INFO] Dang kiem tra va cap nhat icon/tai nguyen desktop tu logo goc trong build\...
+call node scripts/ensure-build-assets.mjs
 
 if not exist build\icon.ico (
   echo [LOI] Khong tao duoc build\icon.ico! Vui long kiem tra lai thu muc build\ va scripts\.

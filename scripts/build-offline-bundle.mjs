@@ -32,6 +32,7 @@ const offlineHtml = `<!doctype html>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>HTNproX X32 Vintage Console 32CH — Offline</title>
+    <link rel="icon" type="image/png" href="./assets/aistudio/htnpro_logo_text_cutout_45f3f0f1.png" />
     <style>${css}</style>
   </head>
   <body class="fixed-chassis">
@@ -134,13 +135,21 @@ include_files = [
     'tsconfig.json',
     'index.html',
     'electron-builder.yml',
+    'electron-builder.win.yml',
+    'electron-builder.mac.yml',
+    'BUILD_WIN_EXE.bat',
+    'BUILD_MAC_DMG.command',
     'metadata.json',
     '.gitignore',
     '.env.example',
+    os.path.join('public', 'assets', 'aistudio', 'htnpro_logo_text_cutout_45f3f0f1.png'),
 ]
 
 with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     zf.write(offline_html_path, 'HTNproX_X32_32CH_Offline.html')
+    logo_src = os.path.join(root, 'public', 'assets', 'aistudio', 'htnpro_logo_text_cutout_45f3f0f1.png')
+    if os.path.isfile(logo_src):
+        zf.write(logo_src, os.path.join('assets', 'aistudio', 'htnpro_logo_text_cutout_45f3f0f1.png'))
 
     info_cmd = zipfile.ZipInfo('MO_APP_MAC_OFFLINE.command')
     info_cmd.external_attr = (0o755 << 16)

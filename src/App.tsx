@@ -315,6 +315,42 @@ export default function App() {
   const [setupSubTab, setSetupSubTab] = useState<SetupSubTab>('connect');
   const [setupSubTabSignal, setSetupSubTabSignal] = useState<number>(0);
   const [lcdExpanded, setLcdExpanded] = useState<boolean>(() => isEqPopoutQuery());
+  const [isMobileOrTablet, setIsMobileOrTablet] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const isMobileOrTabletUA = /iPhone|iPad|iPod|Android|Tablet|Silk|PlayBook|Kindle/i.test(ua);
+    const isIpadOS =
+      (navigator.platform === 'MacIntel' || /Macintosh/i.test(ua)) &&
+      (navigator.maxTouchPoints || 0) > 1;
+    const isCoarsePointerTablet =
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches) && window.innerWidth <= 1366;
+    const isNarrowScreen = window.innerWidth < 1024;
+    return isMobileOrTabletUA || isIpadOS || isCoarsePointerTablet || isNarrowScreen;
+  });
+  const [mobileFadersOpen, setMobileFadersOpen] = useState<boolean>(false);
+  useEffect(() => {
+    const checkViewport = () => {
+      const ua = navigator.userAgent || '';
+      const isMobileOrTabletUA = /iPhone|iPad|iPod|Android|Tablet|Silk|PlayBook|Kindle/i.test(ua);
+      const isIpadOS =
+        (navigator.platform === 'MacIntel' || /Macintosh/i.test(ua)) &&
+        (navigator.maxTouchPoints || 0) > 1;
+      const isCoarsePointerTablet =
+        Boolean(window.matchMedia?.('(pointer: coarse)').matches) && window.innerWidth <= 1366;
+      const isNarrowScreen = window.innerWidth < 1024;
+      setIsMobileOrTablet(
+        isMobileOrTabletUA || isIpadOS || isCoarsePointerTablet || isNarrowScreen,
+      );
+    };
+    checkViewport();
+    window.addEventListener('resize', checkViewport);
+    window.addEventListener('orientationchange', checkViewport);
+    return () => {
+      window.removeEventListener('resize', checkViewport);
+      window.removeEventListener('orientationchange', checkViewport);
+    };
+  }, []);
+  const hideFaderDeck = isMobileOrTablet && !mobileFadersOpen;
   const [sidechainKeyChId, setSidechainKeyChId] = useState<number | null>(() => {
     try {
       const raw = localStorage.getItem('htnprox_sc_key_v1');
@@ -3989,7 +4025,11 @@ export default function App() {
       )}
 
       {/* TOP HARDWARE DECK: Left Strip + Center LCD Viewport + Right Bezel */}
-      <div className="flex flex-col xl:flex-row gap-1.5 xl:h-[51%] min-h-[295px] shrink-0">
+      <div
+        className={`flex flex-col xl:flex-row gap-1.5 ${
+          hideFaderDeck ? 'flex-1 min-h-[430px]' : 'xl:h-[51%] min-h-[295px] shrink-0'
+        }`}
+      >
         <LeftConsoleDeck
           selectedChannel={selectedChannel}
           masterChannel={masterChannel}
@@ -4064,6 +4104,9 @@ export default function App() {
           setupSubTab={setupSubTab}
           setupSubTabSignal={setupSubTabSignal}
           lcdExpanded={lcdExpanded}
+          isMobileOrTablet={isMobileOrTablet}
+          mobileFadersOpen={mobileFadersOpen}
+          onToggleMobileFaders={() => setMobileFadersOpen((v) => !v)}
           clockText={clockText}
           remoteSyncEnabled={remoteSyncEnabled}
           remoteSyncStatus={remoteSyncStatus}
@@ -4981,62 +5024,64 @@ export default function App() {
       </div>
 
       {/* BOTTOM FADER BAY + MASTER DOCK */}
-      <MasterDock
-        channels={channels}
-        activeBankLayer={activeBankLayer}
-        selectedChId={selectedChId}
-        sendsOnFaderIdx={sendsOnFaderIdx}
-        currentSceneSlot={currentSceneSlot}
-        savedSceneSlots={savedSceneSlots}
-        sceneNames={sceneNames}
-        muteGroups={muteGroups}
-        driveRack={driveRackState}
-        onSelectBankLayer={setActiveBankLayer}
-        onSelectChannel={(chId) => {
-          setSelectedChId(chId);
-          if (chId >= 33 && chId <= 36) {
-            setFxRackState((p) => ({ ...p, activeSlot: (chId - 32) as FxSlotId }));
-          }
-        }}
-        onToggleMute={handleToggleMute}
-        onUnmuteAll={handleUnmuteAll}
-        onToggleSolo={handleToggleSolo}
-        onClearSolo={handleClearSolo}
-        onToggleLink={handleToggleLink}
-        onToggleStripFlag={(chId, flag) =>
-          updateChannelWithLink(chId, (c) => {
-            if (flag === 'phantom48v') {
-              return c.kind === 'input' ? { phantom48v: !c.phantom48v } : {};
+      <div className={hideFaderDeck ? 'hidden' : 'flex-1 min-h-0 flex flex-col'}>
+        <MasterDock
+          channels={channels}
+          activeBankLayer={activeBankLayer}
+          selectedChId={selectedChId}
+          sendsOnFaderIdx={sendsOnFaderIdx}
+          currentSceneSlot={currentSceneSlot}
+          savedSceneSlots={savedSceneSlots}
+          sceneNames={sceneNames}
+          muteGroups={muteGroups}
+          driveRack={driveRackState}
+          onSelectBankLayer={setActiveBankLayer}
+          onSelectChannel={(chId) => {
+            setSelectedChId(chId);
+            if (chId >= 33 && chId <= 36) {
+              setFxRackState((p) => ({ ...p, activeSlot: (chId - 32) as FxSlotId }));
             }
-            return { [flag]: !c[flag] };
-          })
-        }
-        onFaderChange={handleFaderChange}
-        onDriveFaderChange={handleDriveFaderChange}
-        onDriveToggleMute={handleDriveToggleMute}
-        onDriveToggleSolo={handleDriveToggleSolo}
-        onDriveTogglePolarity={handleDriveTogglePolarity}
-        onOpenDriveRack={() => setActiveLcdPage('MATRIX')}
-        onOpenDrivePopup={(wayId) => setDrivePopupWayId(wayId)}
-        onRegisterDriveMeterRef={registerDriveMeterRef}
-        onToggleSof={handleToggleSof}
-        onExitSof={handleExitSof}
-        onSaveCurrentScene={handleSaveCurrentScene}
-        onLoadScene={handleLoadScene}
-        onToggleMuteGroup={handleToggleMuteGroup}
-        onRegisterMeterRef={registerMeterRef}
-        onOpenChannelPopup={(chId) => {
-          setSelectedChId(chId);
-          const target = channels.find((c) => c.id === chId);
-          if (target?.isMaster) {
-            setMasterDspPopupOpen(true);
-          } else if (target?.kind === 'fx' && chId >= 33 && chId <= 36) {
-            setFxPopupSlotId((chId - 32) as FxSlotId);
-          } else {
-            setPopupChId(chId);
+          }}
+          onToggleMute={handleToggleMute}
+          onUnmuteAll={handleUnmuteAll}
+          onToggleSolo={handleToggleSolo}
+          onClearSolo={handleClearSolo}
+          onToggleLink={handleToggleLink}
+          onToggleStripFlag={(chId, flag) =>
+            updateChannelWithLink(chId, (c) => {
+              if (flag === 'phantom48v') {
+                return c.kind === 'input' ? { phantom48v: !c.phantom48v } : {};
+              }
+              return { [flag]: !c[flag] };
+            })
           }
-        }}
-      />
+          onFaderChange={handleFaderChange}
+          onDriveFaderChange={handleDriveFaderChange}
+          onDriveToggleMute={handleDriveToggleMute}
+          onDriveToggleSolo={handleDriveToggleSolo}
+          onDriveTogglePolarity={handleDriveTogglePolarity}
+          onOpenDriveRack={() => setActiveLcdPage('MATRIX')}
+          onOpenDrivePopup={(wayId) => setDrivePopupWayId(wayId)}
+          onRegisterDriveMeterRef={registerDriveMeterRef}
+          onToggleSof={handleToggleSof}
+          onExitSof={handleExitSof}
+          onSaveCurrentScene={handleSaveCurrentScene}
+          onLoadScene={handleLoadScene}
+          onToggleMuteGroup={handleToggleMuteGroup}
+          onRegisterMeterRef={registerMeterRef}
+          onOpenChannelPopup={(chId) => {
+            setSelectedChId(chId);
+            const target = channels.find((c) => c.id === chId);
+            if (target?.isMaster) {
+              setMasterDspPopupOpen(true);
+            } else if (target?.kind === 'fx' && chId >= 33 && chId <= 36) {
+              setFxPopupSlotId((chId - 32) as FxSlotId);
+            } else {
+              setPopupChId(chId);
+            }
+          }}
+        />
+      </div>
 
       <Suspense fallback={null}>
       {fxPopupSlotId !== null && (() => {

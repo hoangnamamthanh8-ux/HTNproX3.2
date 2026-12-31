@@ -1,4 +1,13 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Flame,
+  Home,
+  LayoutGrid,
+  ShieldAlert,
+  SlidersHorizontal,
+  SlidersVertical,
+  Sparkles,
+} from 'lucide-react';
 import { MidiPresetId } from '../../utils/consoleUpgrades';
 import {
   APP_LOGO_URL,
@@ -120,6 +129,9 @@ interface LcdViewportProps {
   onSelectLcdPage: (page: LcdPageId) => void;
   onNavigatePage?: (page: LcdPageId, setupSub?: SetupSubTab) => void;
   onToggleLcdExpanded: () => void;
+  isMobileOrTablet?: boolean;
+  mobileFadersOpen?: boolean;
+  onToggleMobileFaders?: () => void;
   appTheme?: AppThemeId;
   onChangeAppTheme?: (theme: AppThemeId) => void;
   registerTick: (cb: ((info: MeterTickPayload) => void) | null) => void;
@@ -306,13 +318,17 @@ interface LcdViewportProps {
   onApplyMatrixPreset: (presetId: MatrixMr32PresetId) => void;
 }
 
-const BEZEL_TABS: { page: LcdPageId; label: string }[] = [
-  { page: 'METERS', label: 'HOME' },
-  { page: 'SETUP', label: 'SETUP/IO' },
-  { page: 'LIBRARY', label: 'HEATER DYN' },
-  { page: 'EFFECTS', label: 'EFFECTS' },
-  { page: 'AUTOFBE', label: 'AUTO FBE' },
-  { page: 'MATRIX', label: 'MATRIX' },
+const BEZEL_TABS: {
+  page: LcdPageId;
+  label: string;
+  Icon: React.ComponentType<{ size?: number; strokeWidth?: number; className?: string; style?: React.CSSProperties }>;
+}[] = [
+  { page: 'METERS', label: 'HOME', Icon: Home },
+  { page: 'SETUP', label: 'SETUP/IO', Icon: SlidersHorizontal },
+  { page: 'LIBRARY', label: 'HEATER DYN', Icon: Flame },
+  { page: 'EFFECTS', label: 'EFFECTS', Icon: Sparkles },
+  { page: 'AUTOFBE', label: 'AUTO FBE', Icon: ShieldAlert },
+  { page: 'MATRIX', label: 'MATRIX', Icon: LayoutGrid },
 ];
 
 export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
@@ -427,7 +443,11 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
       id="console-lcd-shell"
       data-lcd-theme={lcdTheme}
       data-lcd-contrast={lcdContrast}
-      className={`flex-1 min-w-0 min-h-[340px] xl:min-h-0 sap4d-module p-1.5 flex gap-1.5 xl:h-full ${lcdExpanded ? 'lcd-expanded' : ''}`}
+      className={`flex-1 min-w-0 ${
+        props.isMobileOrTablet && !props.mobileFadersOpen
+          ? 'order-first xl:order-none min-h-[430px] sm:min-h-[540px] xl:min-h-0'
+          : 'min-h-[340px] xl:min-h-0'
+      } sap4d-module p-1.5 flex gap-1.5 xl:h-full ${lcdExpanded ? 'lcd-expanded' : ''}`}
     >
       {/* Main Black-Glass LCD Screen */}
       <div className="flex-1 min-w-0 lcd-glass-surface border border-sky-400/35 rounded-lg p-1.5 flex flex-col overflow-hidden bg-[#020a18]">
@@ -1163,41 +1183,76 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
         </Suspense>
       </div>
 
-      {/* Right Hardware Bezel Column (8 Screen Buttons) */}
+      {/* Right Hardware Bezel Column (4D Glass + Rotating LED Menu Buttons) */}
       <nav
         aria-label="Console Display Modes"
-        className="w-[68px] shrink-0 flex flex-col justify-between gap-1"
+        className={`${
+          props.isMobileOrTablet ? 'w-[76px] sm:w-[82px]' : 'w-[72px]'
+        } shrink-0 flex flex-col justify-between gap-[5px] pb-[4px]`}
       >
         <button
           type="button"
           onClick={props.onOpenAboutModal}
           title="Thông tin phần mềm HTNproX X32"
           aria-label="Mở thông tin phần mềm HTNpro"
-          className="shrink-0 flex flex-col items-center justify-center rounded-md border border-sky-500/40 bg-[#050b18] py-1 px-1 hover:border-sky-400 hover:shadow-[0_0_12px_rgba(56,189,248,0.45)] transition cursor-pointer"
+          className="shrink-0 flex flex-col items-center justify-center rounded-lg border border-sky-500/40 bg-[#050b18] py-1 px-1 hover:border-sky-400 hover:shadow-[0_0_12px_rgba(56,189,248,0.45)] transition cursor-pointer"
         >
           <img
             src={APP_LOGO_URL}
             alt="HTNpro"
-            className="w-11 h-11 object-contain drop-shadow-[0_0_10px_rgba(56,189,248,0.45)]"
+            className="w-10 h-10 object-contain drop-shadow-[0_0_10px_rgba(56,189,248,0.45)]"
           />
         </button>
-        {BEZEL_TABS.map((t) => {
+        {BEZEL_TABS.map(({ page, label, Icon }) => {
           const isAct =
-            activeLcdPage === t.page ||
-            (t.page === 'SETUP' && activeLcdPage === 'CONNECT') ||
-            (t.page === 'MATRIX' && activeLcdPage === 'MUTEG');
+            activeLcdPage === page ||
+            (page === 'SETUP' && activeLcdPage === 'CONNECT') ||
+            (page === 'MATRIX' && activeLcdPage === 'MUTEG');
           return (
             <button
-              key={t.page}
+              key={page}
               type="button"
-              onClick={() => onSelectLcdPage(t.page)}
+              onClick={() => onSelectLcdPage(page)}
               aria-pressed={isAct}
-              className={`sap4d-bezel-btn flex-1 text-[7.5px] font-extrabold px-1 flex items-center justify-center gap-0.5 ${isAct ? 'sap4d-bezel-active' : ''}`}
+              aria-current={isAct ? 'page' : undefined}
+              className={`sap4d-bezel-btn flex-1 min-h-0 flex flex-col items-center justify-center gap-0.5 px-1 py-0.5 text-[7.5px] font-extrabold leading-[1.05] text-center ${
+                isAct ? 'sap4d-bezel-active' : ''
+              }`}
             >
-              <span>{t.label}</span>
+              <Icon
+                size={props.isMobileOrTablet ? 15 : 13}
+                strokeWidth={2.2}
+                className="relative z-[3] shrink-0"
+                style={{ filter: 'drop-shadow(0 2px 2px rgba(0,0,0,0.55))' }}
+              />
+              <span className="relative z-[3] [overflow-wrap:anywhere]">{label}</span>
             </button>
           );
         })}
+        {props.isMobileOrTablet && props.onToggleMobileFaders && (
+          <button
+            type="button"
+            onClick={props.onToggleMobileFaders}
+            aria-pressed={Boolean(props.mobileFadersOpen)}
+            title={
+              props.mobileFadersOpen
+                ? 'Ẩn toàn bộ hàng Pader để ưu tiên màn hình lớn'
+                : 'Hiện hàng Pader điều khiển kênh'
+            }
+            aria-label={props.mobileFadersOpen ? 'Ẩn hàng Pader' : 'Hiện hàng Pader'}
+            className={`sap4d-bezel-btn flex-1 min-h-0 flex flex-col items-center justify-center gap-0.5 px-1 py-0.5 text-[7.5px] font-extrabold leading-[1.05] text-center ${
+              props.mobileFadersOpen ? 'sap4d-bezel-active' : ''
+            }`}
+          >
+            <SlidersVertical
+              size={15}
+              strokeWidth={2.2}
+              className="relative z-[3] shrink-0"
+              style={{ filter: 'drop-shadow(0 2px 2px rgba(0,0,0,0.55))' }}
+            />
+            <span className="relative z-[3]">PADER</span>
+          </button>
+        )}
       </nav>
     </div>
   );

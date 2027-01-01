@@ -284,6 +284,7 @@ interface LcdViewportProps {
   onConnectSoundcardInput: (deviceId: string, label: string, chId: number) => void;
   onAutoConnectSoundcardPair: () => void;
   onDisconnectAllSoundcards: () => void;
+  onUseBuiltInMic?: () => void;
   autoDucking: boolean;
   duckingActive: boolean;
   ecoCpuMode: boolean;
@@ -1007,6 +1008,7 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onConnectSoundcardInput={props.onConnectSoundcardInput}
             onAutoConnectSoundcardPair={props.onAutoConnectSoundcardPair}
             onDisconnectAllSoundcards={props.onDisconnectAllSoundcards}
+            onUseBuiltInMic={props.onUseBuiltInMic}
             onScanMidi={props.onScanMidi}
             onToggleMidiLearn={props.onToggleMidiLearn}
             onToggleMultiInput={props.onToggleMultiInput}

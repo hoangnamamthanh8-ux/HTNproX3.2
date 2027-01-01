@@ -4,15 +4,77 @@ import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import {defineConfig, type PluginOption} from 'vite';
+import {VitePWA} from 'vite-plugin-pwa';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const isElectronBuild = process.env.ELECTRON_BUILD === 'true';
 
 export default defineConfig(() => {
   return {
-    base: process.env.ELECTRON_BUILD === 'true' ? './' : '/',
+    base: isElectronBuild ? './' : '/',
     plugins: [
       react(),
       tailwindcss(),
+      ...(!isElectronBuild
+        ? [
+            VitePWA({
+              registerType: 'autoUpdate',
+              includeAssets: [
+                'apple-touch-icon.png',
+                'pwa-192x192.png',
+                'pwa-512x512.png',
+                'pwa-maskable-512x512.png',
+              ],
+              manifest: {
+                id: '/',
+                name: 'HTNproX X32 Vintage Console 32CH',
+                short_name: 'HTNproX X32',
+                description:
+                  'Bàn mixer số 32 kênh & DSP thời gian thực hỗ trợ micro trực tiếp và USB Soundcard.',
+                theme_color: '#0b1220',
+                background_color: '#0b1220',
+                display: 'standalone',
+                orientation: 'any',
+                start_url: '/',
+                scope: '/',
+                icons: [
+                  {
+                    src: '/pwa-192x192.png',
+                    sizes: '192x192',
+                    type: 'image/png',
+                    purpose: 'any',
+                  },
+                  {
+                    src: '/pwa-512x512.png',
+                    sizes: '512x512',
+                    type: 'image/png',
+                    purpose: 'any',
+                  },
+                  {
+                    src: '/pwa-maskable-512x512.png',
+                    sizes: '512x512',
+                    type: 'image/png',
+                    purpose: 'maskable',
+                  },
+                ],
+              },
+              workbox: {
+                globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+                globIgnores: [
+                  '**/downloads/**',
+                  '**/assets/aistudio/*.html',
+                  '**/assets/aistudio/*.heic',
+                  '**/assets/aistudio/Paste_*',
+                ],
+                maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+              },
+              devOptions: {
+                enabled: true,
+                type: 'module',
+              },
+            }),
+          ]
+        : []),
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',

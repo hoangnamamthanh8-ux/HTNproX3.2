@@ -12,6 +12,7 @@ import {
   APP_LOGO_URL,
   OUTPUT_BUS_TARGETS,
 } from '../../data/consolePresets';
+import { PWAInstallButton } from '../PWAInstallButton';
 import {
   AudioBufferSize,
   AudioTelemetrySnapshot,
@@ -83,6 +84,7 @@ interface SetupViewProps {
   onConnectSoundcardInput: (deviceId: string, label: string, chId: number) => void;
   onAutoConnectSoundcardPair: () => void;
   onDisconnectAllSoundcards: () => void;
+  onUseBuiltInMic?: () => void;
   onScanMidi: () => void;
   onToggleMidiLearn: () => void;
   onToggleMultiInput: (deviceId: string, label: string, chId: number, enabled: boolean) => void;
@@ -173,6 +175,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onConnectSoundcardInput: _onConnectSoundcardInput,
   onAutoConnectSoundcardPair,
   onDisconnectAllSoundcards,
+  onUseBuiltInMic,
   onScanMidi,
   onToggleMidiLearn,
   onToggleMultiInput,
@@ -925,6 +928,18 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     >
                       {isMacHost ? 'Audio MIDI' : 'Win Sound'}
                     </button>
+                    {onUseBuiltInMic && (
+                      <button
+                        type="button"
+                        disabled={audioBusy}
+                        onClick={onUseBuiltInMic}
+                        title="Dùng trực tiếp micro của điện thoại, iPad hoặc máy tính đưa vào CH01 (không cần soundcard USB) — nên đeo tai nghe để tránh hú"
+                        className={`io4d-btn3d io4d-btn-dark px-2.5 py-1 text-[7.3px] text-cyan-200 border border-cyan-400/50 whitespace-nowrap shrink-0 ${audioBusy ? 'opacity-60 cursor-wait' : ''}`}
+                      >
+                        🎤 Mic máy
+                      </button>
+                    )}
+                    <PWAInstallButton />
                   </div>
                 </div>
 

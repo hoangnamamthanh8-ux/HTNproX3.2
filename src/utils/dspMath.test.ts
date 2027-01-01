@@ -1316,6 +1316,8 @@ test('default signal flow prevents comb-filtering, muffled static notches, and o
   const lead = channels.find((c) => c.id === 8)!;
   assert.equal(lead.heater.stages.cleaner, false);
   assert.equal(lead.heater.stages.sat, false);
+  assert.equal(lead.gateOn, false);
+  assert.equal(lead.compOn, false);
   assert.equal(lead.xtecInsert, false);
   assert.ok(lead.compThr >= -12);
   assert.ok(lead.gateThr <= -60);

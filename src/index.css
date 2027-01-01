@@ -2132,6 +2132,15 @@ button.mx4d-chain-cell:active {
   to { transform: translateY(-3px); }
 }
 
+.sflow-dash-amber {
+  animation: sflowDashMove 1.1s linear infinite;
+}
+
+@keyframes sflowDashMove {
+  from { stroke-dashoffset: 12; }
+  to { stroke-dashoffset: 0; }
+}
+
 .mx4d-pill {
   border-radius: 9999px;
   line-height: 1;

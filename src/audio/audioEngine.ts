@@ -117,6 +117,20 @@ export interface ChannelDspChain {
   compBypassed: boolean;
   shaperBypassed: boolean;
   rawBypassed: boolean;
+  chainSig: string;
+  activeMidNodes: AudioNode[];
+  lastChainCfg: {
+    hpf: boolean;
+    lpf: boolean;
+    comp: boolean;
+    deEsser: boolean;
+    eqActive: boolean;
+    isFx: boolean;
+    fbeCount: number;
+    dynEq: boolean;
+    xtec: boolean;
+    shaper: boolean;
+  };
 }
 
 export interface MatrixDspChain {
@@ -1087,35 +1101,17 @@ export class MixerAudioEngine {
         const mon2SendGain = ctx.createGain();
         const iem1SendGain = ctx.createGain();
 
-        // Fixed Signal Flow with true bypass around comp & shaper by default (zero lookahead/coloration on raw mic)
+        // Fixed pre-tap & post-trim tail synced with Sơ đồ liên kết Mixer:
+        // INPUT/PREAMP(inputGain) -> [dynamic active chain] -> trimGain -> duckGain -> FADER CH -> PAN -> MAIN L/R
         inputGain.connect(preAnalyser);
-        inputGain.connect(hpf);
-        hpf.connect(gateGain);
-        gateGain.connect(lpf);
-        lpf.connect(eqLow);
-        eqLow.connect(eqLoMid);
-        eqLoMid.connect(eqHiMid);
-        eqHiMid.connect(eqHigh);
+        gateGain.gain.value = 1;
+        inputGain.connect(gateGain);
+        gateGain.connect(trimGain);
 
-        let tail: AudioNode = eqHigh;
-        eq15Filters.forEach((f15) => {
-          tail.connect(f15);
-          tail = f15;
-        });
-        fbeNotches.forEach((nf) => {
-          tail.connect(nf);
-          tail = nf;
-        });
-        tail.connect(dynEq);
-        dynEq.connect(deEsser);
-        deEsser.connect(xtecLowBoost);
-        xtecLowBoost.connect(xtecLowAtt);
-        xtecLowAtt.connect(xtecHigh);
-        xtecHigh.connect(trimGain);
-        trimGain.connect(panner);
-        panner.connect(duckGain);
+        trimGain.connect(duckGain);
         duckGain.connect(faderGain);
-        faderGain.connect(analyser);
+        faderGain.connect(panner);
+        panner.connect(analyser);
         analyser.connect(this.masterBusGain!);
 
         if (ch.kind === 'input') {
@@ -1189,7 +1185,21 @@ export class MixerAudioEngine {
           lastDuckTarget: 1.0,
           compBypassed: true,
           shaperBypassed: true,
-          rawBypassed: false,
+          rawBypassed: true,
+          chainSig: 'raw',
+          activeMidNodes: [gateGain],
+          lastChainCfg: {
+            hpf: false,
+            lpf: false,
+            comp: false,
+            deEsser: false,
+            eqActive: false,
+            isFx: ch.kind === 'fx',
+            fbeCount: 0,
+            dynEq: false,
+            xtec: false,
+            shaper: false,
+          },
         });
       });
 
@@ -1943,71 +1953,58 @@ export class MixerAudioEngine {
 
     const shaperActive = Boolean(satOn || clipOn);
     const compActive = !isFxReturn && ((ch.compOn && opts.licenseActivated && (!hd.stages || hd.stages.comp !== false)) || insCompActive);
+    const deEsserActive = !isFxReturn && (Boolean(ch.deEsserOn) || totalDeEssCut > 0.05);
+    const xtecActive =
+      (ch.xtecInsert && opts.xtec.active && opts.licenseActivated) ||
+      Math.abs(insLoDb) > 0.05 ||
+      Math.abs(insMidDb) > 0.05 ||
+      Math.abs(insHiDb) > 0.05;
+    const hpfActive = Boolean(ch.hpfOn);
+    const lpfActive = Boolean(ch.lpfOn);
+    const dynEqActive = Boolean(ch.dynEqOn);
+    const fbeCount = Math.min(d.fbeNotches.length, notches.length);
     const wantsRawBypass =
       !isFxReturn &&
-      !ch.hpfOn &&
-      !ch.lpfOn &&
+      !hpfActive &&
+      !lpfActive &&
       !eqActive &&
-      !ch.dynEqOn &&
-      !ch.deEsserOn &&
-      !ch.xtecInsert &&
-      notches.length === 0 &&
-      chInserts.length === 0 &&
-      !hd.stages?.tone &&
+      !dynEqActive &&
+      !deEsserActive &&
+      !xtecActive &&
+      fbeCount === 0 &&
       !shaperActive &&
       !compActive;
 
-    // Dynamic true bypass around the entire filter/EQ/comp/shaper chain when channel is raw dry mic
-    if (wantsRawBypass !== d.rawBypassed || (!wantsRawBypass && (compActive === d.compBypassed || shaperActive === d.shaperBypassed))) {
-      try { d.inputGain.disconnect(d.hpf); } catch { /* ignore */ }
-      try { d.inputGain.disconnect(d.gateGain); } catch { /* ignore */ }
-      try { d.gateGain.disconnect(d.trimGain); } catch { /* ignore */ }
-      try { d.gateGain.disconnect(d.lpf); } catch { /* ignore */ }
-      try { d.gateGain.disconnect(d.comp); } catch { /* ignore */ }
-      try { d.comp.disconnect(d.lpf); } catch { /* ignore */ }
-      try { d.xtecHigh.disconnect(d.shaper); } catch { /* ignore */ }
-      try { d.xtecHigh.disconnect(d.trimGain); } catch { /* ignore */ }
-      try { d.shaper.disconnect(d.trimGain); } catch { /* ignore */ }
-
-      if (wantsRawBypass) {
-        d.inputGain.connect(d.gateGain);
-        d.gateGain.connect(d.trimGain);
-        d.rawBypassed = true;
-        d.compBypassed = true;
-        d.shaperBypassed = true;
-      } else {
-        d.inputGain.connect(d.hpf);
-        if (compActive) {
-          d.gateGain.connect(d.comp);
-          d.comp.connect(d.lpf);
-        } else {
-          d.gateGain.connect(d.lpf);
-        }
-        if (shaperActive) {
-          d.xtecHigh.connect(d.shaper);
-          d.shaper.connect(d.trimGain);
-        } else {
-          d.xtecHigh.connect(d.trimGain);
-        }
-        d.rawBypassed = false;
-        d.compBypassed = !compActive;
-        d.shaperBypassed = !shaperActive;
-      }
-    }
+    const nextCfg = {
+      hpf: hpfActive,
+      lpf: lpfActive,
+      comp: compActive,
+      deEsser: deEsserActive,
+      eqActive,
+      isFx: isFxReturn,
+      fbeCount,
+      dynEq: dynEqActive,
+      xtec: xtecActive,
+      shaper: shaperActive,
+    };
+    this.wireProcessingChain(d, nextCfg);
+    d.rawBypassed = wantsRawBypass;
+    d.compBypassed = !compActive;
+    d.shaperBypassed = !shaperActive;
 
     const modelRatioMap: Record<string, number> = {
-      'Diode Bridge': 4.0,
-      'VCA Punch': 6.0,
-      'Opto 2A': 2.8,
-      'FET 76': 10.0,
+      'Diode Bridge': 3.5,
+      'VCA Punch': 5.0,
+      'Opto 2A': 2.6,
+      'FET 76': 8.0,
     };
     const modelKneeMap: Record<string, number> = {
-      'Diode Bridge': 16,
-      'VCA Punch': 6,
-      'Opto 2A': 24,
-      'FET 76': 8,
+      'Diode Bridge': 20,
+      'VCA Punch': 12,
+      'Opto 2A': 26,
+      'FET 76': 12,
     };
-    let targetRatio = compActive ? (insCompActive ? insCompRatio : modelRatioMap[hd.compModel] || 4.5) : 1;
+    let targetRatio = compActive ? (insCompActive ? insCompRatio : modelRatioMap[hd.compModel] || 4.0) : 1;
     if (compActive && hd.limiter) targetRatio = Math.max(targetRatio, 16);
     if (compActive && ch.id === FX1_CH_ID && opts.fxRack.slots[1]) {
       const r = opts.fxRack.slots[1].ratio;
@@ -2022,9 +2019,10 @@ export class MixerAudioEngine {
         : 0;
     d.comp.threshold.setTargetAtTime(finalCompThr, now, 0.015);
     d.comp.ratio.setTargetAtTime(targetRatio, now, 0.02);
-    d.comp.knee.setTargetAtTime(modelKneeMap[hd.compModel] || 12, now, 0.02);
-    d.comp.attack.setTargetAtTime(Math.max(0.004, insCompActive ? insCompAtkSec : (hd.compAtk || 14) / 1000), now, 0.02);
-    d.comp.release.setTargetAtTime(Math.max(0.04, insCompActive ? insCompRelSec : (hd.compRel || 150) / 1000), now, 0.02);
+    d.comp.knee.setTargetAtTime(modelKneeMap[hd.compModel] || 16, now, 0.02);
+    // Slightly open minimum attack (6ms) preserves vocal consonants and avoids muffled/choked pumping
+    d.comp.attack.setTargetAtTime(Math.max(0.006, insCompActive ? insCompAtkSec : (hd.compAtk || 16) / 1000), now, 0.02);
+    d.comp.release.setTargetAtTime(Math.max(0.05, insCompActive ? insCompRelSec : (hd.compRel || 160) / 1000), now, 0.02);
 
     const trBoostDb = hd.stages?.transients && opts.licenseActivated ? ((hd.trIntensity || 0) / 100) * 1.6 * amtScale : 0;
     const compOutDb = compActive ? (hd.compOut || 0) * ((hd.compMix ?? 100) / 100) * 0.25 : 0;
@@ -2088,6 +2086,61 @@ export class MixerAudioEngine {
     }
   }
 
+  /**
+   * Re-wires a channel's active DSP segment between inputGain (PREAMP) and trimGain
+   * strictly following the Sơ đồ liên kết Mixer signal flow:
+   * PREAMP (+HPF) -> GATE -> COMP -> DE-ESSER -> EQUALIZER (PEQ | 15B) -> [LPF/FBE/DYN/XTEC/SAT] -> FADER CH -> PAN.
+   * Every inactive filter bank is physically bypassed out of the graph to eliminate phase smear & muffled sound.
+   */
+  private wireProcessingChain(
+    d: ChannelDspChain,
+    cfg: ChannelDspChain['lastChainCfg'],
+  ) {
+    d.lastChainCfg = cfg;
+    const usePeq = cfg.eqActive && (this.channelEqMode === 'PEQ' || cfg.isFx);
+    const useEq15 = cfg.eqActive && !usePeq;
+    const sig = `${cfg.hpf ? 1 : 0}${cfg.lpf ? 1 : 0}${cfg.comp ? 1 : 0}${cfg.deEsser ? 1 : 0}${usePeq ? 'P' : useEq15 ? 'G' : '0'}${cfg.fbeCount}${cfg.dynEq ? 1 : 0}${cfg.xtec ? 1 : 0}${cfg.shaper ? 1 : 0}`;
+    if (sig === d.chainSig) return;
+    d.chainSig = sig;
+
+    let prev: AudioNode = d.inputGain;
+    for (let i = 0; i < d.activeMidNodes.length; i++) {
+      const n = d.activeMidNodes[i];
+      try { prev.disconnect(n); } catch { /* ignore */ }
+      prev = n;
+    }
+    try { prev.disconnect(d.trimGain); } catch { /* ignore */ }
+
+    const nextNodes: AudioNode[] = [];
+    if (cfg.hpf) nextNodes.push(d.hpf);
+    nextNodes.push(d.gateGain);
+    if (cfg.comp) nextNodes.push(d.comp);
+    if (cfg.deEsser) nextNodes.push(d.deEsser);
+    if (usePeq) {
+      nextNodes.push(d.eqLow, d.eqLoMid, d.eqHiMid, d.eqHigh);
+    } else if (useEq15) {
+      for (let i = 0; i < d.eq15Filters.length; i++) nextNodes.push(d.eq15Filters[i]);
+    }
+    if (cfg.lpf) nextNodes.push(d.lpf);
+    for (let i = 0; i < Math.min(cfg.fbeCount, d.fbeNotches.length); i++) {
+      nextNodes.push(d.fbeNotches[i]);
+    }
+    if (cfg.dynEq) nextNodes.push(d.dynEq);
+    if (cfg.xtec) {
+      nextNodes.push(d.xtecLowBoost, d.xtecLowAtt, d.xtecHigh);
+    }
+    if (cfg.shaper) nextNodes.push(d.shaper);
+
+    let cur: AudioNode = d.inputGain;
+    for (let i = 0; i < nextNodes.length; i++) {
+      const n = nextNodes[i];
+      cur.connect(n);
+      cur = n;
+    }
+    cur.connect(d.trimGain);
+    d.activeMidNodes = nextNodes;
+  }
+
   getSignalFlowOptions() {
     return {
       channelEqMode: this.channelEqMode,
@@ -2100,6 +2153,11 @@ export class MixerAudioEngine {
   setChannelEqMode(mode: 'PEQ' | 'EQ15') {
     this.channelEqMode = mode;
     this.persistSignalFlowOptions();
+    if (this.ctx) {
+      this.chains.forEach((d) => {
+        this.wireProcessingChain(d, d.lastChainCfg);
+      });
+    }
   }
 
   setMasterEqMode(_mode: 'GEQ31' | 'PROQ') {

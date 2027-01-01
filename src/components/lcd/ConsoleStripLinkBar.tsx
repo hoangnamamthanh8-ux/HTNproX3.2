@@ -103,11 +103,11 @@ export const ConsoleStripLinkBar: React.FC<ConsoleStripLinkBarProps> = ({
 
         <button
           type="button"
-          onClick={() => onNavigatePage(eqTargetPage)}
-          title={activeLcdPage === 'HOME' ? 'Chuyển sang màn hình EQ Pro-Q 4' : 'Mở EQ 4-Band của kênh'}
-          className={nodeCls(activeLcdPage === 'HOME' || activeLcdPage === 'METERS', s.eqActive, 'amber')}
+          onClick={() => onNavigatePage('LIBRARY')}
+          title="Gate / Compressor (sau Preamp+HPF, trước EQ để giảm nghẹt tiếng)"
+          className={nodeCls(activeLcdPage === 'LIBRARY', s.gateCompActive, 'emerald')}
         >
-          <span>{s.eqLabel}</span>
+          <span>{s.gateCompLabel}</span>
         </button>
 
         <span className="text-slate-600 text-[7px]">›</span>
@@ -115,10 +115,21 @@ export const ConsoleStripLinkBar: React.FC<ConsoleStripLinkBarProps> = ({
         <button
           type="button"
           onClick={() => onNavigatePage('HOME')}
-          title="Dynamic EQ & De-Esser của kênh đang chọn"
+          title="De-Esser & Dynamic EQ của kênh đang chọn"
           className={nodeCls(false, s.dynActive, 'fuchsia')}
         >
           <span>{s.dynLabel}</span>
+        </button>
+
+        <span className="text-slate-600 text-[7px]">›</span>
+
+        <button
+          type="button"
+          onClick={() => onNavigatePage(eqTargetPage)}
+          title={activeLcdPage === 'HOME' ? 'Chuyển sang màn hình EQ Pro-Q 4' : 'Mở EQ 4-Band của kênh'}
+          className={nodeCls(activeLcdPage === 'HOME' || activeLcdPage === 'METERS', s.eqActive, 'amber')}
+        >
+          <span>{s.eqLabel}</span>
         </button>
 
         <span className="text-slate-600 text-[7px]">›</span>
@@ -133,17 +144,6 @@ export const ConsoleStripLinkBar: React.FC<ConsoleStripLinkBarProps> = ({
             FBE{s.fbeNotchCount > 0 ? `:${s.fbeNotchCount}` : ''}
             {duganEnabled ? '·DG' : ''}
           </span>
-        </button>
-
-        <span className="text-slate-600 text-[7px]">›</span>
-
-        <button
-          type="button"
-          onClick={() => onNavigatePage('LIBRARY')}
-          title="Gate / Compressor / Heater Dynamics"
-          className={nodeCls(activeLcdPage === 'LIBRARY', s.gateCompActive, 'emerald')}
-        >
-          <span>{s.gateCompLabel}</span>
         </button>
 
         {ch.kind === 'input' && (

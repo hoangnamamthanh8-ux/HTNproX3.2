@@ -1067,6 +1067,7 @@ export const InOutPatchbayView: React.FC<InOutPatchbayViewProps> = ({
         outputDevices={outputDevices}
         multiOutputRoutes={multiOutputRoutes}
         onSelectChannel={onSelectChannel}
+        onUpdateChannel={onUpdateChannel}
         onOpenEffectsSlot={onOpenEffectsSlot}
         onOpenConnect={onOpenConnect}
         onNavigatePage={onNavigatePage}

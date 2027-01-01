@@ -3584,17 +3584,29 @@ export function sanitizeLegacyAudioAutosave(
       }
     : saved.driveRackState;
 
+  const cleanGeq = saved.geqState?.subAlign
+    ? {
+        ...saved.geqState,
+        subAlign: {
+          ...saved.geqState.subAlign,
+          delayMs: 0,
+        },
+      }
+    : saved.geqState;
+
   return {
     ...saved,
     channels: cleanChannels,
     fxRackState: cleanFxRack,
     driveRackState: cleanDrive,
+    geqState: cleanGeq,
     roomEqActive: false,
     autoDucking: false,
     usbAudioPrefs: saved.usbAudioPrefs
       ? {
           ...saved.usbAudioPrefs,
           splitMode: 'MONO',
+          winProfile: 'ULTRA_LOW_LATENCY',
         }
       : saved.usbAudioPrefs,
   };

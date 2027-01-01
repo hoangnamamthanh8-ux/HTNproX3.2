@@ -1021,7 +1021,7 @@ export function createInitialChannels(): MixerChannel[] {
     const id = item.id!;
     const kind = item.kind!;
     const group = item.group!;
-    const fxSend = item.fxSend ?? 20;
+    const fxSend = item.fxSend ?? 0;
     const isLinkedPair = id === 11 || id === 12;
     return {
       id,

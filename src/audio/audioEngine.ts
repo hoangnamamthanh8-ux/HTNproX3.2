@@ -218,6 +218,7 @@ export class MixerAudioEngine {
 
   fxReverbConvolver: ConvolverNode | null = null;
   fxReverbLayer2Convolver: ConvolverNode | null = null;
+  private fxReverbLayer2Connected = false;
   fxReverbLayer2Gain: GainNode | null = null;
   fxReverbPreDelay: DelayNode | null = null;
   fxReverbInGain: GainNode | null = null;
@@ -318,11 +319,11 @@ export class MixerAudioEngine {
   usbAudioSourceNode: MediaStreamAudioSourceNode | null = null;
   usbAudioSplitter: ChannelSplitterNode | null = null;
   preferredSampleRate: 44100 | 48000 = 48000;
-  preferredLatencyHint: AudioContextLatencyCategory | number = 0.01;
-  preferredProfile: WinAudioProfile = 'WASAPI_48K';
+  preferredLatencyHint: AudioContextLatencyCategory | number = 'interactive';
+  preferredProfile: WinAudioProfile = 'ULTRA_LOW_LATENCY';
   preferredBufferSamples: AudioBufferSize = 0;
   preferredCustomLatencyMs: number | null = null;
-  targetLatencyMs = 10.0;
+  targetLatencyMs = 2.7;
   appliedSampleRate: number | null = null;
   appliedLatencyHint: AudioContextLatencyCategory | number | null = null;
   appliedBufferSamples: AudioBufferSize = 0;
@@ -367,6 +368,7 @@ export class MixerAudioEngine {
 
   isRecordingWav = false;
   private wavProcessor: ScriptProcessorNode | null = null;
+  private wavSinkGain: GainNode | null = null;
   private recordedLeft: Float32Array[] = [];
   private recordedRight: Float32Array[] = [];
 
@@ -409,11 +411,17 @@ export class MixerAudioEngine {
     }
 
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const isAppleMobile =
+      typeof navigator !== 'undefined' &&
+      (/iPad|iPhone|iPod/i.test(navigator.userAgent || '') ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
     try {
-      this.ctx = new AC({
-        latencyHint: this.preferredLatencyHint,
-        sampleRate: this.preferredSampleRate,
-      });
+      const ctxOptions: AudioContextOptions = { latencyHint: this.preferredLatencyHint };
+      // Let iOS/iPadOS run at native hardware rate to avoid software resampler latency
+      if (!isAppleMobile || this.preferredProfile === 'WASAPI_44K') {
+        ctxOptions.sampleRate = this.preferredSampleRate;
+      }
+      this.ctx = new AC(ctxOptions);
     } catch {
       try {
         this.ctx = new AC({ latencyHint: this.preferredLatencyHint });
@@ -781,8 +789,8 @@ export class MixerAudioEngine {
     this.fxReverbLpf.type = 'lowpass';
     this.fxReverbLpf.frequency.value = 11500;
     this.fxReverbSat = ctx.createWaveShaper();
-    // Linear default avoids muddy soft-clipping on the reverb tail
-    this.fxReverbSat.curve = this.makeSoftClipCurve(0);
+    // Bypass curve (null) avoids unnecessary waveshaping on the reverb tail when drive is 0
+    this.fxReverbSat.curve = null;
     this.fxReverbComp = ctx.createDynamicsCompressor();
     this.fxReverbComp.threshold.value = -6;
     this.fxReverbComp.ratio.value = 1.5;
@@ -857,7 +865,8 @@ export class MixerAudioEngine {
     this.fxReverbInGain.connect(this.fxReverbInAnalyser);
     this.fxReverbInGain.connect(this.fxReverbHpf);
     this.fxReverbHpf.connect(this.fxReverbConvolver);
-    this.fxReverbHpf.connect(this.fxReverbLayer2Convolver);
+    // Layer 2 convolver is lazily connected in setReverbStudioParams when layer2MixPct > 0
+    this.fxReverbLayer2Connected = false;
     this.fxReverbHpf.connect(this.fxReverbEarlyGain);
     this.fxReverbConvolver.connect(this.fxReverbModDelay);
     this.fxReverbLayer2Convolver.connect(this.fxReverbLayer2Gain);
@@ -1445,7 +1454,8 @@ export class MixerAudioEngine {
       this.fxReverbModDepth.gain.setTargetAtTime(depth, now, 0.03);
     }
     if (typeof params.satDrivePct === 'number' && this.fxReverbSat) {
-      this.fxReverbSat.curve = this.makeSoftClipCurve(Math.max(0, Math.min(100, params.satDrivePct)) / 100);
+      const drv = Math.max(0, Math.min(100, params.satDrivePct)) / 100;
+      this.fxReverbSat.curve = drv > 0 ? this.makeSoftClipCurve(drv) : null;
     }
     if (typeof params.compThrPct === 'number' && this.fxReverbComp) {
       const thr = -42 + (Math.max(0, Math.min(100, params.compThrPct)) / 100) * 40;
@@ -1457,7 +1467,25 @@ export class MixerAudioEngine {
       this.fxReverbGatePct = Math.max(0, Math.min(100, params.gateThrPct));
     }
     if (typeof params.layer2MixPct === 'number' && this.fxReverbLayer2Gain) {
-      this.fxReverbLayer2Gain.gain.setTargetAtTime(Math.max(0, Math.min(100, params.layer2MixPct)) / 100, now, 0.02);
+      const mix = Math.max(0, Math.min(100, params.layer2MixPct)) / 100;
+      this.fxReverbLayer2Gain.gain.setTargetAtTime(mix, now, 0.02);
+      if (this.fxReverbHpf && this.fxReverbLayer2Convolver) {
+        if (mix > 0.005 && !this.fxReverbLayer2Connected) {
+          try {
+            this.fxReverbHpf.connect(this.fxReverbLayer2Convolver);
+            this.fxReverbLayer2Connected = true;
+          } catch {
+            // ignore
+          }
+        } else if (mix <= 0.005 && this.fxReverbLayer2Connected) {
+          try {
+            this.fxReverbHpf.disconnect(this.fxReverbLayer2Convolver);
+          } catch {
+            // ignore
+          }
+          this.fxReverbLayer2Connected = false;
+        }
+      }
     }
     if (typeof params.lowShelfDb === 'number' && this.fxReverbLowShelf) {
       this.fxReverbLowShelf.gain.setTargetAtTime(Math.max(-15, Math.min(12, params.lowShelfDb)), now, 0.025);
@@ -1907,7 +1935,10 @@ export class MixerAudioEngine {
     const satKey = `${satOn ? 1 : 0}_${clipOn ? 1 : 0}_${Math.round((hd.satDrive || 0) * 2)}_${Math.round(hd.satMix || 0)}_${Math.round(hd.clipThr || 0)}`;
     if (d.satKey !== satKey) {
       d.satKey = satKey;
-      d.shaper.curve = makeSaturationCurve(hd.satDrive || 0, hd.satMix || 60, hd.clipThr || 0, satOn, clipOn) as Float32Array<ArrayBuffer>;
+      d.shaper.curve =
+        satOn || clipOn
+          ? (makeSaturationCurve(hd.satDrive || 0, hd.satMix || 60, hd.clipThr || 0, satOn, clipOn) as Float32Array<ArrayBuffer>)
+          : null;
     }
 
     const shaperActive = Boolean(satOn || clipOn);
@@ -3448,6 +3479,9 @@ export class MixerAudioEngine {
     this.driveWayGains = { sub: null, mid: null, high: null };
     this.driveAnalysers = { sub: null, mid: null, high: null };
     this.appliedCustomLatencyMs = null;
+    this.fxReverbLayer2Connected = false;
+    this.wavProcessor = null;
+    this.wavSinkGain = null;
   }
 
   async resetContextForProfileIfIdle(
@@ -3665,6 +3699,13 @@ export class MixerAudioEngine {
         latencyMs: Math.round(this.targetLatencyMs),
         sampleRateMismatch: false,
       };
+    }
+    // Keep iOS 17+ Safari out of narrowband headset/telephony audio routing when mic is active
+    try {
+      const navSession = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+      if (navSession) navSession.type = 'play-and-record';
+    } catch {
+      // ignore on unsupported browsers
     }
     const track = stream.getAudioTracks()[0];
     const settings = track?.getSettings ? track.getSettings() : {};
@@ -4699,7 +4740,11 @@ export class MixerAudioEngine {
       this.recordedRight.push(new Float32Array(e.inputBuffer.getChannelData(1)));
     };
     tap.connect(this.wavProcessor);
-    this.wavProcessor.connect(this.ctx.destination);
+    // Keep the ScriptProcessorNode alive via a silent 0-gain sink so it never double-routes master audio
+    this.wavSinkGain = this.ctx.createGain();
+    this.wavSinkGain.gain.value = 0;
+    this.wavProcessor.connect(this.wavSinkGain);
+    this.wavSinkGain.connect(this.ctx.destination);
     this.isRecordingWav = true;
     return true;
   }
@@ -4713,10 +4758,12 @@ export class MixerAudioEngine {
         tap.disconnect(this.wavProcessor);
       }
       this.wavProcessor?.disconnect();
+      this.wavSinkGain?.disconnect();
     } catch {
       // ignore
     }
     this.wavProcessor = null;
+    this.wavSinkGain = null;
     const buf = encodeStereoWavBuffer(this.recordedLeft, this.recordedRight, this.sampleRate);
     return buf ? new Blob([buf], { type: 'audio/wav' }) : null;
   }

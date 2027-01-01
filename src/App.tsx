@@ -180,7 +180,7 @@ import {
 import { buildStereoLinkMirrorPatch } from './utils/consoleLink';
 
 const AUTOSAVE_KEY = 'htnprox_autosave_v1';
-const AUDIO_CLARITY_MIGRATION_KEY = 'htnprox_raw_mic_fix_v3';
+const AUDIO_CLARITY_MIGRATION_KEY = 'htnprox_raw_mic_fix_v4';
 const ECO_KEY = 'htnprox_eco_cpu_v1';
 const LICENSE_KEY = 'htnprox_offline_license_v1';
 const MIDI_BINDINGS_KEY = 'htnprox_midi_bindings_v1';
@@ -225,6 +225,48 @@ function withMediaTimeout<T>(promise: Promise<T>, ms: number, label: string): Pr
       },
     );
   });
+}
+
+function buildRawMicConstraints(opts?: {
+  deviceId?: string;
+  exactDevice?: boolean;
+  channelCount?: number;
+  sampleRate?: number;
+  latencySec?: number;
+}): MediaTrackConstraints & { latency?: ConstrainDouble } {
+  const isSafari =
+    typeof navigator !== 'undefined' &&
+    /Safari/i.test(navigator.userAgent || '') &&
+    !/Chrome|Chromium|Edg|OPR/i.test(navigator.userAgent || '');
+  const constraints: MediaTrackConstraints & {
+    latency?: ConstrainDouble;
+    advanced?: Array<Record<string, boolean>>;
+  } = {
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+  };
+  if (opts?.deviceId) {
+    constraints.deviceId = opts.exactDevice ? { exact: opts.deviceId } : { ideal: opts.deviceId };
+  }
+  if (opts?.channelCount) constraints.channelCount = { ideal: opts.channelCount };
+  if (opts?.sampleRate) constraints.sampleRate = { ideal: opts.sampleRate };
+  if (opts?.latencySec && opts.latencySec >= 0.003) {
+    constraints.latency = { ideal: opts.latencySec };
+  }
+  // Keep legacy Chromium flags inside `advanced` on non-Safari browsers so Safari/iOS WebKit never rejects them
+  if (!isSafari) {
+    constraints.advanced = [
+      {
+        googEchoCancellation: false,
+        googAutoGainControl: false,
+        googNoiseSuppression: false,
+        googHighpassFilter: false,
+        googTypingNoiseDetection: false,
+      },
+    ];
+  }
+  return constraints;
 }
 
 function loadInitialLicense(): LicenseState {
@@ -579,7 +621,7 @@ export default function App() {
     savedShow?.usbAudioPrefs?.preferredDeviceId || '',
   );
   const [winAudioProfile, setWinAudioProfile] = useState<WinAudioProfile>(
-    savedShow?.usbAudioPrefs?.winProfile || 'WASAPI_48K',
+    savedShow?.usbAudioPrefs?.winProfile || 'ULTRA_LOW_LATENCY',
   );
   const [audioBufferSamples, setAudioBufferSamples] = useState<AudioBufferSize>(
     savedShow?.usbAudioPrefs?.bufferSamples ?? 0,
@@ -2446,19 +2488,7 @@ export default function App() {
     setAudioBusy(true);
     try {
       const probe = await withMediaTimeout(
-        navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-            voiceIsolation: false,
-            googEchoCancellation: false,
-            googAutoGainControl: false,
-            googNoiseSuppression: false,
-            googHighpassFilter: false,
-            googTypingNoiseDetection: false,
-          } as MediaTrackConstraints,
-        }),
+        navigator.mediaDevices.getUserMedia({ audio: buildRawMicConstraints() }),
         7000,
         'getUserMedia-permission',
       );
@@ -2532,23 +2562,13 @@ export default function App() {
           stream = opts.preOpenedStream;
         } else {
           // Step 1: Open hardware MediaStream FIRST (with timeout) before touching AudioContext to prevent CoreAudio deadlocks
-          const rawConstraints: MediaTrackConstraints & Record<string, unknown> = {
-            deviceId: deviceId ? { exact: deviceId } : undefined,
-            channelCount: { ideal: idealCh },
-            sampleRate: { ideal: targetSr },
-            ...(idealLatency >= 0.003 && (effectiveBuffer > 0 || effectiveCustomMs)
-              ? { latency: { ideal: idealLatency } }
-              : {}),
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-            voiceIsolation: false,
-            googEchoCancellation: false,
-            googAutoGainControl: false,
-            googNoiseSuppression: false,
-            googHighpassFilter: false,
-            googTypingNoiseDetection: false,
-          };
+          const rawConstraints = buildRawMicConstraints({
+            deviceId,
+            exactDevice: true,
+            channelCount: idealCh,
+            sampleRate: targetSr,
+            latencySec: effectiveBuffer > 0 || effectiveCustomMs ? idealLatency : undefined,
+          });
           try {
             stream = await withMediaTimeout(
               navigator.mediaDevices.getUserMedia({ audio: rawConstraints }),
@@ -2561,40 +2581,28 @@ export default function App() {
               stream = await withMediaTimeout(
                 navigator.mediaDevices.getUserMedia({
                   audio: {
-                    deviceId: deviceId ? { ideal: deviceId } : undefined,
+                    ...(deviceId ? { deviceId: { ideal: deviceId } } : {}),
                     echoCancellation: false,
                     noiseSuppression: false,
                     autoGainControl: false,
-                    voiceIsolation: false,
-                  } as MediaTrackConstraints,
+                  },
                 }),
                 6000,
                 'getUserMedia-relaxed',
               );
             } catch {
-              try {
-                // Stage 2.5: drop deviceId constraint but still explicitly block browser voice-processing (prevents muffled/underwater sound)
-                stream = await withMediaTimeout(
-                  navigator.mediaDevices.getUserMedia({
-                    audio: {
-                      echoCancellation: false,
-                      noiseSuppression: false,
-                      autoGainControl: false,
-                    } as MediaTrackConstraints,
-                  }),
-                  5500,
-                  'getUserMedia-raw-default',
-                );
-              } catch {
-                // Stage 3: bare minimum constraint
-                stream = await withMediaTimeout(
-                  navigator.mediaDevices.getUserMedia({
-                    audio: deviceId ? { deviceId: { ideal: deviceId } } : true,
-                  }),
-                  5500,
-                  'getUserMedia-basic',
-                );
-              }
+              // Stage 3: drop deviceId constraint, NEVER fall back to bare `audio: true` (prevents muffled browser DSP)
+              stream = await withMediaTimeout(
+                navigator.mediaDevices.getUserMedia({
+                  audio: {
+                    echoCancellation: false,
+                    noiseSuppression: false,
+                    autoGainControl: false,
+                  },
+                }),
+                5500,
+                'getUserMedia-raw-default',
+              );
             }
           }
           openedStream = stream;
@@ -2944,14 +2952,7 @@ export default function App() {
         }
         if (navigator.mediaDevices?.getUserMedia && !cancelled && !audioConnectLockRef.current) {
           const probe = await withMediaTimeout(
-            navigator.mediaDevices.getUserMedia({
-              audio: {
-                echoCancellation: false,
-                noiseSuppression: false,
-                autoGainControl: false,
-                voiceIsolation: false,
-              } as MediaTrackConstraints,
-            }),
+            navigator.mediaDevices.getUserMedia({ audio: buildRawMicConstraints() }),
             4500,
             'bootstrap-probe',
           );
@@ -3145,19 +3146,7 @@ export default function App() {
       if (inputs.length === 0 && navigator.mediaDevices?.getUserMedia) {
         try {
           probeStream = await withMediaTimeout(
-            navigator.mediaDevices.getUserMedia({
-              audio: {
-                echoCancellation: false,
-                noiseSuppression: false,
-                autoGainControl: false,
-                voiceIsolation: false,
-                googEchoCancellation: false,
-                googAutoGainControl: false,
-                googNoiseSuppression: false,
-                googHighpassFilter: false,
-                googTypingNoiseDetection: false,
-              } as MediaTrackConstraints,
-            }),
+            navigator.mediaDevices.getUserMedia({ audio: buildRawMicConstraints() }),
             6500,
             'autoconnect-probe',
           );
@@ -3308,6 +3297,37 @@ export default function App() {
     pushPacketLog('TX', 'AUDIO-IO', 'Đã ngắt toàn bộ kết nối Soundcard Input & Output');
     showToast('Đã ngắt toàn bộ Soundcard Input & Output');
   }, [multiInputRoutes, multiOutputRoutes, pushPacketLog, showToast]);
+
+  const handleUseBuiltInMic = useCallback(async () => {
+    try {
+      const navSession = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+      if (navSession) navSession.type = 'play-and-record';
+    } catch {
+      // ignore unsupported browsers
+    }
+    setSelectedChId(1);
+    setChannels((prev) =>
+      prev.map((c) =>
+        c.id === 1
+          ? {
+              ...c,
+              ...buildRawMicCleanPatch(c),
+              mute: false,
+              solo: false,
+              fader: Math.max(c.fader, 82),
+            }
+          : c,
+      ),
+    );
+    setRoomEqActive(false);
+    setAutoDucking(false);
+    audioEngine.setDuganConfig({ enabled: false });
+    const res = await routeDeviceStreamToChannel(undefined, 'Micro máy (Built-in)', 1, 'MONO');
+    if (res.ok) {
+      const t = audioEngine.getAudioTelemetry();
+      showToast(`Đã bật Micro máy (CH01 mộc sạch) · ${Math.round(res.sampleRate / 1000)}kHz · ${t.baseLatencyMs}ms`);
+    }
+  }, [routeDeviceStreamToChannel, showToast]);
 
   const handleResetConsole = useCallback(() => {
     for (const chId of Array.from(audioEngine.fileSources.keys())) {
@@ -5114,6 +5134,7 @@ export default function App() {
           }}
           onAutoConnectSoundcardPair={() => void handleAutoConnectSoundcardPair()}
           onDisconnectAllSoundcards={handleDisconnectAllSoundcards}
+          onUseBuiltInMic={() => void handleUseBuiltInMic()}
           autoDucking={autoDucking}
           duckingActive={duckingActive}
           ecoCpuMode={ecoCpuMode}

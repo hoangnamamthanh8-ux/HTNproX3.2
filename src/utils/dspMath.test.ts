@@ -1337,6 +1337,66 @@ test('default signal flow prevents comb-filtering, muffled static notches, and o
   assert.equal(rack.slots[4].power, false);
 });
 
+import {
+  buildRawMicCleanPatch,
+  isChannelRawMicClean,
+  sanitizeLegacyAudioAutosave,
+} from './dspMath';
+
+test('buildRawMicCleanPatch and sanitizeLegacyAudioAutosave guarantee crystal-clear raw mic path', () => {
+  const dirty = createInitialChannels().find((c) => c.id === 8)!;
+  dirty.hpfOn = true;
+  dirty.lpfOn = true;
+  dirty.gateOn = true;
+  dirty.compOn = true;
+  dirty.eqOn = true;
+  dirty.deEsserOn = true;
+  dirty.dynEqOn = true;
+  dirty.xtecInsert = true;
+  dirty.fxSend = 42;
+  dirty.sends = [42, 30, 10, 5, 20, 20, 0, 0];
+  dirty.fbeNotches = [{ freq: 1200, q: 12, gain: -8, active: true, source: 'fbe' }];
+  dirty.heater.stages = {
+    sat: true,
+    tone: true,
+    eq: true,
+    cleaner: true,
+    transients: true,
+    comp: true,
+    clipper: true,
+  };
+
+  assert.equal(isChannelRawMicClean(dirty), false);
+  const patched = { ...dirty, ...buildRawMicCleanPatch(dirty) };
+  assert.equal(isChannelRawMicClean(patched), true);
+  assert.equal(patched.fxSend, 0);
+  assert.equal(patched.sends[0], 0);
+  assert.equal(patched.sends[4], 20); // preserves monitor send
+  assert.equal(patched.fbeNotches?.length, 0);
+
+  const sanitized = sanitizeLegacyAudioAutosave({
+    channels: [dirty],
+    fxRackState: createInitialFxRackState(),
+    roomEqActive: true,
+    autoDucking: true,
+    usbAudioPrefs: { splitMode: 'STEREO_SPLIT' } as never,
+  });
+  assert.ok(sanitized);
+  assert.equal(sanitized.roomEqActive, false);
+  assert.equal(sanitized.autoDucking, false);
+  assert.equal(sanitized.usbAudioPrefs?.splitMode, 'MONO');
+  assert.equal(sanitized.channels?.[0].gateOn, false);
+  assert.equal(sanitized.channels?.[0].compOn, false);
+  assert.equal(sanitized.channels?.[0].eqOn, false);
+  assert.equal(sanitized.channels?.[0].hpfOn, false);
+  assert.equal(sanitized.channels?.[0].deEsserOn, false);
+  assert.equal(sanitized.channels?.[0].fxSend, 0);
+  assert.equal(sanitized.channels?.[0].sends?.[0], 0);
+  assert.equal(sanitized.channels?.[0].heater?.stages?.transients, false);
+  assert.equal(sanitized.fxRackState?.slots[5].pluginParams?.mix, 0);
+  assert.equal(sanitized.fxRackState?.slots[7].pluginParams?.bigBottom, 0);
+});
+
 test('resolveAudioLatencyConfig, getLatencyHealth, and getRecommendedLowLatencyProfile optimize safely per soundcard', () => {
   const ultra = resolveAudioLatencyConfig('ULTRA_LOW_LATENCY', 0);
   assert.equal(ultra.sampleRate, 48000);

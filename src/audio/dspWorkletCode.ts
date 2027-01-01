@@ -56,9 +56,19 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
     const clipThr = Math.pow(10, parameters.clipThrDb[0] / 20);
     const clipMode = Math.round(parameters.clipMode[0]);
 
+    const sr = typeof sampleRate === 'number' && sampleRate > 8000 ? sampleRate : 48000;
+    const fastAtkCoef = 1 - Math.exp(-1 / (0.0025 * sr));
+    const slowRelCoef = 1 - Math.exp(-1 / (0.045 * sr));
+    const limFastAtkCoef = 1 - Math.exp(-1 / (0.00035 * sr));
+    const limSoftAtkCoef = 1 - Math.exp(-1 / (0.0018 * sr));
+    const limNormRelCoef = 1 - Math.exp(-1 / (0.075 * sr));
+    const limDeepRelCoef = 1 - Math.exp(-1 / (0.145 * sr));
+
     for (let i = 0; i < len; i++) {
       let l = inL[i];
       let r = inR[i];
+      if (!Number.isFinite(l)) l = 0;
+      if (!Number.isFinite(r)) r = 0;
 
       // M/S Stereo Width & Monoizer
       const mid = 0.5 * (l + r);
@@ -66,15 +76,15 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
       l = mid + side;
       r = mid - side;
 
-      // Transient Shaper (fast vs slow envelope differential)
+      // Transient Shaper (sample-rate-aware fast vs slow envelope differential)
       if (trScale > 0.01) {
         const absMax = Math.max(Math.abs(l), Math.abs(r));
-        this.fastEnv += (absMax - this.fastEnv) * 0.08;
-        this.slowEnv += (absMax - this.slowEnv) * 0.004;
+        this.fastEnv += (absMax - this.fastEnv) * fastAtkCoef;
+        this.slowEnv += (absMax - this.slowEnv) * slowRelCoef;
         const diff = this.fastEnv - this.slowEnv;
-        const atkMod = diff > 0 ? 1 + Math.min(0.65, Math.max(-0.45, diff * 4.5 * trAtkAmt)) : 1;
-        const susMod = diff <= 0 && this.slowEnv > 0.002 ? 1 + Math.min(0.55, Math.max(-0.45, trSusAmt * 0.5)) : 1;
-        const trGain = Math.max(0.4, Math.min(1.85, atkMod * susMod));
+        const atkMod = diff > 0 ? 1 + Math.min(0.45, Math.max(-0.35, diff * 3.5 * trAtkAmt)) : 1;
+        const susMod = diff <= 0 && this.slowEnv > 0.004 ? 1 + Math.min(0.35, Math.max(-0.35, trSusAmt * 0.35)) : 1;
+        const trGain = Math.max(0.55, Math.min(1.55, atkMod * susMod));
         l *= trGain;
         r *= trGain;
       }
@@ -86,8 +96,8 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
           l = Math.max(-clipThr, Math.min(clipThr, l));
           r = Math.max(-clipThr, Math.min(clipThr, r));
         } else if (clipMode === 2) {
-          l = clipThr * Math.tanh(l * inv * 1.15);
-          r = clipThr * Math.tanh(r * inv * 1.15);
+          l = clipThr * Math.tanh(l * inv * 1.12);
+          r = clipThr * Math.tanh(r * inv * 1.12);
         } else {
           l = clipThr * Math.tanh(l * inv);
           r = clipThr * Math.tanh(r * inv);
@@ -105,12 +115,14 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
       this.dcOutPrevR = dcR;
       r = dcR;
 
-      // True-Peak Soft-Knee Limiter with smoother transparent recovery
+      // True-Peak Soft-Knee Limiter with transparent musical attack/release (no LF waveform pumping)
       if (limiterOn) {
         const peak = Math.max(Math.abs(l), Math.abs(r));
         const targetGain = peak > ceilingLin ? ceilingLin / (peak + 1e-9) : 1.0;
-        const releaseCoef = this.limGain < 0.8 ? 0.0024 : 0.0048;
-        const coef = targetGain < this.limGain ? 0.42 : releaseCoef;
+        const isHeavyOvershoot = peak > ceilingLin * 1.08;
+        const attackCoef = isHeavyOvershoot ? limFastAtkCoef : limSoftAtkCoef;
+        const releaseCoef = this.limGain < 0.8 ? limDeepRelCoef : limNormRelCoef;
+        const coef = targetGain < this.limGain ? attackCoef : releaseCoef;
         this.limGain += (targetGain - this.limGain) * coef;
         if (this.limGain < this.minLimGain) this.minLimGain = this.limGain;
         l *= this.limGain;
@@ -119,8 +131,8 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
         this.limGain = 1;
       }
 
-      outL[i] = l;
-      if (outR !== outL) outR[i] = r;
+      outL[i] = Number.isFinite(l) ? l : 0;
+      if (outR !== outL) outR[i] = Number.isFinite(r) ? r : 0;
     }
 
     this.telemetrySamples += len;

@@ -65,7 +65,7 @@ export const MasterDspPopup: React.FC<MasterDspPopupProps> = ({
     } catch {
       // ignore storage errors
     }
-    return -0.3;
+    return -0.5;
   });
   const [telemetry, setTelemetry] = useState(() => audioEngine.getMasterLoudnessTelemetry());
 

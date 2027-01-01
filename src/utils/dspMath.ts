@@ -8,6 +8,7 @@ import {
   EqBandParam,
   EqModel,
   FbeNotch,
+  FullShowPayload,
   FxRackState,
   FxRouteMode,
   FxSlotId,
@@ -3366,3 +3367,236 @@ export function buildCapturedAutoFxMode(
     capturedAt: res.capturedAt,
   };
 }
+
+export function buildRawMicCleanPatch(ch: MixerChannel): Partial<MixerChannel> {
+  const sends = Array.isArray(ch.sends) && ch.sends.length >= 8 ? [...ch.sends] : [0, 0, 0, 0, 0, 0, 0, 0];
+  sends[0] = 0;
+  sends[1] = 0;
+  sends[2] = 0;
+  sends[3] = 0;
+  return {
+    hpfOn: false,
+    lpfOn: false,
+    gateOn: false,
+    compOn: false,
+    eqOn: false,
+    dynEqOn: false,
+    deEsserOn: false,
+    xtecInsert: false,
+    fbeActive: false,
+    vocalAssistActive: false,
+    fbeNotches: [],
+    fxSend: 0,
+    sends,
+    eqBands: {
+      low: { freq: ch.eqBands?.low?.freq ?? 100, gain: 0 },
+      lomid: { freq: ch.eqBands?.lomid?.freq ?? 420, gain: 0 },
+      himid: { freq: ch.eqBands?.himid?.freq ?? 2500, gain: 0 },
+      high: { freq: ch.eqBands?.high?.freq ?? 9500, gain: 0 },
+    },
+    eq15Gains: Array(15).fill(0),
+    heater: {
+      ...ch.heater,
+      stages: {
+        sat: false,
+        tone: false,
+        eq: false,
+        cleaner: false,
+        transients: false,
+        comp: false,
+        clipper: false,
+      },
+      toneLow: 0,
+      toneMid: 0,
+      toneHi: 0,
+      compPct: 0,
+      compOut: 0,
+      trIntensity: 0,
+      trOutDb: 0,
+      deEss: 0,
+      limiter: false,
+      masterOut: 0,
+    },
+  };
+}
+
+export function isChannelRawMicClean(ch: MixerChannel): boolean {
+  const fxSum = Array.isArray(ch.sends)
+    ? (ch.sends[0] ?? 0) + (ch.sends[1] ?? 0) + (ch.sends[2] ?? 0) + (ch.sends[3] ?? 0)
+    : ch.fxSend;
+  const activeNotches = Array.isArray(ch.fbeNotches) && ch.fbeNotches.some((n) => n.active);
+  const st = ch.heater?.stages;
+  return (
+    !ch.hpfOn &&
+    !ch.lpfOn &&
+    !ch.gateOn &&
+    !ch.compOn &&
+    !ch.eqOn &&
+    !ch.dynEqOn &&
+    !ch.deEsserOn &&
+    !ch.xtecInsert &&
+    !activeNotches &&
+    fxSum === 0 &&
+    !st?.sat &&
+    !st?.tone &&
+    !st?.cleaner &&
+    !st?.transients &&
+    !st?.clipper
+  );
+}
+
+export function sanitizeLegacyAudioAutosave(
+  saved: Partial<FullShowPayload> | null,
+): Partial<FullShowPayload> | null {
+  if (!saved || typeof saved !== 'object') return null;
+
+  const cleanChannels = Array.isArray(saved.channels)
+    ? saved.channels.map((ch) => {
+        if (!ch || typeof ch !== 'object') return ch;
+        if (ch.kind === 'fx') {
+          return {
+            ...ch,
+            eqOn: false,
+            fader: typeof ch.fader === 'number' ? Math.min(ch.fader, 64) : 64,
+            heater: ch.heater
+              ? {
+                  ...ch.heater,
+                  stages: {
+                    ...ch.heater.stages,
+                    sat: false,
+                    tone: false,
+                    eq: false,
+                    cleaner: false,
+                    transients: false,
+                    comp: false,
+                    clipper: false,
+                  },
+                  trIntensity: 0,
+                  deEss: 0,
+                  limiter: false,
+                }
+              : ch.heater,
+          };
+        }
+        if (ch.isMaster || ch.kind === 'master') {
+          return {
+            ...ch,
+            heater: ch.heater
+              ? {
+                  ...ch.heater,
+                  stages: {
+                    ...ch.heater.stages,
+                    sat: false,
+                    tone: false,
+                    cleaner: false,
+                    transients: false,
+                    comp: false,
+                    clipper: false,
+                  },
+                  trIntensity: 0,
+                  deEss: 0,
+                  masterWidth: 100,
+                }
+              : ch.heater,
+          };
+        }
+        if (ch.kind === 'input') {
+          const cleanSends =
+            Array.isArray(ch.sends) && ch.sends.length >= 8
+              ? [0, 0, 0, 0, ch.sends[4] ?? 0, ch.sends[5] ?? 0, ch.sends[6] ?? 0, ch.sends[7] ?? 0]
+              : [0, 0, 0, 0, 0, 0, 0, 0];
+          return {
+            ...ch,
+            hpfOn: false,
+            lpfOn: false,
+            gateOn: false,
+            compOn: false,
+            eqOn: false,
+            dynEqOn: false,
+            deEsserOn: false,
+            xtecInsert: false,
+            fbeActive: false,
+            vocalAssistActive: false,
+            fbeNotches: [],
+            fxSend: 0,
+            sends: cleanSends,
+            eqBands: ch.eqBands
+              ? {
+                  low: { freq: ch.eqBands.low?.freq ?? 100, gain: 0 },
+                  lomid: { freq: ch.eqBands.lomid?.freq ?? 420, gain: 0 },
+                  himid: { freq: ch.eqBands.himid?.freq ?? 2500, gain: 0 },
+                  high: { freq: ch.eqBands.high?.freq ?? 9500, gain: 0 },
+                }
+              : ch.eqBands,
+            eq15Gains: Array(15).fill(0),
+            heater: ch.heater
+              ? {
+                  ...ch.heater,
+                  stages: {
+                    ...ch.heater.stages,
+                    sat: false,
+                    tone: false,
+                    eq: false,
+                    cleaner: false,
+                    transients: false,
+                    comp: false,
+                    clipper: false,
+                  },
+                  toneLow: 0,
+                  toneMid: 0,
+                  toneHi: 0,
+                  compPct: 0,
+                  trIntensity: 0,
+                  deEss: 0,
+                  limiter: false,
+                }
+              : ch.heater,
+          };
+        }
+        return ch;
+      })
+    : saved.channels;
+
+  let cleanFxRack = saved.fxRackState;
+  if (saved.fxRackState?.slots) {
+    const slots = { ...saved.fxRackState.slots };
+    const neutralizeSlot = (id: FxSlotId, params: Record<string, number>) => {
+      const s = slots[id];
+      if (!s) return;
+      slots[id] = {
+        ...s,
+        pluginParams: { ...(s.pluginParams || {}), ...params },
+      };
+    };
+    neutralizeSlot(5, { inputGain: 0, threshold: 0, bias: 0, outGain: 0, mix: 0 });
+    neutralizeSlot(6, { input: 0, output: 0, mix: 0 });
+    neutralizeSlot(7, { harmonics: 0, zeroFill: 0, bigBottom: 0, outGain: 85 });
+    neutralizeSlot(8, { center: 0, spread: 100, lmfSpread: 0, outGain: 0 });
+    cleanFxRack = { ...saved.fxRackState, slots };
+  }
+
+  const cleanDrive = saved.driveRackState
+    ? {
+        ...saved.driveRackState,
+        sub: { ...saved.driveRackState.sub, delayMs: 0 },
+        mid: { ...saved.driveRackState.mid, delayMs: 0 },
+        high: { ...saved.driveRackState.high, delayMs: 0 },
+      }
+    : saved.driveRackState;
+
+  return {
+    ...saved,
+    channels: cleanChannels,
+    fxRackState: cleanFxRack,
+    driveRackState: cleanDrive,
+    roomEqActive: false,
+    autoDucking: false,
+    usbAudioPrefs: saved.usbAudioPrefs
+      ? {
+          ...saved.usbAudioPrefs,
+          splitMode: 'MONO',
+        }
+      : saved.usbAudioPrefs,
+  };
+}
+

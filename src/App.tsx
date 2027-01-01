@@ -142,6 +142,7 @@ import {
   applySceneWithScope,
   buildChannelStripPresetPatch,
   buildOscBridgeScript,
+  buildRawMicCleanPatch,
   buildVocalChainPatch,
   clearChannelFbeAndRestoreEq15,
   computeDelayMsFromBpm,
@@ -165,6 +166,7 @@ import {
   parseInOutPatchState,
   parseOscParamUpdate,
   sanitizeDisplayPrefs,
+  sanitizeLegacyAudioAutosave,
   scoreAudioInputDevice,
   serializeInOutPatchState,
   syncChannelFxSendPatch,
@@ -178,6 +180,7 @@ import {
 import { buildStereoLinkMirrorPatch } from './utils/consoleLink';
 
 const AUTOSAVE_KEY = 'htnprox_autosave_v1';
+const AUDIO_CLARITY_MIGRATION_KEY = 'htnprox_raw_mic_fix_v3';
 const ECO_KEY = 'htnprox_eco_cpu_v1';
 const LICENSE_KEY = 'htnprox_offline_license_v1';
 const MIDI_BINDINGS_KEY = 'htnprox_midi_bindings_v1';
@@ -236,8 +239,38 @@ function loadInitialLicense(): LicenseState {
 function loadAutosave(): Partial<FullShowPayload> | null {
   try {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as Partial<FullShowPayload>;
+    const parsed = raw ? (JSON.parse(raw) as Partial<FullShowPayload>) : null;
+    if (!localStorage.getItem(AUDIO_CLARITY_MIGRATION_KEY)) {
+      localStorage.setItem(AUDIO_CLARITY_MIGRATION_KEY, '1');
+      // One-time cleanup: remove stale Dugan automix & aggressive speaker limiter ceiling
+      try {
+        const duganRaw = localStorage.getItem('htnprox_dugan_automix_v1');
+        if (duganRaw) {
+          const d = JSON.parse(duganRaw);
+          localStorage.setItem('htnprox_dugan_automix_v1', JSON.stringify({ ...d, enabled: false }));
+        }
+      } catch {
+        // ignore
+      }
+      try {
+        localStorage.setItem(
+          'htnprox_speaker_lim_v1',
+          JSON.stringify({ enabled: true, ceilingDb: -0.5 }),
+        );
+      } catch {
+        // ignore
+      }
+      const cleaned = sanitizeLegacyAudioAutosave(parsed);
+      if (cleaned) {
+        try {
+          localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(cleaned));
+        } catch {
+          // ignore quota error
+        }
+      }
+      return cleaned;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -559,7 +592,7 @@ export default function App() {
       : null,
   );
   const [winSplitMode, setWinSplitMode] = useState<WinSoundcardMode>(
-    savedShow?.usbAudioPrefs?.splitMode || 'STEREO_SPLIT',
+    savedShow?.usbAudioPrefs?.splitMode || 'MONO',
   );
   const [autoHotplug, setAutoHotplug] = useState<boolean>(
     savedShow?.usbAudioPrefs?.autoHotplug ?? true,
@@ -2418,7 +2451,13 @@ export default function App() {
             echoCancellation: false,
             noiseSuppression: false,
             autoGainControl: false,
-          },
+            voiceIsolation: false,
+            googEchoCancellation: false,
+            googAutoGainControl: false,
+            googNoiseSuppression: false,
+            googHighpassFilter: false,
+            googTypingNoiseDetection: false,
+          } as MediaTrackConstraints,
         }),
         7000,
         'getUserMedia-permission',
@@ -2497,8 +2536,9 @@ export default function App() {
             deviceId: deviceId ? { exact: deviceId } : undefined,
             channelCount: { ideal: idealCh },
             sampleRate: { ideal: targetSr },
-            sampleSize: { ideal: isLegacyUsb ? 16 : 24 },
-            latency: { ideal: idealLatency },
+            ...(idealLatency >= 0.003 && (effectiveBuffer > 0 || effectiveCustomMs)
+              ? { latency: { ideal: idealLatency } }
+              : {}),
             echoCancellation: false,
             noiseSuppression: false,
             autoGainControl: false,
@@ -2517,7 +2557,7 @@ export default function App() {
             );
           } catch {
             try {
-              // Stage 2: relax sampleRate/channelCount/sampleSize for legacy USB 1.1 or strict macOS CoreAudio drivers
+              // Stage 2: relax sampleRate/channelCount/latency while keeping raw uncompressed mic path
               stream = await withMediaTimeout(
                 navigator.mediaDevices.getUserMedia({
                   audio: {
@@ -2525,20 +2565,36 @@ export default function App() {
                     echoCancellation: false,
                     noiseSuppression: false,
                     autoGainControl: false,
+                    voiceIsolation: false,
                   } as MediaTrackConstraints,
                 }),
                 6000,
                 'getUserMedia-relaxed',
               );
             } catch {
-              // Stage 3: bare minimum constraint
-              stream = await withMediaTimeout(
-                navigator.mediaDevices.getUserMedia({
-                  audio: deviceId ? { deviceId: { ideal: deviceId } } : true,
-                }),
-                5500,
-                'getUserMedia-basic',
-              );
+              try {
+                // Stage 2.5: drop deviceId constraint but still explicitly block browser voice-processing (prevents muffled/underwater sound)
+                stream = await withMediaTimeout(
+                  navigator.mediaDevices.getUserMedia({
+                    audio: {
+                      echoCancellation: false,
+                      noiseSuppression: false,
+                      autoGainControl: false,
+                    } as MediaTrackConstraints,
+                  }),
+                  5500,
+                  'getUserMedia-raw-default',
+                );
+              } catch {
+                // Stage 3: bare minimum constraint
+                stream = await withMediaTimeout(
+                  navigator.mediaDevices.getUserMedia({
+                    audio: deviceId ? { deviceId: { ideal: deviceId } } : true,
+                  }),
+                  5500,
+                  'getUserMedia-basic',
+                );
+              }
             }
           }
           openedStream = stream;
@@ -2889,7 +2945,12 @@ export default function App() {
         if (navigator.mediaDevices?.getUserMedia && !cancelled && !audioConnectLockRef.current) {
           const probe = await withMediaTimeout(
             navigator.mediaDevices.getUserMedia({
-              audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+              audio: {
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false,
+                voiceIsolation: false,
+              } as MediaTrackConstraints,
             }),
             4500,
             'bootstrap-probe',
@@ -2998,6 +3059,10 @@ export default function App() {
       try {
         ensureAudio();
         const res = await audioEngine.startOutputSink(deviceId, bus);
+        if (res.ok && res.sinkSupported && bus === 'MAIN_LR' && deviceId !== 'default') {
+          setMuteDefaultOut(true);
+          audioEngine.setMuteDefaultDestination(true);
+        }
         setMultiOutputRoutes((prev) =>
           upsertMultiOutputRoute(prev, deviceId, {
             label,
@@ -3010,7 +3075,7 @@ export default function App() {
         setAudioTelemetry(audioEngine.getAudioTelemetry());
         pushPacketLog('TX', 'MULTI-OUT', `Routed ${bus} -> ${label}${res.error ? ` (${res.error})` : ''}`);
         if (!res.sinkSupported && deviceId !== 'default') {
-          showToast(res.error || `Trình duyệt chưa cho phép setSinkId tới "${label}" — phát qua loa mặc định`);
+          showToast(res.error || `Trình duyệt chưa cho phép setSinkId tới "${label}" — giữ phát qua loa mặc định (tránh dội tiếng)`);
         } else if (res.ok) {
           showToast(`Đã xuất ${bus} ra ${label}`);
         } else {
@@ -3081,7 +3146,17 @@ export default function App() {
         try {
           probeStream = await withMediaTimeout(
             navigator.mediaDevices.getUserMedia({
-              audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+              audio: {
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false,
+                voiceIsolation: false,
+                googEchoCancellation: false,
+                googAutoGainControl: false,
+                googNoiseSuppression: false,
+                googHighpassFilter: false,
+                googTypingNoiseDetection: false,
+              } as MediaTrackConstraints,
             }),
             6500,
             'autoconnect-probe',
@@ -3225,6 +3300,8 @@ export default function App() {
     }
     setMultiInputRoutes((prev) => prev.map((r) => ({ ...r, enabled: false })));
     setMultiOutputRoutes((prev) => prev.map((r) => ({ ...r, enabled: false })));
+    setMuteDefaultOut(false);
+    audioEngine.setMuteDefaultDestination(false);
     setUsbAudioActive(false);
     setUsbActiveLabel('');
     setAudioTelemetry(audioEngine.getAudioTelemetry());
@@ -3268,6 +3345,15 @@ export default function App() {
     updateChannelWithLink(selectedChId, () => ({ fader: 82 }));
     showToast(`Đã đưa fader ${selectedChannel.code} về 0.0 dB (Unity)`);
   }, [selectedChId, selectedChannel.code, showToast, updateChannelWithLink]);
+
+  const handleSetRawMicSelected = useCallback(() => {
+    ensureAudio();
+    updateChannelWithLink(selectedChId, (c) => buildRawMicCleanPatch(c));
+    setRoomEqActive(false);
+    setAutoDucking(false);
+    audioEngine.setDuganConfig({ enabled: false });
+    showToast(`Đã bật Micro Mộc sạch 100% cho ${selectedChannel.code} (bỏ qua EQ/Comp/Gate/FX)`);
+  }, [ensureAudio, selectedChId, selectedChannel.code, showToast, updateChannelWithLink]);
 
   const handleToggleAutoDucking = useCallback(() => {
     setAutoDucking((prev) => {
@@ -4122,6 +4208,7 @@ export default function App() {
           onOpenViewEq={() => setActiveLcdPage('HOME')}
           onOpenEqRta={() => setActiveLcdPage('METERS')}
           onSetUnitySelected={handleResetSelectedUnity}
+          onSetRawMicSelected={handleSetRawMicSelected}
           onToggleSoloSelected={() =>
             updateChannelWithLink(selectedChId, (c) => ({ solo: !c.solo }))
           }

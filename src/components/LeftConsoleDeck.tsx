@@ -1,6 +1,7 @@
 import React from 'react';
 import { APP_LOGO_URL } from '../data/consolePresets';
 import { EqBandKey, GlobalParams, MixerChannel } from '../types/mixer';
+import { isChannelRawMicClean } from '../utils/dspMath';
 import { X32GainLedKnob } from './X32GainLedKnob';
 
 interface LeftConsoleDeckProps {
@@ -35,6 +36,7 @@ interface LeftConsoleDeckProps {
   onOpenViewEq: () => void;
   onOpenEqRta?: () => void;
   onSetUnitySelected?: () => void;
+  onSetRawMicSelected?: () => void;
   onToggleSoloSelected: () => void;
   onToggleMonoSum: () => void;
   onToggleMainStereo: () => void;
@@ -70,6 +72,7 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
   onOpenViewEq,
   onOpenEqRta,
   onSetUnitySelected,
+  onSetRawMicSelected,
   onToggleSoloSelected,
   onToggleMonoSum,
   onToggleMainStereo,
@@ -168,6 +171,18 @@ export const LeftConsoleDeck: React.FC<LeftConsoleDeckProps> = ({
                 <span className="text-[8px] font-mono-tech font-bold text-amber-300 truncate max-w-[68px]">
                   {ch.code} {ch.name}
                 </span>
+                {onSetRawMicSelected && ch.kind === 'input' && (
+                  <button
+                    type="button"
+                    onClick={onSetRawMicSelected}
+                    title={`Micro Mộc sạch 100% cho ${ch.code} — bỏ qua EQ/Comp/Gate/De-Esser/FX`}
+                    className={`sap4d-btn px-1 py-0.5 rounded text-[6.5px] font-mono-tech font-extrabold shrink-0 ${
+                      isChannelRawMicClean(ch) ? 'active-green' : 'text-emerald-200'
+                    }`}
+                  >
+                    MỘC
+                  </button>
+                )}
                 {onSetUnitySelected && (
                   <button
                     type="button"

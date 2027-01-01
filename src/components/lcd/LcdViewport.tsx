@@ -265,12 +265,14 @@ interface LcdViewportProps {
   onApplyVocalEqPreset?: (chId: number, preset: 'clean' | 'warm' | 'bright' | 'antimud') => void;
   winAudioProfile: WinAudioProfile;
   audioBufferSamples?: AudioBufferSize;
+  customLatencyMs?: number | null;
   winSplitMode: WinSoundcardMode;
   autoHotplug: boolean;
   audioBusy?: boolean;
   audioTelemetry: AudioTelemetrySnapshot;
   onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
   onChangeAudioBufferSamples?: (bufferSamples: AudioBufferSize) => void;
+  onChangeCustomLatencyMs?: (ms: number | null) => void;
   onApplyAudioLatencyNow?: () => void;
   onQuickLowLatency?: () => void;
   onRefreshAudioTelemetry?: () => void;
@@ -990,7 +992,9 @@ export const LcdViewport: React.FC<LcdViewportProps> = (props) => {
             onDownloadOscBridge={props.onDownloadOscBridge}
             onChangeWinAudioProfile={props.onChangeWinAudioProfile}
             audioBufferSamples={props.audioBufferSamples}
+            customLatencyMs={props.customLatencyMs}
             onChangeAudioBufferSamples={props.onChangeAudioBufferSamples}
+            onChangeCustomLatencyMs={props.onChangeCustomLatencyMs}
             onApplyAudioLatencyNow={props.onApplyAudioLatencyNow}
             onQuickLowLatency={props.onQuickLowLatency}
             onRefreshAudioTelemetry={props.onRefreshAudioTelemetry}

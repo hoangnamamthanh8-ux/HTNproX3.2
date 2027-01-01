@@ -1301,7 +1301,7 @@ test('detectSoundcardSpec identifies major USB soundcards and digital mixers acc
   assert.equal(detectSoundcardSpec('Unknown USB Audio Device').brand, 'GENERIC');
 });
 
-import { createInitialDriveRackState } from '../data/consolePresets';
+import { createInitialDriveRackState, createInitialGeqState } from '../data/consolePresets';
 
 test('default signal flow prevents comb-filtering, muffled static notches, and over-compressed FX/vocals', () => {
   const drive = createInitialDriveRackState();
@@ -1309,9 +1309,15 @@ test('default signal flow prevents comb-filtering, muffled static notches, and o
   assert.equal(drive.mid.delayMs, 0);
   assert.equal(drive.high.delayMs, 0);
 
+  const geq = createInitialGeqState();
+  assert.equal(geq.subAlign.delayMs, 0);
+
   const channels = createInitialChannels();
   const lead = channels.find((c) => c.id === 8)!;
   assert.equal(lead.heater.stages.cleaner, false);
+  assert.equal(lead.heater.stages.sat, false);
+  assert.equal(lead.xtecInsert, false);
+  assert.ok(lead.compThr >= -12);
   assert.ok(lead.gateThr <= -60);
 
   const fxReturns = channels.filter((c) => c.kind === 'fx');
@@ -1338,11 +1344,26 @@ test('resolveAudioLatencyConfig, getLatencyHealth, and getRecommendedLowLatencyP
   assert.equal(ultra.idealInputLatencySec, 0);
   assert.ok(ultra.targetMs <= 3);
 
+  const explicit32 = resolveAudioLatencyConfig('ULTRA_LOW_LATENCY', 32);
+  assert.equal(explicit32.effectiveBufferSamples, 32);
+  assert.equal(explicit32.targetMs, 0.7);
+
   const explicit128 = resolveAudioLatencyConfig('WASAPI_48K', 128);
   assert.equal(explicit128.sampleRate, 48000);
   assert.equal(explicit128.effectiveBufferSamples, 128);
   assert.equal(explicit128.targetMs, 2.7);
   assert.equal(explicit128.latencyHint, Number((128 / 48000).toFixed(5)));
+
+  const custom15 = resolveAudioLatencyConfig('WASAPI_48K', 0, 1.5);
+  assert.equal(custom15.targetMs, 1.5);
+  assert.equal(custom15.effectiveBufferSamples, 72);
+  assert.equal(custom15.latencyHint, 0.0015);
+
+  const customClampLow = resolveAudioLatencyConfig('WASAPI_48K', 0, 0.1);
+  assert.equal(customClampLow.targetMs, 0.5);
+
+  const customClampHigh = resolveAudioLatencyConfig('WASAPI_48K', 0, 99);
+  assert.equal(customClampHigh.targetMs, 40.0);
 
   const usb11Auto = resolveAudioLatencyConfig('WASAPI_44K', 0);
   assert.equal(usb11Auto.sampleRate, 44100);

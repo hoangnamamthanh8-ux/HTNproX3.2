@@ -105,12 +105,12 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
       this.dcOutPrevR = dcR;
       r = dcR;
 
-      // True-Peak Soft-Knee Lookahead Limiter with program-dependent release
+      // True-Peak Soft-Knee Limiter with smoother transparent recovery
       if (limiterOn) {
         const peak = Math.max(Math.abs(l), Math.abs(r));
         const targetGain = peak > ceilingLin ? ceilingLin / (peak + 1e-9) : 1.0;
-        const releaseCoef = this.limGain < 0.8 ? 0.0014 : 0.0032;
-        const coef = targetGain < this.limGain ? 0.35 : releaseCoef;
+        const releaseCoef = this.limGain < 0.8 ? 0.0024 : 0.0048;
+        const coef = targetGain < this.limGain ? 0.42 : releaseCoef;
         this.limGain += (targetGain - this.limGain) * coef;
         if (this.limGain < this.minLimGain) this.minLimGain = this.limGain;
         l *= this.limGain;

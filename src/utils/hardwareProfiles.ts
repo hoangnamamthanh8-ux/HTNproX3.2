@@ -184,6 +184,7 @@ export interface AudioLatencyConfig {
 
 export const AUDIO_BUFFER_OPTIONS: { value: AudioBufferSize; label: string; shortLabel: string }[] = [
   { value: 0, label: 'Auto (theo Profile)', shortLabel: 'Auto' },
+  { value: 32, label: '32 smp (0.7ms · Siêu tốc)', shortLabel: '32 smp' },
   { value: 64, label: '64 smp (1.3ms)', shortLabel: '64 smp' },
   { value: 128, label: '128 smp (2.7ms)', shortLabel: '128 smp' },
   { value: 256, label: '256 smp (5.3ms)', shortLabel: '256 smp' },
@@ -194,9 +195,26 @@ export const AUDIO_BUFFER_OPTIONS: { value: AudioBufferSize; label: string; shor
 export function resolveAudioLatencyConfig(
   profile: WinAudioProfile,
   bufferSamples: AudioBufferSize = 0,
+  customLatencyMs: number | null = null,
 ): AudioLatencyConfig {
   const sampleRate: 44100 | 48000 = profile === 'WASAPI_44K' ? 44100 : 48000;
+
+  if (typeof customLatencyMs === 'number' && Number.isFinite(customLatencyMs) && customLatencyMs > 0) {
+    const clampedMs = Number(Math.max(0.5, Math.min(40.0, customLatencyMs)).toFixed(1));
+    const sec = clampedMs / 1000;
+    const estFrames = Math.max(24, Math.round(sec * sampleRate));
+    return {
+      sampleRate,
+      latencyHint: Number(sec.toFixed(5)),
+      targetMs: clampedMs,
+      idealInputLatencySec: Number(Math.max(0.0005, sec).toFixed(5)),
+      effectiveBufferSamples: estFrames,
+      label: `Tuỳ chỉnh ${sampleRate / 1000}kHz · ${clampedMs}ms (~${estFrames} smp)`,
+    };
+  }
+
   const clampedBuf: AudioBufferSize =
+    bufferSamples === 32 ||
     bufferSamples === 64 ||
     bufferSamples === 128 ||
     bufferSamples === 256 ||
@@ -212,7 +230,7 @@ export function resolveAudioLatencyConfig(
       sampleRate,
       latencyHint: Number(sec.toFixed(5)),
       targetMs: ms,
-      idealInputLatencySec: Number(Math.max(0.001, sec).toFixed(5)),
+      idealInputLatencySec: Number(Math.max(0.0005, sec).toFixed(5)),
       effectiveBufferSamples: clampedBuf,
       label: `${sampleRate / 1000}kHz · ${clampedBuf} smp (~${ms}ms)`,
     };

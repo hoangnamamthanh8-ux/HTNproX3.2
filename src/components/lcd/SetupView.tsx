@@ -47,6 +47,7 @@ interface SetupViewProps {
   usbAudioActive: boolean;
   winAudioProfile: WinAudioProfile;
   audioBufferSamples?: AudioBufferSize;
+  customLatencyMs?: number | null;
   winSplitMode: WinSoundcardMode;
   autoHotplug: boolean;
   muteDefaultOut: boolean;
@@ -69,6 +70,7 @@ interface SetupViewProps {
   onDownloadOscBridge: () => void;
   onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
   onChangeAudioBufferSamples?: (bufferSamples: AudioBufferSize) => void;
+  onChangeCustomLatencyMs?: (ms: number | null) => void;
   onApplyAudioLatencyNow?: () => void;
   onQuickLowLatency?: () => void;
   onRefreshAudioTelemetry?: () => void;
@@ -135,6 +137,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   usbAudioActive,
   winAudioProfile,
   audioBufferSamples = 0,
+  customLatencyMs = null,
   winSplitMode,
   autoHotplug,
   muteDefaultOut,
@@ -157,6 +160,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onDownloadOscBridge,
   onChangeWinAudioProfile,
   onChangeAudioBufferSamples,
+  onChangeCustomLatencyMs,
   onApplyAudioLatencyNow,
   onQuickLowLatency,
   onRefreshAudioTelemetry,
@@ -923,6 +927,66 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {/* Custom user-adjustable latency slider */}
+                {onChangeCustomLatencyMs && (() => {
+                  const sliderVal =
+                    customLatencyMs !== null
+                      ? customLatencyMs
+                      : Math.max(0.5, Math.min(40, audioTelemetry.targetLatencyMs ?? 2.7));
+                  const sr = audioTelemetry.sampleRate || 48000;
+                  const estSmp = Math.max(24, Math.round((sliderVal / 1000) * sr));
+                  const quickPresets: { ms: number | null; label: string }[] = [
+                    { ms: 0.7, label: '0.7ms' },
+                    { ms: 1.3, label: '1.3ms' },
+                    { ms: 2.7, label: '2.7ms' },
+                    { ms: 5.3, label: '5.3ms' },
+                    { ms: 10.0, label: '10ms' },
+                    { ms: null, label: 'Auto' },
+                  ];
+                  return (
+                    <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800/70 text-[6.9px] font-mono-tech">
+                      <span className="text-slate-300 font-bold whitespace-nowrap">
+                        Tuỳ chỉnh độ trễ:
+                      </span>
+                      <input
+                        type="range"
+                        aria-label="Độ trễ tuỳ chỉnh (ms)"
+                        disabled={audioBusy}
+                        min={0.5}
+                        max={40}
+                        step={0.1}
+                        value={sliderVal}
+                        onChange={(e) => onChangeCustomLatencyMs(Number(e.target.value))}
+                        className="flex-1 min-w-[110px] max-w-[240px] accent-emerald-400 cursor-pointer"
+                      />
+                      <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-emerald-500/40 text-emerald-300 font-extrabold tabular-nums whitespace-nowrap">
+                        {customLatencyMs !== null ? `${sliderVal.toFixed(1)}ms (~${estSmp} smp)` : `Auto (${sliderVal.toFixed(1)}ms)`}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {quickPresets.map((p) => {
+                          const isAct =
+                            p.ms === null
+                              ? customLatencyMs === null
+                              : customLatencyMs !== null && Math.abs(customLatencyMs - p.ms) < 0.06;
+                          return (
+                            <button
+                              key={p.label}
+                              type="button"
+                              disabled={audioBusy}
+                              onClick={() => onChangeCustomLatencyMs(p.ms)}
+                              className={`io4d-chip text-[6.3px] !py-[1px] !px-1.5 tabular-nums ${
+                                isAct ? '!border-emerald-400/70 !text-emerald-200 !bg-emerald-950/60' : ''
+                              }`}
+                            >
+                              {p.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Real measured latency telemetry strip */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/70 text-[6.9px] font-mono-tech tabular-nums">

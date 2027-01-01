@@ -296,7 +296,7 @@ export type WinAudioProfile =
   | 'LOW_LATENCY'
   | 'WASAPI_48K'
   | 'WASAPI_44K';
-export type AudioBufferSize = 0 | 64 | 128 | 256 | 512 | 1024;
+export type AudioBufferSize = 0 | 32 | 64 | 128 | 256 | 512 | 1024;
 
 export interface AudioTelemetrySnapshot {
   sampleRate: number;
@@ -307,6 +307,7 @@ export interface AudioTelemetrySnapshot {
   bufferFrames?: number;
   targetLatencyMs?: number;
   targetBufferSamples?: AudioBufferSize;
+  customLatencyMs?: number | null;
   pendingRestart?: boolean;
   latencyMeasured?: boolean;
   state?: string;
@@ -657,6 +658,7 @@ export interface FullShowPayload {
     autoHotplug: boolean;
     winProfile?: WinAudioProfile;
     bufferSamples?: AudioBufferSize;
+    customLatencyMs?: number | null;
     splitMode?: WinSoundcardMode;
     muteDefaultMasterOnExternalOut?: boolean;
     lanIp?: string;

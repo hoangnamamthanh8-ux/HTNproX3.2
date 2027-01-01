@@ -28,12 +28,14 @@ interface ConsoleModalsProps {
   selectedChannel: MixerChannel;
   winAudioProfile: WinAudioProfile;
   audioBufferSamples?: AudioBufferSize;
+  customLatencyMs?: number | null;
   winSplitMode: WinSoundcardMode;
   autoHotplug: boolean;
   audioBusy?: boolean;
   audioTelemetry: AudioTelemetrySnapshot;
   onChangeWinAudioProfile: (profile: WinAudioProfile) => void;
   onChangeAudioBufferSamples?: (bufferSamples: AudioBufferSize) => void;
+  onChangeCustomLatencyMs?: (ms: number | null) => void;
   onApplyAudioLatencyNow?: () => void;
   onQuickLowLatency?: () => void;
   onChangeWinSplitMode: (mode: WinSoundcardMode) => void;
@@ -64,12 +66,14 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
   selectedChannel,
   winAudioProfile,
   audioBufferSamples = 0,
+  customLatencyMs = null,
   winSplitMode,
   autoHotplug,
   audioBusy = false,
   audioTelemetry,
   onChangeWinAudioProfile,
   onChangeAudioBufferSamples,
+  onChangeCustomLatencyMs,
   onApplyAudioLatencyNow,
   onQuickLowLatency,
   onChangeWinSplitMode,
@@ -321,6 +325,40 @@ export const ConsoleModals: React.FC<ConsoleModalsProps> = ({
                   </select>
                 </label>
               </div>
+              {onChangeCustomLatencyMs && (() => {
+                const sliderVal =
+                  customLatencyMs !== null
+                    ? customLatencyMs
+                    : Math.max(0.5, Math.min(40, audioTelemetry.targetLatencyMs ?? 2.7));
+                const estSmp = Math.max(24, Math.round((sliderVal / 1000) * (audioTelemetry.sampleRate || 48000)));
+                return (
+                  <div className="flex flex-wrap items-center gap-2 bg-[#080c14] border border-slate-800 rounded px-2.5 py-2 text-[11px] font-mono-tech">
+                    <span className="text-slate-300 whitespace-nowrap">Tuỳ chỉnh độ trễ:</span>
+                    <input
+                      type="range"
+                      aria-label="Modal Custom Latency Slider"
+                      disabled={audioBusy}
+                      min={0.5}
+                      max={40}
+                      step={0.1}
+                      value={sliderVal}
+                      onChange={(e) => onChangeCustomLatencyMs(Number(e.target.value))}
+                      className="flex-1 min-w-[120px] accent-emerald-400 cursor-pointer"
+                    />
+                    <span className="text-emerald-300 font-bold tabular-nums whitespace-nowrap">
+                      {customLatencyMs !== null ? `${sliderVal.toFixed(1)}ms (~${estSmp} smp)` : `Auto (${sliderVal.toFixed(1)}ms)`}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={audioBusy}
+                      onClick={() => onChangeCustomLatencyMs(null)}
+                      className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 text-[10px] text-slate-200 hover:bg-slate-700"
+                    >
+                      Auto
+                    </button>
+                  </div>
+                );
+              })()}
               <div className="flex flex-wrap items-center justify-between gap-2 bg-[#080c14] border border-slate-800 rounded px-2.5 py-1.5 text-[11px] font-mono-tech">
                 <span className="text-slate-300">
                   In/Core <b className="text-sky-300">{audioTelemetry.ctxBaseLatencyMs ?? audioTelemetry.baseLatencyMs}ms</b> + Out{' '}

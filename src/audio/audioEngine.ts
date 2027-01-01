@@ -316,15 +316,18 @@ export class MixerAudioEngine {
   preferredLatencyHint: AudioContextLatencyCategory | number = 0.01;
   preferredProfile: WinAudioProfile = 'WASAPI_48K';
   preferredBufferSamples: AudioBufferSize = 0;
+  preferredCustomLatencyMs: number | null = null;
   targetLatencyMs = 10.0;
   appliedSampleRate: number | null = null;
   appliedLatencyHint: AudioContextLatencyCategory | number | null = null;
   appliedBufferSamples: AudioBufferSize = 0;
+  appliedCustomLatencyMs: number | null = null;
   defaultOutGain: GainNode | null = null;
   defaultDestinationMuted = false;
   driveOutSum: GainNode | null = null;
   driveSubFilter: BiquadFilterNode | null = null;
   driveMidFilter: BiquadFilterNode | null = null;
+  private driveUpperSum: GainNode | null = null;
   driveWayGains: Record<DriveWayId, GainNode | null> = { sub: null, mid: null, high: null };
   driveWayDelays: Record<DriveWayId, DelayNode | null> = { sub: null, mid: null, high: null };
   driveAnalysers: Record<DriveWayId, AnalyserNode | null> = { sub: null, mid: null, high: null };
@@ -418,6 +421,7 @@ export class MixerAudioEngine {
     this.appliedSampleRate = ctx.sampleRate;
     this.appliedLatencyHint = this.preferredLatencyHint;
     this.appliedBufferSamples = this.preferredBufferSamples;
+    this.appliedCustomLatencyMs = this.preferredCustomLatencyMs;
     this.masterBusGain = ctx.createGain();
     this.masterBusGain.gain.value = 0.85;
 
@@ -447,7 +451,7 @@ export class MixerAudioEngine {
     this.masterGeqFilters = [];
 
     this.masterSubDelay = ctx.createDelay(0.05);
-    this.masterSubDelay.delayTime.value = 0.0012;
+    this.masterSubDelay.delayTime.value = 0;
 
     this.masterSubOctShelf = ctx.createBiquadFilter();
     this.masterSubOctShelf.type = 'lowshelf';
@@ -466,10 +470,10 @@ export class MixerAudioEngine {
     this.masterExciterShelf.gain.value = 0;
 
     this.masterCompressor = ctx.createDynamicsCompressor();
-    this.masterCompressor.threshold.value = -12;
-    this.masterCompressor.ratio.value = 2.5;
-    this.masterCompressor.attack.value = 0.012;
-    this.masterCompressor.release.value = 0.16;
+    this.masterCompressor.threshold.value = 0;
+    this.masterCompressor.ratio.value = 1;
+    this.masterCompressor.attack.value = 0.025;
+    this.masterCompressor.release.value = 0.18;
 
     this.masterAnalyser = ctx.createAnalyser();
     this.masterAnalyser.fftSize = 2048;
@@ -613,6 +617,7 @@ export class MixerAudioEngine {
 
     const upperSum = ctx.createGain();
     upperSum.gain.value = 1;
+    this.driveUpperSum = upperSum;
 
     const midFilter = ctx.createBiquadFilter();
     midFilter.type = 'lowpass';
@@ -631,8 +636,7 @@ export class MixerAudioEngine {
     driveOutSum.gain.value = 1;
     this.driveOutSum = driveOutSum;
 
-    this.masterAnalyser.connect(subFilter);
-    this.masterAnalyser.connect(upperSum);
+    // Pre-wire internal crossover graph; only tap masterAnalyser into it when Drive is non-unity or discrete
     subFilter.connect(subInvert);
     subInvert.connect(upperSum);
 
@@ -664,8 +668,9 @@ export class MixerAudioEngine {
       this.driveAnalysers[wayId] = an;
     });
 
-    this.driveRoutingSignature = 'stereo';
-    driveOutSum.connect(this.defaultOutGain);
+    // Direct clean bypass on Main L/R by default (zero crossover phase smear / comb-filtering)
+    this.driveRoutingSignature = 'bypass';
+    this.masterAnalyser.connect(this.defaultOutGain);
     this.defaultOutGain.connect(ctx.destination);
     if (this.lastDriveRackState) {
       this.updateDriveRack(this.lastDriveRackState);
@@ -1847,7 +1852,7 @@ export class MixerAudioEngine {
     }
 
     const xSide = ch.id === 5 ? opts.xtec.B : opts.xtec.A;
-    const xtecMixGain = opts.xtec.transformer ? 1.5 : 1.15;
+    const xtecMixGain = opts.xtec.transformer ? 1.1 : 0.9;
     if (ch.xtecInsert && opts.xtec.active && opts.licenseActivated) {
       const loHz = LO_FREQS[Math.round(xSide.loFreqIdx)] || 30;
       const hiHz = HI_FREQS[Math.round(xSide.hiFreqIdx)] || 8000;
@@ -2317,13 +2322,45 @@ export class MixerAudioEngine {
     });
 
     const useDiscrete = maxNeededCh > 2 && maxOut >= 4;
+    const isUnityBypass =
+      !useDiscrete &&
+      DRIVE_WAY_IDS.every((id) => {
+        const w = driveState[id];
+        if (!w) return true;
+        return !w.mute && !w.solo && !w.polarity && Math.abs((w.faderPct ?? 82) - 82) < 0.25;
+      });
     const targetChCount = useDiscrete ? Math.min(maxOut, maxNeededCh) : 2;
-    const sig = useDiscrete
-      ? `discrete:${targetChCount}:${activePairMap.sub},${activePairMap.mid},${activePairMap.high}`
-      : 'stereo';
+    const sig = isUnityBypass
+      ? 'bypass'
+      : useDiscrete
+        ? `discrete:${targetChCount}:${activePairMap.sub},${activePairMap.mid},${activePairMap.high}`
+        : 'stereo';
 
     if (this.driveRoutingSignature === sig) return;
     this.driveRoutingSignature = sig;
+
+    // Cleanly detach only crossover/output taps from masterAnalyser (never disturb masterSplitter meters)
+    if (this.masterAnalyser) {
+      try {
+        this.masterAnalyser.disconnect(this.defaultOutGain);
+      } catch {
+        // ignore
+      }
+      if (this.driveSubFilter) {
+        try {
+          this.masterAnalyser.disconnect(this.driveSubFilter);
+        } catch {
+          // ignore
+        }
+      }
+      if (this.driveUpperSum) {
+        try {
+          this.masterAnalyser.disconnect(this.driveUpperSum);
+        } catch {
+          // ignore
+        }
+      }
+    }
 
     // Cleanly disconnect existing routing nodes before rewiring
     try {
@@ -2348,6 +2385,29 @@ export class MixerAudioEngine {
     }
     this.driveSumSplitter = null;
     this.driveOutMerger = null;
+
+    if (isUnityBypass) {
+      try {
+        ctx.destination.channelCountMode = 'max';
+        ctx.destination.channelInterpretation = 'speakers';
+        ctx.destination.channelCount = Math.min(2, maxOut);
+      } catch {
+        // ignore on restricted browsers
+      }
+      if (this.masterAnalyser) {
+        this.masterAnalyser.connect(this.defaultOutGain);
+      } else {
+        this.driveOutSum.connect(this.defaultOutGain);
+      }
+      this.defaultOutGain.connect(ctx.destination);
+      return;
+    }
+
+    // Engage 3-way crossover tap from masterAnalyser
+    if (this.masterAnalyser && this.driveSubFilter && this.driveUpperSum) {
+      this.masterAnalyser.connect(this.driveSubFilter);
+      this.masterAnalyser.connect(this.driveUpperSum);
+    }
 
     DRIVE_WAY_IDS.forEach((id) => {
       const g = this.driveWayGains[id];
@@ -3121,8 +3181,8 @@ export class MixerAudioEngine {
     let subShelfHz = 85;
     let midPeakDb = 0;
     let midPeakHz = 700;
-    let masterCompThr = -12;
-    let masterCompRatio = 2.5;
+    let masterCompThr = 0;
+    let masterCompRatio = 1;
 
     if (licenseActivated) {
       const masterInserts = resolveInsertSlotsForTarget(fxRack, MASTER_CH_ID, X32_PLUGIN_CATALOG);
@@ -3186,17 +3246,30 @@ export class MixerAudioEngine {
     this.masterExciterShelf?.gain.setTargetAtTime(Math.max(-8, Math.min(9, hiShelfDb)), now, 0.025);
   }
 
-  setWinAudioProfile(profile: WinAudioProfile, bufferSamples: AudioBufferSize = this.preferredBufferSamples) {
-    const cfg = resolveAudioLatencyConfig(profile, bufferSamples);
+  setWinAudioProfile(
+    profile: WinAudioProfile,
+    bufferSamples: AudioBufferSize = this.preferredBufferSamples,
+    customLatencyMs: number | null = this.preferredCustomLatencyMs,
+  ) {
+    const normalizedCustom =
+      typeof customLatencyMs === 'number' && Number.isFinite(customLatencyMs) && customLatencyMs > 0
+        ? Number(Math.max(0.5, Math.min(40.0, customLatencyMs)).toFixed(1))
+        : null;
+    const cfg = resolveAudioLatencyConfig(profile, bufferSamples, normalizedCustom);
     this.preferredProfile = profile;
     this.preferredBufferSamples = bufferSamples;
+    this.preferredCustomLatencyMs = normalizedCustom;
     this.preferredSampleRate = cfg.sampleRate;
     this.preferredLatencyHint = cfg.latencyHint;
     this.targetLatencyMs = cfg.targetMs;
   }
 
   setBufferSamples(bufferSamples: AudioBufferSize) {
-    this.setWinAudioProfile(this.preferredProfile, bufferSamples);
+    this.setWinAudioProfile(this.preferredProfile, bufferSamples, null);
+  }
+
+  setCustomLatencyMs(customLatencyMs: number | null) {
+    this.setWinAudioProfile(this.preferredProfile, this.preferredBufferSamples, customLatencyMs);
   }
 
   getPendingRestart(): boolean {
@@ -3206,7 +3279,8 @@ export class MixerAudioEngine {
     const hintMismatch =
       this.appliedLatencyHint !== null &&
       String(this.appliedLatencyHint) !== String(this.preferredLatencyHint);
-    return srMismatch || hintMismatch;
+    const customMismatch = this.appliedCustomLatencyMs !== this.preferredCustomLatencyMs;
+    return srMismatch || hintMismatch || customMismatch;
   }
 
   async resumeAudio(): Promise<AudioContextState | 'uninitialized'> {
@@ -3257,17 +3331,20 @@ export class MixerAudioEngine {
     this.driveOutSum = null;
     this.driveOutMerger = null;
     this.driveSumSplitter = null;
+    this.driveUpperSum = null;
     this.driveWaySplitters = { sub: null, mid: null, high: null };
     this.driveRoutingSignature = '';
     this.driveWayGains = { sub: null, mid: null, high: null };
     this.driveAnalysers = { sub: null, mid: null, high: null };
+    this.appliedCustomLatencyMs = null;
   }
 
   async resetContextForProfileIfIdle(
     profile: WinAudioProfile,
     bufferSamples: AudioBufferSize = this.preferredBufferSamples,
+    customLatencyMs: number | null = this.preferredCustomLatencyMs,
   ): Promise<{ recreated: boolean; sampleRate: number; pendingRestart: boolean }> {
-    this.setWinAudioProfile(profile, bufferSamples);
+    this.setWinAudioProfile(profile, bufferSamples, customLatencyMs);
     if (!this.ctx) {
       return { recreated: false, sampleRate: this.preferredSampleRate, pendingRestart: false };
     }
@@ -3285,6 +3362,7 @@ export class MixerAudioEngine {
   async forceRecreateContextForLatency(
     profile: WinAudioProfile,
     bufferSamples: AudioBufferSize = this.preferredBufferSamples,
+    customLatencyMs: number | null = this.preferredCustomLatencyMs,
   ): Promise<{
     recreated: boolean;
     sampleRate: number;
@@ -3299,7 +3377,7 @@ export class MixerAudioEngine {
       bus: OutputBusTarget;
     }[];
   }> {
-    this.setWinAudioProfile(profile, bufferSamples);
+    this.setWinAudioProfile(profile, bufferSamples, customLatencyMs);
     const activeInputs = Array.from(this.splitInputRoutes.values()).map((r) => ({
       deviceId: r.deviceId,
       label: r.label,
@@ -3416,7 +3494,7 @@ export class MixerAudioEngine {
       .filter((v) => Number.isFinite(v) && v > 0);
     const streamLatencyMs = streamLatencies.length > 0 ? Math.max(...streamLatencies) : null;
     const bufferFrames = Math.max(
-      64,
+      24,
       Math.round((ctxBaseLatencyMs / 1000) * ctxSr),
     );
     const setSinkIdSupported =
@@ -3442,6 +3520,7 @@ export class MixerAudioEngine {
       bufferFrames,
       targetLatencyMs: this.targetLatencyMs,
       targetBufferSamples: this.preferredBufferSamples,
+      customLatencyMs: this.preferredCustomLatencyMs,
       pendingRestart: this.getPendingRestart(),
       latencyMeasured,
       state: this.ctx ? this.ctx.state : 'uninitialized',

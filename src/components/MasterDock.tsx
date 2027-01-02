@@ -305,7 +305,7 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
     () => channels.find((c) => c.isMaster) || channels[channels.length - 1],
     [channels],
   );
-  const is12Fx = activeBankLayer === '1-12fx';
+  const is12Fx = activeBankLayer === '1-12fx' || activeBankLayer === '13-24';
   const soloCount = useMemo(
     () => channels.reduce((cnt, c) => (c.solo ? cnt + 1 : cnt), 0),
     [channels],

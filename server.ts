@@ -1,6 +1,7 @@
 import dgram from 'dgram';
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -244,10 +245,16 @@ async function startServer() {
     });
   });
 
+  const httpServer = http.createServer(app);
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ...(disableHmr ? { hmr: false, ws: false } : { hmr: { server: httpServer } }),
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -261,7 +268,7 @@ async function startServer() {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`[HTNproX X32 Server] Listening on http://0.0.0.0:${PORT} (${IS_PROD ? 'prod' : 'dev'})`);
   });
 }

@@ -4,6 +4,7 @@ export type EqBandKey = 'low' | 'lomid' | 'himid' | 'high';
 export type EqModel = 'WING' | 'VINTAGE';
 export type BankLayerId =
   | '1-12fx'
+  | '13-24'
   | '1-8'
   | '9-16'
   | '17-24'

@@ -671,13 +671,15 @@ export const IqReverb3DView: React.FC<IqReverb3DViewProps> = ({
   useEffect(() => {
     let raf = 0;
     let lastT = 0;
+    let lastPeak = -1;
     const loop = (now: number) => {
       if (now - lastT >= 75) {
         lastT = now;
         const tel = audioEngine.getReverbTelemetry(24);
         const peak = tel.bins.reduce((a, b) => Math.max(a, b), 0);
-        if (peak > 0.015 || tel.dryInputPct > 2 || duckAmountPct > 2) {
+        if (peak > 0.015 || lastPeak > 0.015) {
           setLiveSpectrum(tel.bins);
+          lastPeak = peak;
         }
         setDuckGrDb(tel.duckReductionDb);
         setDrySendPct(tel.dryInputPct);
@@ -686,7 +688,7 @@ export const IqReverb3DView: React.FC<IqReverb3DViewProps> = ({
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [duckAmountPct]);
+  }, []);
 
   const updateRevParam = (patch: Record<string, number>) => {
     onEnsureAudio?.();
@@ -931,16 +933,12 @@ export const IqReverb3DView: React.FC<IqReverb3DViewProps> = ({
 
         const loAtten = fNorm < loNorm ? Math.max(0.08, fNorm / Math.max(0.05, loNorm)) : 1;
         const hiAtten = fNorm > hiNorm ? Math.max(0.08, 1 - (fNorm - hiNorm) / Math.max(0.05, 1 - hiNorm)) : 1;
-        const ripple =
-          0.74 +
-          0.18 * Math.sin(fNorm * 14 + localT * 7 + selectedIr.lengthSec * 2) +
-          0.08 * Math.cos(fNorm * 29 - localT * 11);
         const liveIdx = Math.min(liveSpectrum.length - 1, Math.floor(fNorm * liveSpectrum.length));
-        const liveBoost = livePeak > 0.015 ? liveSpectrum[liveIdx] * (1 - localT * 0.65) * 0.55 : 0;
+        const liveBoost = livePeak > 0.015 ? liveSpectrum[liveIdx] * (1 - localT * 0.65) * 0.65 : 0;
         const layer2Lift = (layer2MixPct / 100) * 0.14 * Math.exp(-localT * 2.5);
         const amp = Math.max(
           0,
-          Math.min(1, (baseEnv * loAtten * hiAtten * ripple + layer2Lift) * (0.52 + (wetMixPct / 100) * 0.5) + liveBoost),
+          Math.min(1, (baseEnv * loAtten * hiAtten + layer2Lift) * (0.48 + (wetMixPct / 100) * 0.5) + liveBoost),
         );
         if (amp > slicePeak) slicePeak = amp;
         pts.push({ ...proj(tNorm, fNorm, amp), amp });
@@ -1823,7 +1821,7 @@ export const IqReverb3DView: React.FC<IqReverb3DViewProps> = ({
               {quickIds.map((cid) => {
                 const c = channels.find((x) => x.id === cid);
                 if (!c) return null;
-                const val = Math.round(c.sends?.[sendIdx] ?? c.fxSend ?? 0);
+                const val = Math.round(c.sends?.[sendIdx] ?? (sendIdx === 0 ? c.fxSend : 0) ?? 0);
                 return (
                   <label key={cid} className="flex items-center gap-1 bg-black/50 border border-slate-800 rounded px-1.5 py-0.5 text-[7px]">
                     <span className={cid === selectedChId ? 'text-amber-300 font-bold' : 'text-slate-300'}>{c.code}</span>

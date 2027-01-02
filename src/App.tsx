@@ -1078,63 +1078,104 @@ export default function App() {
       if (ts - lastDraw < minInterval) return;
       lastDraw = ts;
 
-      const tSec = ts * 0.001;
-      let maxMasterPct = 6;
+      let maxMasterPct = 0;
       const pollAllForLcd = s.activeLcdPage === 'MATRIX';
-      let masterUnmuted = false;
-      for (let i = s.channels.length - 1; i >= 0; i--) {
-        if (s.channels[i].isMaster) {
-          masterUnmuted = !s.channels[i].mute;
-          break;
-        }
-      }
+      const auxTel = running ? audioEngine.getAuxBusLevels() : { mon1: 0, mon2: 0, iem1: 0 };
+      const mtxTelLive =
+        running && (pollAllForLcd || s.activeLcdPage === 'MUTEG' || s.channels.some((c) => c.kind === 'mtx' && stripMeterRefs.current.has(c.id)))
+          ? audioEngine.getMatrixTelemetry()
+          : undefined;
 
+      // Pass 1: Real Web Audio FFT/RMS levels for input & FX return channels
+      const inputLvlByGrp = new Map<number, number>();
+      const inputLvlByDca = new Map<number, number>();
       for (let idx = 0; idx < s.channels.length; idx++) {
         const ch = s.channels[idx];
+        if (ch.kind !== 'input' && ch.kind !== 'fx') continue;
         const handles = stripMeterRefs.current.get(ch.id);
         const isNeededForLcd =
           pollAllForLcd ||
           ch.id === s.selectedChId ||
-          ch.isMaster ||
-          (s.activeLcdPage === 'EFFECTS' && ch.id >= 33 && ch.id <= 36);
+          (s.activeLcdPage === 'EFFECTS' && ch.id >= 33 && ch.id <= 36) ||
+          (running && ch.kind === 'input' && (ch.grpIdx !== undefined || ch.dcaIdx !== undefined));
 
         if (!handles && !isNeededForLcd) continue;
 
-        let lvl = 6;
+        let lvl = 0;
         let gr = 0;
         const chain = running ? audioEngine.chains.get(ch.id) : undefined;
         if (running && chain && !ch.mute) {
           chain.analyser.getByteFrequencyData(chain.fftData);
           let sum = 0;
           for (let i = 0; i < 32; i++) sum += chain.fftData[i];
-          lvl = Math.min(100, Math.max(6, (sum / 32 / 255) * 145));
+          lvl = sum > 0 ? Math.min(100, (sum / 32 / 255) * 145) : 0;
           if (ch.compOn) {
             const red = Math.abs(chain.comp.reduction || 0);
             gr = Math.min(100, (red / 14) * 100);
           }
-        } else if (running && !ch.mute && ch.kind !== 'input' && ch.kind !== 'fx') {
-          lvl = Math.min(92, (ch.fader / 100) * 62 + Math.sin(tSec * 4 + ch.id) * 6);
-        } else if (!running && !ch.mute && ch.id <= 16 && masterUnmuted) {
-          lvl = 6 + (ch.fader / 100) * 4;
-        }
-
-        if (ch.isMaster) {
-          if (running && audioEngine.masterAnalyser && !ch.mute) {
-            audioEngine.masterAnalyser.getByteFrequencyData(audioEngine.masterFft);
-            let sum = 0;
-            for (let i = 0; i < 48; i++) sum += audioEngine.masterFft[i];
-            lvl = Math.min(100, Math.max(8, (sum / 48 / 255) * 145));
-          } else {
-            lvl = running && !ch.mute ? Math.min(95, (ch.fader / 100) * 68) : 6;
+          if (ch.kind === 'input' && lvl > 0) {
+            if (ch.grpIdx !== undefined && ch.grpIdx >= 0 && ch.grpIdx <= 7) {
+              inputLvlByGrp.set(ch.grpIdx, Math.max(inputLvlByGrp.get(ch.grpIdx) ?? 0, lvl));
+            }
+            if (ch.dcaIdx !== undefined && ch.dcaIdx >= 0 && ch.dcaIdx <= 7) {
+              inputLvlByDca.set(ch.dcaIdx, Math.max(inputLvlByDca.get(ch.dcaIdx) ?? 0, lvl));
+            }
           }
-          maxMasterPct = lvl;
         }
 
         chLevels.set(ch.id, lvl);
         chGrs.set(ch.id, gr);
 
         if (handles) {
-          const rounded = Math.max(4, Math.min(100, Math.round(lvl)));
+          const rounded = Math.max(0, Math.min(100, Math.round(lvl)));
+          if (lastDomPct.get(ch.id) !== rounded) {
+            lastDomPct.set(ch.id, rounded);
+            const pctStr = `${rounded}%`;
+            if (handles.tel) handles.tel.style.height = pctStr;
+            if (handles.rail) handles.rail.style.height = pctStr;
+            if (handles.slot) handles.slot.style.height = pctStr;
+          }
+        }
+      }
+
+      // Pass 2: Real derived bus meters (GRP/DCA/AUX/MTX/MASTER) — zero fake Math.sin bounce
+      for (let idx = 0; idx < s.channels.length; idx++) {
+        const ch = s.channels[idx];
+        if (ch.kind === 'input' || ch.kind === 'fx') continue;
+        const handles = stripMeterRefs.current.get(ch.id);
+        const isNeededForLcd = pollAllForLcd || ch.id === s.selectedChId || ch.isMaster;
+        if (!handles && !isNeededForLcd) continue;
+
+        let lvl = 0;
+        let gr = 0;
+        if (ch.isMaster) {
+          if (running && audioEngine.masterAnalyser && !ch.mute) {
+            audioEngine.masterAnalyser.getByteFrequencyData(audioEngine.masterFft);
+            let sum = 0;
+            for (let i = 0; i < 48; i++) sum += audioEngine.masterFft[i];
+            lvl = sum > 0 ? Math.min(100, (sum / 48 / 255) * 145) : 0;
+          }
+          maxMasterPct = lvl;
+        } else if (running && !ch.mute) {
+          if (ch.kind === 'grp' && ch.id >= 37 && ch.id <= 44) {
+            lvl = inputLvlByGrp.get(ch.id - 37) ?? 0;
+          } else if (ch.kind === 'dca' && ch.id >= 51 && ch.id <= 58) {
+            lvl = inputLvlByDca.get(ch.id - 51) ?? 0;
+          } else if (ch.kind === 'aux') {
+            if (ch.id === 45) lvl = auxTel.mon1;
+            else if (ch.id === 46) lvl = auxTel.mon2;
+            else if (ch.id === 47) lvl = auxTel.iem1;
+          } else if (ch.kind === 'mtx' && ch.id >= 59 && ch.id <= 62 && mtxTelLive) {
+            lvl = mtxTelLive.levels[ch.id - 59] ?? 0;
+            gr = mtxTelLive.grs[ch.id - 59] ?? 0;
+          }
+        }
+
+        chLevels.set(ch.id, lvl);
+        chGrs.set(ch.id, gr);
+
+        if (handles) {
+          const rounded = Math.max(0, Math.min(100, Math.round(lvl)));
           if (lastDomPct.get(ch.id) !== rounded) {
             lastDomPct.set(ch.id, rounded);
             const pctStr = `${rounded}%`;
@@ -1149,7 +1190,7 @@ export default function App() {
       for (const wayId of DRIVE_WAY_IDS) {
         const dHandles = driveMeterRefs.current[wayId];
         if (!dHandles) continue;
-        const dPct = Math.max(4, Math.min(100, Math.round(driveLevels[wayId])));
+        const dPct = Math.max(0, Math.min(100, Math.round(driveLevels[wayId])));
         if (lastDrivePct[wayId] !== dPct) {
           lastDrivePct[wayId] = dPct;
           const pctStr = `${dPct}%`;
@@ -1165,10 +1206,10 @@ export default function App() {
             sidechainKeyChId: s.sidechainKeyChId,
           })
         : {
-            peakDb: -36,
-            rmsDb: -38.4,
-            leftPct: 6,
-            rightPct: 6,
+            peakDb: -96,
+            rmsDb: -96,
+            leftPct: 0,
+            rightPct: 0,
             correlation: 1,
             gateClosedMap: emptyGateMap,
             duckingActive: false,
@@ -1180,17 +1221,17 @@ export default function App() {
         setDuckingActive(rtDyn.duckingActive);
       }
 
-      const selLvl = chLevels.get(s.selectedChId) ?? 8;
+      const selLvl = chLevels.get(s.selectedChId) ?? 0;
       const selGr = chGrs.get(s.selectedChId) ?? 0;
       const selCh = s.channels.find((c) => c.id === s.selectedChId);
       const selGateClosed = rtDyn.gateClosedMap.get(s.selectedChId) ?? false;
 
-      const prePct = Math.max(6, Math.round(selLvl));
+      const prePct = Math.max(0, Math.round(selLvl));
       if (preampMeterRef.current && prePct !== lastPreampPct) {
         lastPreampPct = prePct;
         preampMeterRef.current.style.height = `${prePct}%`;
       }
-      const gateStr = selCh?.gateOn && (!running || selGateClosed) ? '72%' : '0%';
+      const gateStr = running && selCh?.gateOn && selGateClosed ? '72%' : '0%';
       if (gateGrRef.current && gateStr !== lastGatePct) {
         lastGatePct = gateStr;
         gateGrRef.current.style.height = gateStr;
@@ -1201,14 +1242,14 @@ export default function App() {
         dynGrRef.current.style.height = `${dynPct}%`;
       }
 
-      const tpDbNum = running ? Math.max(-60, Math.min(0.5, rtDyn.peakDb)) : -36;
-      const lufsNum = running ? Math.max(-62, Math.min(-0.5, rtDyn.rmsDb - 0.6)) : -38.4;
+      const tpDbNum = running ? Math.max(-96, Math.min(0.5, rtDyn.peakDb)) : -96;
+      const lufsNum = running ? Math.max(-96, Math.min(-0.5, rtDyn.rmsDb - 0.6)) : -96;
 
       if (running && tpDbNum > masterPeakHoldDbRef.current) {
         masterPeakHoldDbRef.current = tpDbNum;
       }
       if (lcdPeakTextRef.current) {
-        const displayPeak = running ? masterPeakHoldDbRef.current : -36.0;
+        const displayPeak = running ? masterPeakHoldDbRef.current : -96;
         const text = `${displayPeak > -60 ? displayPeak.toFixed(1) : '-∞'} dB`;
         if (lcdPeakTextRef.current.textContent !== text) {
           lcdPeakTextRef.current.textContent = text;
@@ -1219,7 +1260,7 @@ export default function App() {
         lcdClipBadgeRef.current.dataset.clip = clipped ? '1' : '0';
       }
       if (lcdLufsTextRef.current) {
-        const lStr = lufsNum.toFixed(1);
+        const lStr = lufsNum > -60 ? lufsNum.toFixed(1) : '-∞';
         if (lcdLufsTextRef.current.textContent !== lStr) lcdLufsTextRef.current.textContent = lStr;
       }
       if (lcdPhaseTextRef.current) {
@@ -1241,20 +1282,24 @@ export default function App() {
 
       const mtxTel =
         s.activeLcdPage === 'MATRIX' || s.activeLcdPage === 'MUTEG'
-          ? audioEngine.getMatrixTelemetry()
+          ? mtxTelLive || audioEngine.getMatrixTelemetry()
           : undefined;
       const fxInLevels =
-        s.activeLcdPage === 'EFFECTS' || s.activeLcdPage === 'MATRIX' || s.activeLcdPage === 'MUTEG'
+        s.activeLcdPage === 'METERS' ||
+        s.activeLcdPage === 'HOME' ||
+        s.activeLcdPage === 'EFFECTS' ||
+        s.activeLcdPage === 'MATRIX' ||
+        s.activeLcdPage === 'MUTEG'
           ? audioEngine.getFxInputLevels()
           : undefined;
 
       const tickPayload: MeterTickPayload = {
-        tpDb: `${tpDbNum.toFixed(1)} dBTP`,
-        lufsStr: lufsNum.toFixed(1),
-        isClip: tpDbNum > -0.3,
+        tpDb: tpDbNum > -60 ? `${tpDbNum.toFixed(1)} dBTP` : '-∞ dBTP',
+        lufsStr: lufsNum > -60 ? lufsNum.toFixed(1) : '-∞',
+        isClip: running && tpDbNum > -0.3,
         masterLevelPct: maxMasterPct,
-        masterLPct: running ? rtDyn.leftPct : maxMasterPct,
-        masterRPct: running ? rtDyn.rightPct : maxMasterPct,
+        masterLPct: running ? rtDyn.leftPct : 0,
+        masterRPct: running ? rtDyn.rightPct : 0,
         phaseCorr: running ? rtDyn.correlation : 1,
         masterGrDb: running ? rtDyn.masterLimiterGrDb : 0,
         selectedInPct: Math.min(100, selLvl * 0.92),
@@ -2723,12 +2768,38 @@ export default function App() {
             splitMode: effectiveSplit,
           }),
         );
+        const primaryRoutedCh = routed.routedChannels[0];
+        let autoArmedFxNote = '';
         setChannels((prev) =>
-          prev.map((c) =>
-            routed.routedChannels.includes(c.id)
-              ? { ...c, inputSource: labelHint?.toLowerCase().includes('usb') || routed.channelCount >= 2 ? 'USB' : 'MIC' }
-              : c,
-          ),
+          prev.map((c) => {
+            if (!routed.routedChannels.includes(c.id)) return c;
+            const nextSource =
+              labelHint?.toLowerCase().includes('usb') || routed.channelCount >= 2 ? 'USB' : 'MIC';
+            const fxSum =
+              (c.sends?.[0] ?? c.fxSend ?? 0) +
+              (c.sends?.[1] ?? 0) +
+              (c.sends?.[2] ?? 0) +
+              (c.sends?.[3] ?? 0);
+            if (c.id === primaryRoutedCh && fxSum === 0) {
+              const curRack = stateRef.current.fxRackState;
+              const baseSends =
+                Array.isArray(c.sends) && c.sends.length >= 8
+                  ? [...c.sends]
+                  : [0, 0, 0, 0, 45, 45, 50, 50];
+              if (curRack.slots[1]?.power) baseSends[0] = 30;
+              if (curRack.slots[2]?.power) baseSends[1] = 18;
+              if (baseSends[0] > 0 || baseSends[1] > 0) {
+                autoArmedFxNote = ` • FX1 ${baseSends[0]}% / FX2 ${baseSends[1]}%`;
+              }
+              return {
+                ...c,
+                inputSource: nextSource,
+                fxSend: baseSends[0],
+                sends: baseSends,
+              };
+            }
+            return { ...c, inputSource: nextSource };
+          }),
         );
         const chSpanLabel =
           routed.routedChannels.length > 1
@@ -2739,7 +2810,7 @@ export default function App() {
         pushPacketLog(
           'RX',
           isLegacyUsb ? 'USB-1.1' : 'WIN-USB',
-          `Routed ${labelHint || 'USB Audio'} (${(routed.sampleRate / 1000).toFixed(1)}kHz • ${routed.channelCount}CH • ${lockSmp} smp / ~${lockMs}ms) -> ${chSpanLabel} [SR:${ctx.sampleRate}]${routed.sampleRateMismatch ? ' [MISMATCH]' : ' [ZERO-RESAMPLE]'}`,
+          `Routed ${labelHint || 'USB Audio'} (${(routed.sampleRate / 1000).toFixed(1)}kHz • ${routed.channelCount}CH • ${lockSmp} smp / ~${lockMs}ms) -> ${chSpanLabel} [SR:${ctx.sampleRate}]${routed.sampleRateMismatch ? ' [MISMATCH]' : ' [ZERO-RESAMPLE]'}${autoArmedFxNote}`,
         );
         if (routed.sampleRateMismatch) {
           showToast(
@@ -2747,7 +2818,7 @@ export default function App() {
           );
         } else {
           showToast(
-            `Đã khóa ${labelHint || 'USB Audio'}: ${(ctx.sampleRate / 1000).toFixed(1)}kHz • ${lockSmp} smp (~${lockMs}ms) • Zero Resample → ${chSpanLabel}`,
+            `Đã khóa ${labelHint || 'USB Audio'}: ${(ctx.sampleRate / 1000).toFixed(1)}kHz • ${lockSmp} smp (~${lockMs}ms) • Zero Resample → ${chSpanLabel}${autoArmedFxNote}`,
           );
         }
         return {
@@ -5322,12 +5393,18 @@ export default function App() {
         const fxCh = channels.find((c) => c.id === 32 + fxPopupSlotId);
         const slot = fxRackState.slots[fxPopupSlotId];
         if (!fxCh || !slot) return null;
+        const activeMicTarget =
+          channels.find((c) => c.id === selectedChId && c.kind === 'input')?.id ??
+          channels.find((c) => c.kind === 'input' && (c.inputSource === 'USB' || c.inputSource === 'MIC'))?.id ??
+          channels.find((c) => c.id === 8 && c.kind === 'input')?.id ??
+          1;
         return (
           <FxSlotPopup
             slotId={fxPopupSlotId}
             slot={slot}
             allSlots={fxRackState.slots}
             inputChannels={channels}
+            activeChannelId={activeMicTarget}
             fxChannel={fxCh}
             onClose={() => setFxPopupSlotId(null)}
             onSwitchSlot={(sid) => {
@@ -5346,6 +5423,10 @@ export default function App() {
             onUpdateFxChannel={(chId, patch) => {
               ensureAudio();
               setChannels((prev) => prev.map((c) => (c.id === chId ? { ...c, ...patch } : c)));
+            }}
+            onUpdateChannelSend={(chId, slotIdx, pct) => {
+              ensureAudio();
+              updateChannelWithLink(chId, (c) => syncChannelFxSendPatch(c, pct, slotIdx));
             }}
             onUpdateReturnFader={handleFaderChange}
             onToggleReturnMute={handleToggleMute}

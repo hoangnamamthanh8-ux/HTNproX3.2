@@ -238,29 +238,26 @@ export const HeaterDynView: React.FC<HeaterDynViewProps> = ({
     const running = audioEngine.isAudioRunning;
     if (running && chain) {
       chain.analyser.getByteFrequencyData(chain.fftData);
-    }
-    ctx.beginPath();
-    const steps = 110;
-    const nyquist = audioEngine.sampleRate * 0.5;
-    for (let i = 0; i <= steps; i++) {
-      const norm = i / steps;
-      const f = 20 * Math.pow(10, norm * 3);
-      let amp = 0.16 + Math.sin(norm * 22) * 0.05 + Math.cos(norm * 53) * 0.04;
-      if (running && chain) {
+      ctx.beginPath();
+      const steps = 110;
+      const nyquist = audioEngine.sampleRate * 0.5;
+      for (let i = 0; i <= steps; i++) {
+        const norm = i / steps;
+        const f = 20 * Math.pow(10, norm * 3);
         const bin = Math.min(
           chain.fftData.length - 1,
           Math.max(0, Math.floor((f / nyquist) * chain.fftData.length)),
         );
-        amp = 0.06 + (chain.fftData[bin] / 255) * 0.72;
+        const amp = (chain.fftData[bin] / 255) * 0.78;
+        const x = padL + norm * plotW;
+        const y = padT + plotH - amp * plotH * 0.82;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
       }
-      const x = padL + norm * plotW;
-      const y = padT + plotH - amp * plotH * 0.82;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.42)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(203, 213, 225, 0.42)';
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
 
     // Glowing Violet/Blue Tone + Saturation Curve Ribbon
     const amt = (curHd.amountPct ?? 100) / 100;

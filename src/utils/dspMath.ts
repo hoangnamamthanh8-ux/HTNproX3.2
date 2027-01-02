@@ -267,6 +267,12 @@ export function getActiveBankLayout(
       mid: channels.filter((c) => c.id >= 7 && c.id <= 12),
     };
   }
+  if (layer === '13-24') {
+    return {
+      left: channels.filter((c) => c.id >= 13 && c.id <= 18),
+      mid: channels.filter((c) => c.id >= 19 && c.id <= 24),
+    };
+  }
   let list: MixerChannel[] = [];
   if (layer === '1-8') list = channels.filter((c) => c.id >= 1 && c.id <= 8);
   else if (layer === '9-16') list = channels.filter((c) => c.id >= 9 && c.id <= 16);
@@ -2153,21 +2159,33 @@ export function computeDelaySlotDspParams(
   const delayLSec = Math.max(0.005, Math.min(1.8, baseMs / 1000));
   const delayRSec = Math.max(0.005, Math.min(1.9, delayLSec * rMult + rPreOffsetSec));
 
-  const fbPct =
-    typeof p.feedback === 'number'
+  const fbPctRaw =
+    typeof p.feedback === 'number' && Number.isFinite(p.feedback)
       ? p.feedback
       : echo
         ? echo.repeatPct
         : 20 + (slot.p2 / 100) * 55;
-  const fb = active ? Math.max(0, Math.min(0.88, fbPct / 100)) : 0;
+  let fbL = active ? Math.max(0, Math.min(0.86, fbPctRaw / 100)) : 0;
+  let fbR = active ? (echo?.mode === 'PING_PONG' ? Math.min(0.84, fbL * 0.92) : fbL) : 0;
 
   const crossRaw =
-    typeof p.crossFb === 'number'
-      ? p.crossFb / 100
+    typeof p.crossFb === 'number' && Number.isFinite(p.crossFb)
+      ? Math.max(0, Math.min(1, p.crossFb / 100))
       : echo?.mode === 'PING_PONG'
         ? 0.68
         : 0.18;
-  const crossFeedback = active ? Math.max(0, Math.min(0.82, crossRaw * fb)) : 0;
+  let crossFeedback = active ? Math.max(0, Math.min(0.75, crossRaw * fbL)) : 0;
+
+  // Enforce stereo feedback matrix stability: spectral radius <= |fb| + |cross| <= 0.88
+  // Prevents runaway exponential build-up / clipping (vỡ tiếng) in Ping-Pong & Stereo modes.
+  const maxLoopGain = 0.88;
+  const maxSideSum = Math.max(fbL + crossFeedback, fbR + crossFeedback);
+  if (maxSideSum > maxLoopGain) {
+    const scale = maxLoopGain / maxSideSum;
+    fbL *= scale;
+    fbR *= scale;
+    crossFeedback *= scale;
+  }
 
   const preDelayMs =
     typeof p.predelay === 'number'
@@ -2198,16 +2216,21 @@ export function computeDelaySlotDspParams(
       ? Math.max(1500, Math.min(rawLpf, 9500 - ((p.warmth ?? 45) / 100) * 2800))
       : Math.max(1500, Math.min(20000, rawLpf));
 
-  const wetPct = typeof p.mix === 'number' ? p.mix : echo ? echo.levelPct : 50 + (slot.p2 / 100) * 45;
-  const wetGain = active ? Math.max(0, Math.min(1.25, wetPct / 100)) : 0;
-  const directGain = echo ? Math.max(0, Math.min(1.25, echo.directPct / 100)) : 0.75;
+  const wetPct =
+    typeof p.mix === 'number' && Number.isFinite(p.mix)
+      ? p.mix
+      : echo
+        ? echo.levelPct
+        : 50 + (slot.p2 / 100) * 45;
+  const wetGain = active ? Math.max(0, Math.min(1.15, wetPct / 100)) : 0;
+  const directGain = echo ? Math.max(0, Math.min(1.15, echo.directPct / 100)) : 0.75;
 
   return {
     delayLSec,
     delayRSec,
     preDelaySec,
-    feedbackL: fb,
-    feedbackR: echo?.mode === 'PING_PONG' ? Math.min(0.88, fb * 0.92) : fb,
+    feedbackL: fbL,
+    feedbackR: fbR,
     crossFeedback,
     hpfHz,
     lpfHz,

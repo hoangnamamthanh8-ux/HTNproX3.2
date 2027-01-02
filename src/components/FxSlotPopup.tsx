@@ -17,6 +17,7 @@ export interface FxSlotPopupProps {
   slot: FxSlotState;
   allSlots?: Record<FxSlotId, FxSlotState>;
   inputChannels?: MixerChannel[];
+  activeChannelId?: number;
   fxChannel: MixerChannel;
   onClose: () => void;
   onSwitchSlot?: (slotId: FxSlotId) => void;
@@ -25,6 +26,7 @@ export interface FxSlotPopupProps {
     patch: Partial<FxSlotState> | ((cur: FxSlotState) => Partial<FxSlotState>),
   ) => void;
   onUpdateFxChannel?: (chId: number, patch: Partial<MixerChannel>) => void;
+  onUpdateChannelSend?: (chId: number, slotIdx: number, pct: number) => void;
   onUpdateReturnFader: (chId: number, pct: number) => void;
   onToggleReturnMute: (chId: number) => void;
   onOpenFullRack: (slotId: FxSlotId) => void;
@@ -308,22 +310,46 @@ export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
   slot,
   allSlots,
   inputChannels,
+  activeChannelId,
   fxChannel,
   onClose,
   onSwitchSlot,
   onUpdateSlot,
   onUpdateFxChannel,
+  onUpdateChannelSend,
   onUpdateReturnFader,
   onToggleReturnMute,
   onOpenFullRack,
 }) => {
   const [selectedBandIdx, setSelectedBandIdx] = useState(0);
   const [saveStamp, setSaveStamp] = useState(false);
+  const [fxInLivePct, setFxInLivePct] = useState(0);
   const saveTimerRef = useRef<number | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const eqBoxRef = useRef<HTMLDivElement | null>(null);
   const dragNodeRef = useRef<{ idx: number; startY: number; startQ: number } | null>(null);
   const fftBufRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+
+  useEffect(() => {
+    if (slotId > 4) return;
+    let raf = 0;
+    let lastT = 0;
+    let prevVal = -1;
+    const tick = (now: number) => {
+      if (now - lastT >= 75) {
+        lastT = now;
+        const lvls = audioEngine.getFxInputLevels();
+        const v = lvls[slotId as 1 | 2 | 3 | 4] ?? 0;
+        if (v !== prevVal) {
+          prevVal = v;
+          setFxInLivePct(v);
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [slotId]);
 
   const pulseSaved = useCallback(() => {
     setSaveStamp(true);
@@ -843,29 +869,85 @@ export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
               <span>0 (double-click)</span>
               <span>+10 dB</span>
             </div>
-            {inputChannels && slotId <= 4 && (
-              <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-sky-400/15 pt-2 text-[10.5px]">
-                <span className="font-black tracking-[.12em] text-cyan-400">CH GỬI VÀO FX{slotId}:</span>
-                {activeSenders.length === 0 ? (
-                  <span className="font-semibold text-amber-300/90">
-                    Chưa có kênh nào gửi (tăng Send FX{slotId} trên CH)
-                  </span>
-                ) : (
-                  activeSenders.slice(0, 6).map((s) => (
-                    <span
-                      key={s.id}
-                      className={`rounded-md border px-1.5 py-0.5 font-bold tabular-nums ${
-                        s.mute || s.fader <= 0
-                          ? 'border-rose-400/35 bg-rose-500/10 text-rose-300'
-                          : 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
-                      }`}
-                    >
-                      {s.code} {s.pct}%{s.mute ? ' (MUTE)' : ''}
+            {inputChannels && slotId <= 4 && (() => {
+              const sendIdx = slotId - 1;
+              const targetInput =
+                inputChannels.find((c) => c.id === activeChannelId && c.kind === 'input') ||
+                inputChannels.find((c) => c.id === 8 && c.kind === 'input') ||
+                inputChannels.find((c) => c.kind === 'input');
+              const targetSendVal = targetInput
+                ? Math.round(targetInput.sends?.[sendIdx] ?? (sendIdx === 0 ? targetInput.fxSend : 0) ?? 0)
+                : 0;
+              return (
+                <div className="mt-2 space-y-2 border-t border-sky-400/15 pt-2 text-[10.5px]">
+                  <div className="flex items-center gap-2">
+                    <span className="shrink-0 font-black tracking-[.12em] text-cyan-400">
+                      FX{slotId} IN LIVE:
                     </span>
-                  ))
-                )}
-              </div>
-            )}
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-900/90 border border-sky-400/20">
+                      <div
+                        className="h-full rounded-full transition-[width] duration-75"
+                        style={{
+                          width: `${fxInLivePct}%`,
+                          background:
+                            fxInLivePct > 80
+                              ? 'linear-gradient(90deg,#22c55e,#eab308,#ef4444)'
+                              : 'linear-gradient(90deg,#06b6d4,#22c55e)',
+                        }}
+                      />
+                    </div>
+                    <span className="w-8 text-right font-black tabular-nums text-emerald-300">
+                      {fxInLivePct}%
+                    </span>
+                  </div>
+                  {targetInput && onUpdateChannelSend && (
+                    <div className="flex items-center gap-2 rounded-xl border border-purple-400/25 bg-purple-950/20 px-2.5 py-1.5">
+                      <span className="shrink-0 font-black text-purple-200">
+                        GỬI {targetInput.code} → FX{slotId}:
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={targetSendVal}
+                        aria-label={`Gửi ${targetInput.code} vào FX${slotId}`}
+                        onChange={(e) => {
+                          onUpdateChannelSend(targetInput.id, sendIdx, Number(e.target.value));
+                          pulseSaved();
+                        }}
+                        className="fx-range cyan flex-1"
+                        style={{ background: buildRangeBackground(targetSendVal, 0, 100, true) }}
+                      />
+                      <span className="w-9 text-right font-black tabular-nums text-yellow-300">
+                        {targetSendVal}%
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-black tracking-[.12em] text-cyan-400">CH GỬI VÀO FX{slotId}:</span>
+                    {activeSenders.length === 0 ? (
+                      <span className="font-semibold text-amber-300/90">
+                        Chưa có kênh nào gửi (kéo thanh GỬI ở trên)
+                      </span>
+                    ) : (
+                      activeSenders.slice(0, 6).map((s) => (
+                        <span
+                          key={s.id}
+                          className={`rounded-md border px-1.5 py-0.5 font-bold tabular-nums ${
+                            s.mute || s.fader <= 0
+                              ? 'border-rose-400/35 bg-rose-500/10 text-rose-300'
+                              : 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                          }`}
+                        >
+                          {s.code} {s.pct}%{s.mute ? ' (MUTE)' : ''}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* EQ 6-Band Interactive Card */}

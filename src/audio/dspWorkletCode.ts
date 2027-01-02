@@ -60,13 +60,20 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
     const hasClip = clipperOn && clipThr > 0.01;
     const clipMode = Math.round(parameters.clipMode[0]);
 
+    const fastTanh = (x) => {
+      if (x >= 3) return 1;
+      if (x <= -3) return -1;
+      const x2 = x * x;
+      return (x * (27 + x2)) / (27 + 9 * x2);
+    };
+
     const sr = typeof sampleRate === 'number' && sampleRate > 8000 ? sampleRate : 44100;
     const fastAtkCoef = hasTr ? 1 - Math.exp(-1 / (0.0025 * sr)) : 0;
     const slowRelCoef = hasTr ? 1 - Math.exp(-1 / (0.045 * sr)) : 0;
-    const limFastAtkCoef = limiterOn ? 1 - Math.exp(-1 / (0.00025 * sr)) : 0;
+    const limFastAtkCoef = limiterOn ? 1 - Math.exp(-1 / (0.0002 * sr)) : 0;
     const limSoftAtkCoef = limiterOn ? 1 - Math.exp(-1 / (0.0008 * sr)) : 0;
     const limNormRelCoef = limiterOn ? 1 - Math.exp(-1 / (0.055 * sr)) : 0;
-    const limDeepRelCoef = limiterOn ? 1 - Math.exp(-1 / (0.11 * sr)) : 0;
+    const limDeepRelCoef = limiterOn ? 1 - Math.exp(-1 / (0.14 * sr)) : 0;
     // Sample-rate-scaled DC blocker pole (~6 Hz cutoff at both 44.1 kHz and 48 kHz)
     const dcR = Math.exp((-2 * Math.PI * 6.0) / sr);
     const invClipThr = hasClip ? 1 / clipThr : 1;
@@ -108,17 +115,17 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
         r *= trGain;
       }
 
-      // Studio Clipper (0: Smooth, 1: Hard Brickwall, 2: Tape)
+      // Studio Clipper (0: Smooth, 1: Hard Brickwall, 2: Tape) using fast continuous Padé tanh
       if (hasClip) {
         if (clipMode === 1) {
-          l = Math.max(-clipThr, Math.min(clipThr, l));
-          r = Math.max(-clipThr, Math.min(clipThr, r));
+          l = l > clipThr ? clipThr : l < -clipThr ? -clipThr : l;
+          r = r > clipThr ? clipThr : r < -clipThr ? -clipThr : r;
         } else if (clipMode === 2) {
-          l = clipThr * Math.tanh(l * invClipThr * 1.12);
-          r = clipThr * Math.tanh(r * invClipThr * 1.12);
+          l = clipThr * fastTanh(l * invClipThr * 1.12);
+          r = clipThr * fastTanh(r * invClipThr * 1.12);
         } else {
-          l = clipThr * Math.tanh(l * invClipThr);
-          r = clipThr * Math.tanh(r * invClipThr);
+          l = clipThr * fastTanh(l * invClipThr);
+          r = clipThr * fastTanh(r * invClipThr);
         }
       }
 
@@ -139,7 +146,7 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
       if (r > 4) r = 4;
       else if (r < -4) r = -4;
 
-      // True-Peak Soft-Knee Limiter (transparent attack/release prevents choking/pumping)
+      // True-Peak Zero-Clip Limiter: smooth envelope + instantaneous ceiling catch (prevents vỡ tiếng & nghẹt tiếng)
       if (limiterOn) {
         const peak = Math.max(Math.abs(l), Math.abs(r));
         const targetGain = peak > ceilingLin ? ceilingLin / (peak + 1e-9) : 1.0;
@@ -147,6 +154,10 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
         const releaseCoef = limGain < 0.8 ? limDeepRelCoef : limNormRelCoef;
         const coef = targetGain < limGain ? attackCoef : releaseCoef;
         limGain += (targetGain - limGain) * coef;
+        // Instantaneous safety catch guarantees sudden plosives/spikes never overshoot ceilingLin
+        if (peak * limGain > ceilingLin) {
+          limGain = ceilingLin / (peak + 1e-9);
+        }
         if (limGain > 0.9999 && targetGain >= 1.0) limGain = 1.0;
         if (limGain < minLimGain) minLimGain = limGain;
         l *= limGain;
@@ -154,6 +165,12 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
       } else {
         limGain = 1.0;
       }
+
+      // Final hard brickwall clamp guards DAC against any floating-point rounding overshoot
+      if (l > 0.999) l = 0.999;
+      else if (l < -0.999) l = -0.999;
+      if (r > 0.999) r = 0.999;
+      else if (r < -0.999) r = -0.999;
 
       outL[i] = Number.isFinite(l) ? l : 0;
       if (outR !== outL) outR[i] = Number.isFinite(r) ? r : 0;

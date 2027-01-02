@@ -165,14 +165,23 @@ export class MixerAudioEngine {
   masterMidSculpt: BiquadFilterNode | null = null;
   masterPreAnalyser: AnalyserNode | null = null;
   masterCompressor: DynamicsCompressorNode | null = null;
+  masterSafetyLimiter: DynamicsCompressorNode | null = null;
   masterPostCompBus: GainNode | null = null;
   private masterTailSig = '00';
   masterWorklet: AudioWorkletNode | null = null;
   masterWorkletActive = false;
   masterLimiterGrDb = 0;
-  private lufsShortBuf: number[] = [];
+  private lufsRingBuf = new Float64Array(48);
+  private lufsRingIdx = 0;
+  private lufsRingCount = 0;
   private lufsIntegratedSum = 0;
   private lufsIntegratedCount = 0;
+  private gateClosedMapBuf = new Map<number, boolean>();
+  private duganActiveSetBuf = new Set<number>();
+  private duganEnergiesBuf = new Map<number, number>();
+  private fxReverbIrTimer: ReturnType<typeof setTimeout> | null = null;
+  private fxPlateIrTimer: ReturnType<typeof setTimeout> | null = null;
+  private visibilityListenerBound = false;
   private masterTruePeakDb = -70;
   private masterTruePeakHoldDb = -70;
   private masterShortLufs = -70;
@@ -204,6 +213,7 @@ export class MixerAudioEngine {
   mon1Analyser: AnalyserNode | null = null;
   mon2Analyser: AnalyserNode | null = null;
   iem1Analyser: AnalyserNode | null = null;
+  private auxTimeBuf: Float32Array<ArrayBuffer> = new Float32Array(new ArrayBuffer(1024 * 4));
   mtx1Analyser: AnalyserNode | null = null;
   matrixChains = new Map<MatrixBusId, MatrixDspChain>();
 
@@ -454,6 +464,17 @@ export class MixerAudioEngine {
         void ctx.resume().catch(() => {});
       }
     };
+    if (!this.visibilityListenerBound && typeof document !== 'undefined') {
+      this.visibilityListenerBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && this.ctx && this.isAudioRunning) {
+          const st = this.ctx.state as string;
+          if (st === 'suspended' || st === 'interrupted') {
+            void this.ctx.resume().catch(() => {});
+          }
+        }
+      });
+    }
     this.appliedSampleRate = ctx.sampleRate;
     this.appliedLatencyHint = this.preferredLatencyHint;
     this.appliedBufferSamples = this.preferredBufferSamples;
@@ -637,9 +658,17 @@ export class MixerAudioEngine {
     this.masterPostCompBus = ctx.createGain();
     this.masterPostCompBus.gain.value = 1;
     this.masterTailSig = '00';
+    // Fallback safety brickwall limiter active whenever AudioWorklet is unavailable or still loading
+    this.masterSafetyLimiter = ctx.createDynamicsCompressor();
+    this.masterSafetyLimiter.threshold.value = this.speakerLimitEnabled ? this.speakerLimitCeilingDb : 0;
+    this.masterSafetyLimiter.knee.value = 0;
+    this.masterSafetyLimiter.ratio.value = this.speakerLimitEnabled ? 20 : 1;
+    this.masterSafetyLimiter.attack.value = 0.002;
+    this.masterSafetyLimiter.release.value = 0.08;
     // Bypass inactive master insert tone EQ & compressor by default for a clean transparent main bus
     this.masterSubDelay.connect(this.masterPostCompBus);
-    this.masterPostCompBus.connect(this.masterAnalyser);
+    this.masterPostCompBus.connect(this.masterSafetyLimiter);
+    this.masterSafetyLimiter.connect(this.masterAnalyser);
     this.defaultOutGain = ctx.createGain();
     this.defaultOutGain.gain.value = this.defaultDestinationMuted ? 0 : 1;
 
@@ -742,6 +771,14 @@ export class MixerAudioEngine {
           } catch {
             // ignore
           }
+          if (this.masterSafetyLimiter) {
+            try {
+              this.masterPostCompBus.disconnect(this.masterSafetyLimiter);
+              this.masterSafetyLimiter.disconnect(this.masterAnalyser);
+            } catch {
+              // ignore
+            }
+          }
           this.masterPostCompBus.connect(node);
           node.connect(this.masterAnalyser);
           node.port.onmessage = (ev: MessageEvent) => {
@@ -749,6 +786,37 @@ export class MixerAudioEngine {
             if (data?.type === 'telemetry' && typeof data.limGrDb === 'number' && Number.isFinite(data.limGrDb)) {
               this.masterLimiterGrDb = Math.max(-24, Math.min(0, data.limGrDb));
             }
+          };
+          node.onprocessorerror = () => {
+            if (this.masterWorklet !== node) return;
+            try {
+              this.masterPostCompBus?.disconnect(node);
+            } catch {
+              // ignore
+            }
+            try {
+              node.disconnect();
+            } catch {
+              // ignore
+            }
+            if (this.masterPostCompBus && this.masterAnalyser) {
+              if (this.masterSafetyLimiter) {
+                try {
+                  this.masterPostCompBus.connect(this.masterSafetyLimiter);
+                  this.masterSafetyLimiter.connect(this.masterAnalyser);
+                } catch {
+                  // ignore
+                }
+              } else {
+                try {
+                  this.masterPostCompBus.connect(this.masterAnalyser);
+                } catch {
+                  // ignore
+                }
+              }
+            }
+            this.masterWorklet = null;
+            this.masterWorkletActive = false;
           };
           this.masterWorklet = node;
           this.masterWorkletActive = true;
@@ -1354,7 +1422,7 @@ export class MixerAudioEngine {
   ): AudioBuffer | null {
     if (!this.ctx) return null;
     const rate = this.ctx.sampleRate;
-    const clampedSec = Math.max(0.25, Math.min(4.5, seconds));
+    const clampedSec = Math.max(0.25, Math.min(3.8, Number.isFinite(seconds) ? seconds : 2.2));
     const len = Math.max(128, Math.floor(rate * clampedSec));
     const impulse = this.ctx.createBuffer(2, len, rate);
     const attackSamples = Math.max(1, Math.floor(rate * (shape === 'plate' ? 0.004 : 0.012)));
@@ -1760,11 +1828,16 @@ export class MixerAudioEngine {
     const now = this.ctx.currentTime;
     const hd = ch.heater;
     const amtScale = (hd.amountPct ?? 100) / 100;
-    const preampLin = computeChannelPreampLinearGain(ch);
+    const clampDb = (v: number, min: number, max: number) =>
+      Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : 0;
+    const safeFreq = (v: number, min: number, max: number, fallback: number) =>
+      Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
+    const preampRaw = computeChannelPreampLinearGain(ch);
+    const preampLin = Number.isFinite(preampRaw) ? Math.max(-16, Math.min(16, preampRaw)) : 1;
     d.inputGain.gain.setTargetAtTime(preampLin, now, 0.015);
 
-    d.hpf.frequency.setTargetAtTime(ch.hpfOn ? ch.hpfFreq : 15, now, 0.015);
-    d.lpf.frequency.setTargetAtTime(ch.lpfOn ? ch.lpfFreq : 20000, now, 0.015);
+    d.hpf.frequency.setTargetAtTime(ch.hpfOn ? safeFreq(ch.hpfFreq, 20, 800, 80) : 15, now, 0.015);
+    d.lpf.frequency.setTargetAtTime(ch.lpfOn ? safeFreq(ch.lpfFreq, 1000, 20000, 18000) : 20000, now, 0.015);
 
     const eqActive = ch.eqOn && (ch.kind === 'fx' || !hd.stages || hd.stages.eq !== false);
     const usePeq = this.channelEqMode === 'PEQ' || ch.kind === 'fx';
@@ -1774,17 +1847,17 @@ export class MixerAudioEngine {
     const qVal = ch.eqModel === 'WING' ? 1.65 : 1.1;
     d.eqLoMid.Q.setTargetAtTime(qVal, now, 0.02);
     d.eqHiMid.Q.setTargetAtTime(qVal, now, 0.02);
-    d.eqLow.frequency.setTargetAtTime(ch.eqBands.low.freq, now, 0.015);
-    d.eqLow.gain.setTargetAtTime(ch.eqBands.low.gain * peqMult + hd.toneLow * toneScale, now, 0.015);
-    d.eqLoMid.frequency.setTargetAtTime(ch.eqBands.lomid.freq, now, 0.015);
-    d.eqLoMid.gain.setTargetAtTime(ch.eqBands.lomid.gain * peqMult + hd.toneMid * toneScale, now, 0.015);
-    d.eqHiMid.frequency.setTargetAtTime(ch.eqBands.himid.freq, now, 0.015);
-    d.eqHiMid.gain.setTargetAtTime(ch.eqBands.himid.gain * peqMult, now, 0.015);
-    d.eqHigh.frequency.setTargetAtTime(ch.eqBands.high.freq, now, 0.015);
-    d.eqHigh.gain.setTargetAtTime(ch.eqBands.high.gain * peqMult + hd.toneHi * toneScale, now, 0.015);
+    d.eqLow.frequency.setTargetAtTime(safeFreq(ch.eqBands.low.freq, 20, 1200, 120), now, 0.015);
+    d.eqLow.gain.setTargetAtTime(clampDb(ch.eqBands.low.gain * peqMult + hd.toneLow * toneScale, -18, 15), now, 0.015);
+    d.eqLoMid.frequency.setTargetAtTime(safeFreq(ch.eqBands.lomid.freq, 60, 4000, 450), now, 0.015);
+    d.eqLoMid.gain.setTargetAtTime(clampDb(ch.eqBands.lomid.gain * peqMult + hd.toneMid * toneScale, -18, 15), now, 0.015);
+    d.eqHiMid.frequency.setTargetAtTime(safeFreq(ch.eqBands.himid.freq, 250, 12000, 2400), now, 0.015);
+    d.eqHiMid.gain.setTargetAtTime(clampDb(ch.eqBands.himid.gain * peqMult, -18, 15), now, 0.015);
+    d.eqHigh.frequency.setTargetAtTime(safeFreq(ch.eqBands.high.freq, 1200, 20000, 10000), now, 0.015);
+    d.eqHigh.gain.setTargetAtTime(clampDb(ch.eqBands.high.gain * peqMult + hd.toneHi * toneScale, -18, 15), now, 0.015);
     if (Array.isArray(ch.eq15Gains)) {
       d.eq15Filters.forEach((f15, idx) => {
-        const g15 = (ch.eq15Gains[idx] ?? 0) * eq15Mult;
+        const g15 = clampDb((ch.eq15Gains[idx] ?? 0) * eq15Mult, -15, 15);
         f15.gain.setTargetAtTime(g15, now, 0.015);
       });
     }
@@ -2033,10 +2106,14 @@ export class MixerAudioEngine {
 
     const trBoostDb = hd.stages?.transients && opts.licenseActivated ? ((hd.trIntensity || 0) / 100) * 1.6 * amtScale : 0;
     const compOutDb = compActive ? (hd.compOut || 0) * ((hd.compMix ?? 100) / 100) * 0.25 : 0;
-    const outTrimLin = Math.pow(
-      10,
-      ((hd.masterOut || 0) + (hd.trOutDb || 0) * 0.25 + trBoostDb + compOutDb + Math.max(-12, Math.min(12, insOutGainDb * 0.75))) / 20,
-    );
+    const rawTrimDb =
+      (hd.masterOut || 0) +
+      (hd.trOutDb || 0) * 0.25 +
+      trBoostDb +
+      compOutDb +
+      Math.max(-12, Math.min(12, insOutGainDb * 0.75));
+    const safeTrimDb = Number.isFinite(rawTrimDb) ? Math.max(-24, Math.min(12, rawTrimDb)) : 0;
+    const outTrimLin = Math.pow(10, safeTrimDb / 20);
     d.trimGain.gain.setTargetAtTime(outTrimLin, now, 0.02);
 
     const widthScale = hd.monoizer ? 0 : (hd.masterWidth ?? 100) / 100;
@@ -2443,14 +2520,14 @@ export class MixerAudioEngine {
     ([1, 2, 3, 4, 5, 6] as MatrixBusId[]).forEach((mId) => {
       const chain = this.matrixChains.get(mId);
       if (!running || !chain) {
-        levels.push(4);
+        levels.push(0);
         grs.push(0);
         return;
       }
       chain.analyser.getByteFrequencyData(chain.fftData);
       let sum = 0;
       for (let i = 0; i < 32; i++) sum += chain.fftData[i];
-      const lvl = Math.min(100, Math.max(4, (sum / 32 / 255) * 145));
+      const lvl = sum > 0 ? Math.min(100, (sum / 32 / 255) * 145) : 0;
       const red = Math.abs(chain.limiter.reduction || 0);
       const gr = Math.min(100, (red / 12) * 100);
       levels.push(lvl);
@@ -2460,7 +2537,7 @@ export class MixerAudioEngine {
   }
 
   getFxInputLevels(): Record<1 | 2 | 3 | 4, number> {
-    const out: Record<1 | 2 | 3 | 4, number> = { 1: 6, 2: 6, 3: 6, 4: 6 };
+    const out: Record<1 | 2 | 3 | 4, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
     if (!this.isAudioRunning || !this.ctx) return out;
     ([1, 2, 3, 4] as const).forEach((sid) => {
       const an = this.fxSlotInputAnalysers[sid];
@@ -2468,10 +2545,28 @@ export class MixerAudioEngine {
       const tBuf = this.fxInputTimeBufs[sid];
       an.getFloatTimeDomainData(tBuf);
       const { rmsDb } = computeWaveformPeakRms(tBuf);
-      if (rmsDb > -60) {
-        out[sid] = Math.min(100, Math.max(6, Math.round(((rmsDb + 60) / 60) * 94 + 6)));
+      if (rmsDb > -68) {
+        out[sid] = Math.min(100, Math.max(0, Math.round(((rmsDb + 68) / 68) * 100)));
       }
     });
+    return out;
+  }
+
+  getAuxBusLevels(): { mon1: number; mon2: number; iem1: number } {
+    const out = { mon1: 0, mon2: 0, iem1: 0 };
+    if (!this.isAudioRunning || !this.ctx) return out;
+    const measure = (an: AnalyserNode | null): number => {
+      if (!an) return 0;
+      if (this.auxTimeBuf.length !== an.fftSize) {
+        this.auxTimeBuf = new Float32Array(new ArrayBuffer(an.fftSize * 4));
+      }
+      an.getFloatTimeDomainData(this.auxTimeBuf);
+      const { rmsDb } = computeWaveformPeakRms(this.auxTimeBuf);
+      return rmsDb > -68 ? Math.min(100, Math.max(0, Math.round(((rmsDb + 68) / 68) * 100))) : 0;
+    };
+    out.mon1 = measure(this.mon1Analyser);
+    out.mon2 = measure(this.mon2Analyser);
+    out.iem1 = measure(this.iem1Analyser);
     return out;
   }
 
@@ -2955,7 +3050,7 @@ export class MixerAudioEngine {
   }
 
   getDriveWayLevels(): Record<DriveWayId, number> {
-    const out: Record<DriveWayId, number> = { sub: 4, mid: 4, high: 4 };
+    const out: Record<DriveWayId, number> = { sub: 0, mid: 0, high: 0 };
     if (!this.isAudioRunning || !this.ctx) return out;
     DRIVE_WAY_IDS.forEach((id) => {
       const an = this.driveAnalysers[id];
@@ -2963,8 +3058,8 @@ export class MixerAudioEngine {
       const buf = this.driveTimeBufs[id];
       an.getFloatTimeDomainData(buf);
       const { rmsDb } = computeWaveformPeakRms(buf);
-      if (rmsDb > -60) {
-        out[id] = Math.min(100, Math.max(4, Math.round(((rmsDb + 60) / 60) * 96 + 4)));
+      if (rmsDb > -68) {
+        out[id] = Math.min(100, Math.max(0, Math.round(((rmsDb + 68) / 68) * 100)));
       }
     });
     return out;
@@ -3229,8 +3324,16 @@ export class MixerAudioEngine {
       const revKey = `${rev.seconds.toFixed(1)}_${rev.decayExp.toFixed(1)}_${this.fxReverbShape}`;
       if (!this.customReverbIrActive && this.fxReverbIrKey !== revKey) {
         this.fxReverbIrKey = revKey;
-        const nextIr = this.createImpulseResponse(rev.seconds, rev.decayExp, this.fxReverbShape);
-        if (nextIr) this.fxReverbConvolver.buffer = nextIr;
+        if (this.fxReverbIrTimer) clearTimeout(this.fxReverbIrTimer);
+        const sec = rev.seconds;
+        const exp = rev.decayExp;
+        const shape = this.fxReverbShape;
+        this.fxReverbIrTimer = setTimeout(() => {
+          this.fxReverbIrTimer = null;
+          if (!this.ctx || !this.fxReverbConvolver || this.customReverbIrActive) return;
+          const nextIr = this.createImpulseResponse(sec, exp, shape);
+          if (nextIr) this.fxReverbConvolver.buffer = nextIr;
+        }, 120);
       }
       const preSec = preDelayVal !== undefined ? Math.max(0, Math.min(0.2, preDelayVal / 1000)) : rev.preDelaySec;
       const hpfHz = loCutVal !== undefined ? Math.max(20, Math.min(1000, loCutVal)) : 95;
@@ -3293,8 +3396,15 @@ export class MixerAudioEngine {
       const plateKey = `${plate.seconds.toFixed(1)}_${plate.decayExp.toFixed(1)}`;
       if (this.fxPlateIrKey !== plateKey) {
         this.fxPlateIrKey = plateKey;
-        const nextIr = this.createImpulseResponse(plate.seconds, plate.decayExp);
-        if (nextIr) this.fxPlateConvolver.buffer = nextIr;
+        if (this.fxPlateIrTimer) clearTimeout(this.fxPlateIrTimer);
+        const sec = plate.seconds;
+        const exp = plate.decayExp;
+        this.fxPlateIrTimer = setTimeout(() => {
+          this.fxPlateIrTimer = null;
+          if (!this.ctx || !this.fxPlateConvolver) return;
+          const nextIr = this.createImpulseResponse(sec, exp);
+          if (nextIr) this.fxPlateConvolver.buffer = nextIr;
+        }, 120);
       }
       const preSec = preDelayB !== undefined ? Math.max(0, Math.min(0.2, preDelayB / 1000)) : plate.preDelaySec;
       const hpfHz = loCutB !== undefined ? Math.max(20, Math.min(1000, loCutB)) : 90;
@@ -3552,7 +3662,16 @@ export class MixerAudioEngine {
     this.chains.clear();
     this.matrixChains.clear();
     this.mtx1Analyser = null;
+    if (this.fxReverbIrTimer) {
+      clearTimeout(this.fxReverbIrTimer);
+      this.fxReverbIrTimer = null;
+    }
+    if (this.fxPlateIrTimer) {
+      clearTimeout(this.fxPlateIrTimer);
+      this.fxPlateIrTimer = null;
+    }
     this.masterProQFilters = [];
+    this.masterSafetyLimiter = null;
     this.fxSlotInputAnalysers = { 1: null, 2: null, 3: null, 4: null };
     this.fxRouteSignature = '';
     this.masterWorklet = null;
@@ -4312,10 +4431,21 @@ export class MixerAudioEngine {
       limOn?.setValueAtTime(this.speakerLimitEnabled ? 1 : 0, now);
       limCeil?.setValueAtTime(this.speakerLimitCeilingDb, now);
     }
+    if (this.masterSafetyLimiter && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.masterSafetyLimiter.threshold.setTargetAtTime(
+        this.speakerLimitEnabled ? this.speakerLimitCeilingDb : 0,
+        now,
+        0.02,
+      );
+      this.masterSafetyLimiter.ratio.setTargetAtTime(this.speakerLimitEnabled ? 20 : 1, now, 0.02);
+    }
   }
 
   resetLoudnessStats() {
-    this.lufsShortBuf = [];
+    this.lufsRingBuf.fill(0);
+    this.lufsRingIdx = 0;
+    this.lufsRingCount = 0;
     this.lufsIntegratedSum = 0;
     this.lufsIntegratedCount = 0;
     this.masterTruePeakDb = -70;
@@ -4626,7 +4756,8 @@ export class MixerAudioEngine {
     duckingActive: boolean;
     masterLimiterGrDb: number;
   } {
-    const gateClosedMap = new Map<number, boolean>();
+    const gateClosedMap = this.gateClosedMapBuf;
+    gateClosedMap.clear();
     let peakDb = -48;
     let rmsDb = -52;
     let leftPct = 6;
@@ -4664,6 +4795,12 @@ export class MixerAudioEngine {
     correlation = stMaster.correlation;
     this.masterPhaseCorr = correlation;
 
+    // Report fallback safety limiter GR when AudioWorklet is inactive
+    if (!this.masterWorkletActive && this.masterSafetyLimiter) {
+      const fbGr = this.masterSafetyLimiter.reduction;
+      this.masterLimiterGrDb = Number.isFinite(fbGr) ? Math.max(-24, Math.min(0, fbGr)) : 0;
+    }
+
     // 4x oversampled parabolic inter-sample True Peak estimate (dBTP)
     let tpLin = Math.pow(10, peakDb / 20);
     if (this.masterAnalyserL && this.masterAnalyserR) {
@@ -4698,11 +4835,14 @@ export class MixerAudioEngine {
     if (tpDb > this.masterTruePeakHoldDb) this.masterTruePeakHoldDb = tpDb;
     if (tpDb >= -0.1) this.masterClipEvents += 1;
 
-    // LUFS Short-Term (approx 3s rolling window) & Integrated (above -70 LUFS gate)
-    const meanSq = Math.pow(10, rmsDb / 10);
-    this.lufsShortBuf.push(meanSq);
-    if (this.lufsShortBuf.length > 48) this.lufsShortBuf.shift();
-    const shortMean = this.lufsShortBuf.reduce((a, b) => a + b, 0) / Math.max(1, this.lufsShortBuf.length);
+    // LUFS Short-Term (zero-GC ring buffer ~3s rolling window) & Integrated (above -70 LUFS gate)
+    const meanSq = Number.isFinite(rmsDb) ? Math.pow(10, rmsDb / 10) : 0;
+    this.lufsRingBuf[this.lufsRingIdx] = meanSq;
+    this.lufsRingIdx = (this.lufsRingIdx + 1) % this.lufsRingBuf.length;
+    if (this.lufsRingCount < this.lufsRingBuf.length) this.lufsRingCount += 1;
+    let ringSum = 0;
+    for (let k = 0; k < this.lufsRingCount; k++) ringSum += this.lufsRingBuf[k];
+    const shortMean = ringSum / Math.max(1, this.lufsRingCount);
     const shortLufs = shortMean > 1e-8 ? Math.max(-70, Math.round((-0.691 + 10 * Math.log10(shortMean)) * 10) / 10) : -70;
     this.masterShortLufs = shortLufs;
     if (shortLufs > -70) {
@@ -4713,8 +4853,13 @@ export class MixerAudioEngine {
     }
 
     let vocalEnergyActive = false;
-    const duganActiveSet = new Set(this.duganEnabled ? this.duganChannels : []);
-    const duganEnergies = new Map<number, number>();
+    const duganActiveSet = this.duganActiveSetBuf;
+    duganActiveSet.clear();
+    if (this.duganEnabled) {
+      for (let k = 0; k < this.duganChannels.length; k++) duganActiveSet.add(this.duganChannels[k]);
+    }
+    const duganEnergies = this.duganEnergiesBuf;
+    duganEnergies.clear();
     let duganTotalEnergy = 0;
     for (let i = 0; i < channels.length; i++) {
       const ch = channels[i];
@@ -4740,7 +4885,13 @@ export class MixerAudioEngine {
         const binCount = d.preFftData.length;
         const readBandDb = (hz: number) => {
           const idx = Math.max(1, Math.min(binCount - 2, Math.round((hz / nyquist) * binCount)));
-          return (d.preFftData[idx - 1] + d.preFftData[idx] + d.preFftData[idx + 1]) / 3;
+          const a = d.preFftData[idx - 1];
+          const b = d.preFftData[idx];
+          const c = d.preFftData[idx + 1];
+          const safeA = Number.isFinite(a) ? a : -96;
+          const safeB = Number.isFinite(b) ? b : -96;
+          const safeC = Number.isFinite(c) ? c : -96;
+          return (safeA + safeB + safeC) / 3;
         };
         let dynGr = 0;
         if (ch.dynEqOn) {

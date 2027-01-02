@@ -52,13 +52,10 @@ export const SOF_LABELS = [
 
 export const BANK_LAYERS: { id: BankLayerId; label: string }[] = [
   { id: '1-12fx', label: 'HOME' },
-  { id: '1-8', label: 'CH 1-8' },
-  { id: '9-16', label: 'CH 9-16' },
-  { id: '17-24', label: 'CH 17-24' },
+  { id: '13-24', label: 'CH 13-24' },
   { id: '25-32', label: 'CH 25-32' },
   { id: 'GRP', label: 'BUS 1-8' },
   { id: 'AUX', label: 'AUX/MON' },
-  { id: 'FX', label: 'FX RET' },
   { id: 'DCA', label: 'DCA 1-8' },
   { id: 'MATRIX', label: 'MATRIX' },
 ];

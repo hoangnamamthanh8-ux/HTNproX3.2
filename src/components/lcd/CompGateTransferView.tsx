@@ -476,17 +476,12 @@ export const CompGateTransferView: React.FC<CompGateTransferViewProps> = ({
           buf,
         );
         for (let i = 0; i < 44; i++) {
-          const target = Math.max(0.06, live[i] ?? 0.06);
+          const target = Math.max(0, live[i] ?? 0);
           sm[i] = target > sm[i] ? sm[i] * 0.4 + target * 0.6 : sm[i] * 0.86 + target * 0.14;
         }
       } else {
-        // Gentle idle contour proportional to live meter
-        const baseEnergy = Math.max(0.06, dbToMeterPct(sInDb) / 160);
         for (let i = 0; i < 44; i++) {
-          const wave = 0.45 + 0.55 * Math.sin(nowMs * 0.004 + i * 0.55);
-          const tilt = 1 - (i / 44) * 0.45;
-          const target = Math.max(0.06, baseEnergy * wave * tilt);
-          sm[i] = sm[i] * 0.82 + target * 0.18;
+          sm[i] = sm[i] > 0.005 ? sm[i] * 0.78 : 0;
         }
       }
 

@@ -228,13 +228,7 @@ export default function HTNproXUnifiedScreen({ onSyncDsp }) {
         if (st.hasLiveMic && analyserRef.current) {
           analyserRef.current.getFloatFrequencyData(st.spectrum);
         } else {
-          const t = performance.now() * 0.004;
-          for (let i = 0; i < st.spectrum.length; i++) {
-            const freq = (i * 24000) / st.spectrum.length;
-            const base = -48 - Math.log10(Math.max(freq, 20) / 63.8) * 18;
-            const wave = Math.sin(i * 0.15 + t) * 5 + (Math.random() - 0.5) * 6;
-            st.spectrum[i] = Math.max(-90, Math.min(-10, base + wave));
-          }
+          st.spectrum.fill(-90);
         }
         for (let i = 0; i < st.spectrum.length; i++) {
           st.peakHold[i] = st.spectrum[i] > st.peakHold[i] ? st.spectrum[i] : st.peakHold[i] - 0.12;
@@ -523,8 +517,16 @@ export default function HTNproXUnifiedScreen({ onSyncDsp }) {
       if (!meter) return;
       const mCtx = meter.getContext('2d');
       mCtx.clearRect(0, 0, meter.width, meter.height);
-      const activeL = runtimeRef.current.isRunning ? Math.floor(20 + Math.random() * 4) : 0;
-      const activeR = runtimeRef.current.isRunning ? Math.floor(19 + Math.random() * 4) : 0;
+      const st = runtimeRef.current;
+      let peakDb = -90;
+      if (st.isRunning && st.hasLiveMic && analyserRef.current) {
+        for (let i = 0; i < st.spectrum.length; i++) {
+          if (st.spectrum[i] > peakDb) peakDb = st.spectrum[i];
+        }
+      }
+      const norm = st.isRunning && st.hasLiveMic ? Math.max(0, Math.min(1, (peakDb + 90) / 80)) : 0;
+      const activeL = Math.round(norm * 28);
+      const activeR = Math.round(norm * 28);
       for (let i = 0; i < 28; i++) {
         const y = meter.height - 6 - i * 6.5;
         const color = i > 23 ? '#ef4444' : i > 18 ? '#f59e0b' : '#2dd4bf';

@@ -128,6 +128,12 @@ test('bank layers, stereo link partners, and mute groups resolve properly across
   assert.equal(bank12Fx.left.length, 6);
   assert.equal(bank12Fx.mid.length, 6);
 
+  const bank1324 = getActiveBankLayout(channels, '13-24');
+  assert.equal(bank1324.left.length, 6);
+  assert.equal(bank1324.mid.length, 6);
+  assert.equal(bank1324.left[0].id, 13);
+  assert.equal(bank1324.mid[5].id, 24);
+
   const bankDca = getActiveBankLayout(channels, 'DCA');
   assert.equal(bankDca.left.length, 4);
   assert.equal(bankDca.mid.length, 4);

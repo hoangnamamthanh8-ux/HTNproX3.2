@@ -365,12 +365,9 @@ export const MatrixMr32View: React.FC<MatrixMr32ViewProps> = ({
 
   const bankButtons: { layer: BankLayerId; label: string }[] = [
     { layer: '1-12fx', label: 'HOME' },
-    { layer: '1-8', label: 'CH1-8' },
-    { layer: '9-16', label: 'CH9-16' },
-    { layer: '17-24', label: 'CH17-24' },
+    { layer: '13-24', label: 'CH13-24' },
     { layer: '25-32', label: 'CH25-32' },
     { layer: 'GRP', label: 'BUS 1-8' },
-    { layer: 'FX', label: 'FX RET' },
     { layer: 'MATRIX', label: 'MATRIX' },
   ];
 

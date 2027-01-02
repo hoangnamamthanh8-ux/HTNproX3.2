@@ -133,12 +133,12 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
   const panel2Eq15CanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bottom15CanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const peakHoldRef = useRef<number[]>(new Array(96).fill(0.03));
-  const smoothRtaRef = useRef<number[]>(new Array(96).fill(0.03));
-  const smoothPreRtaRef = useRef<number[]>(new Array(96).fill(0.025));
-  const smoothBars31Ref = useRef<number[]>(new Array(31).fill(0.03));
-  const peakBars31Ref = useRef<number[]>(new Array(31).fill(0.03));
-  const bottomRtaRef = useRef<number[]>(new Array(64).fill(0.04));
+  const peakHoldRef = useRef<number[]>(new Array(96).fill(0));
+  const smoothRtaRef = useRef<number[]>(new Array(96).fill(0));
+  const smoothPreRtaRef = useRef<number[]>(new Array(96).fill(0));
+  const smoothBars31Ref = useRef<number[]>(new Array(31).fill(0));
+  const peakBars31Ref = useRef<number[]>(new Array(31).fill(0));
+  const bottomRtaRef = useRef<number[]>(new Array(64).fill(0));
   const spec96BufRef = useRef<number[]>(new Array(96).fill(0));
   const specPre96BufRef = useRef<number[]>(new Array(96).fill(0));
   const spec31BufRef = useRef<number[]>(new Array(31).fill(0));
@@ -581,24 +581,24 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
     const peakFalloff = speedMode === 'fast' ? 0.986 : speedMode === 'slow' ? 0.996 : 0.992;
 
     for (let i = 0; i < N_RTA; i++) {
-      const target = activeSpec ? activeSpec[i] : 0.01;
+      const target = activeSpec ? activeSpec[i] : 0;
       const prev = smoothRtaRef.current[i] || 0;
-      const sm = target > prev ? prev + (target - prev) * atkAlpha : Math.max(0.01, prev * relDecay);
-      smoothRtaRef.current[i] = sm;
-      peakHoldRef.current[i] = holdOn ? Math.max(sm, (peakHoldRef.current[i] || 0) * peakFalloff) : sm;
+      const sm = target > prev ? prev + (target - prev) * atkAlpha : prev * relDecay;
+      smoothRtaRef.current[i] = sm > 0.004 ? sm : 0;
+      peakHoldRef.current[i] = holdOn ? Math.max(smoothRtaRef.current[i], (peakHoldRef.current[i] || 0) * peakFalloff) : smoothRtaRef.current[i];
 
-      const preTarget = preSpec ? preSpec[i] : sm * 0.86;
+      const preTarget = preSpec ? preSpec[i] : 0;
       const prePrev = smoothPreRtaRef.current[i] || 0;
-      smoothPreRtaRef.current[i] =
-        preTarget > prePrev ? prePrev + (preTarget - prePrev) * atkAlpha : Math.max(0.008, prePrev * relDecay);
+      const preSm = preTarget > prePrev ? prePrev + (preTarget - prePrev) * atkAlpha : prePrev * relDecay;
+      smoothPreRtaRef.current[i] = preSm > 0.004 ? preSm : 0;
     }
 
     for (let i = 0; i < 31; i++) {
-      const target = bars31Spec ? bars31Spec[i] : 0.01;
+      const target = bars31Spec ? bars31Spec[i] : 0;
       const prev = smoothBars31Ref.current[i] || 0;
-      const sm = target > prev ? prev + (target - prev) * atkAlpha : Math.max(0.01, prev * relDecay);
-      smoothBars31Ref.current[i] = sm;
-      peakBars31Ref.current[i] = holdOn ? Math.max(sm, (peakBars31Ref.current[i] || 0) * peakFalloff) : sm;
+      const sm = target > prev ? prev + (target - prev) * atkAlpha : prev * relDecay;
+      smoothBars31Ref.current[i] = sm > 0.004 ? sm : 0;
+      peakBars31Ref.current[i] = holdOn ? Math.max(smoothBars31Ref.current[i], (peakBars31Ref.current[i] || 0) * peakFalloff) : smoothBars31Ref.current[i];
     }
 
     const botY = padT + plotH;
@@ -618,7 +618,8 @@ export const MetersHomeView: React.FC<MetersHomeViewProps> = ({
       for (let i = 0; i < N_RTA; i++) {
         const bx = padL + i * barStep + 0.6;
         const val = Math.min(0.96, smoothRtaRef.current[i] || 0);
-        const bh = Math.max(2, val * plotH * 0.94);
+        if (val <= 0.004) continue;
+        const bh = val * plotH * 0.94;
         const by = botY - bh;
 
         // Solid electric-blue jumping bar

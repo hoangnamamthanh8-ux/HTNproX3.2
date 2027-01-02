@@ -69,7 +69,7 @@ export default defineConfig(() => {
                 maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
               },
               devOptions: {
-                enabled: true,
+                enabled: process.env.DISABLE_HMR !== 'true',
                 type: 'module',
               },
             }),
@@ -88,6 +88,25 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+        },
+      },
+      {
+        name: 'disable-hmr-client-connect',
+        apply: 'serve',
+        transform(code: string, id: string) {
+          if (process.env.DISABLE_HMR !== 'true') {
+            return null;
+          }
+          if (id.includes('vite/dist/client/client.mjs') || id.includes('/@vite/client')) {
+            const patched = code.replace(
+              'transport.connect(createHMRHandler(handleMessage));',
+              '/* HMR disabled: skip WebSocket connection */',
+            );
+            if (patched !== code) {
+              return { code: patched, map: null };
+            }
+          }
+          return null;
         },
       },
     ] as PluginOption[],

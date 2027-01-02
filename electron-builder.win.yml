@@ -4,6 +4,7 @@ copyright: Copyright © 2026 HTNproX Audio
 electronVersion: 22.3.27
 asar: true
 npmRebuild: false
+forceCodeSigning: false
 
 directories:
   output: release-win
@@ -15,6 +16,8 @@ files:
   - build/icon.ico
   - build/icon.png
   - package.json
+  - "!node_modules/**/*"
+  - "!**/*.map"
 
 extraResources:
   - from: build
@@ -29,6 +32,7 @@ extraMetadata:
 win:
   icon: build/icon.ico
   requestedExecutionLevel: asInvoker
+  verifyUpdateCodeSignature: false
   artifactName: ${productName}-${version}-win-${arch}-portable.${ext}
   target:
     - target: nsis

@@ -9,7 +9,15 @@ cd /d "%~dp0"
 
 where node >nul 2>nul
 if errorlevel 1 (
-  echo [LOI] Khong tim thay Node.js! Hay cai Node.js LTS tai https://nodejs.org
+  echo [LOI] Khong tim thay Node.js! Hay cai Node.js LTS ^>= 18 tai https://nodejs.org
+  pause
+  exit /b 1
+)
+
+for /f "tokens=1 delims=v." %%v in ('node -v') do set NODE_MAJOR=%%v
+if not defined NODE_MAJOR set NODE_MAJOR=0
+if %NODE_MAJOR% LSS 18 (
+  echo [LOI] Phien ban Node.js qua cu ^(can ^>= 18^). Hay nang cap tai https://nodejs.org
   pause
   exit /b 1
 )
@@ -22,10 +30,10 @@ if exist package-lock.json (
 )
 if errorlevel 1 goto :err
 
-node scripts/ensure-build-assets.mjs
+call node scripts/ensure-build-assets.mjs
 if errorlevel 1 goto :err
 
-node scripts/build-desktop.mjs --win
+call node scripts/build-desktop.mjs --win
 if errorlevel 1 goto :err
 
 echo.
@@ -37,6 +45,9 @@ exit /b 0
 
 :err
 echo.
-echo [LOI] Qua trinh build Windows .exe gap su co. Vui long kiem tra Node.js ^>= 18 va mang Internet.
+echo [LOI] Qua trinh build Windows .exe gap su co.
+echo  - Kiem tra Node.js ^>= 18 va ket noi Internet.
+echo  - Dong ung dung HTNproX X32 neu dang mo ^(tranh khoa file trong release-win\^).
+echo  - Tam tat Windows Defender neu bao chan rcedit/makensis khi dong goi.
 pause
 exit /b 1

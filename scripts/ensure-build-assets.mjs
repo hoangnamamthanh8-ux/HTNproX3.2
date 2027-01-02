@@ -328,7 +328,7 @@ function buildIco(items) {
 
   for (const { size, png, rgba } of items) {
     let imgData;
-    if (size >= 128) {
+    if (size >= 256) {
       imgData = png;
     } else {
       const bih = Buffer.alloc(40);
@@ -562,10 +562,36 @@ export function ensureBuildAssets(rootDir = process.cwd(), { force = false } = {
     }
   };
 
+  const icoIsWinCompatible = (p) => {
+    try {
+      const buf = fs.readFileSync(p);
+      if (buf.length < 22 || buf.readUInt16LE(0) !== 0 || buf.readUInt16LE(2) !== 1) return false;
+      const count = buf.readUInt16LE(4);
+      if (count < 4 || buf.length < 6 + count * 16) return false;
+      for (let i = 0; i < count; i++) {
+        const off = 6 + i * 16;
+        const w = buf[off] || 256;
+        const imgOff = buf.readUInt32LE(off + 12);
+        if (imgOff + 4 > buf.length) return false;
+        const isPng =
+          buf[imgOff] === 0x89 &&
+          buf[imgOff + 1] === 0x50 &&
+          buf[imgOff + 2] === 0x4e &&
+          buf[imgOff + 3] === 0x47;
+        // Microsoft ICO spec & NSIS/rcedit prefer DIB/BMP for sizes < 256 and PNG only for 256px
+        if (w < 256 && isPng) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const needIcons =
     force ||
     !hasNonEmpty(iconPngPath) ||
     !hasNonEmpty(iconIcoPath) ||
+    !icoIsWinCompatible(iconIcoPath) ||
     !hasNonEmpty(iconIcnsPath) ||
     !icnsHasRetinaChunks(iconIcnsPath) ||
     isStaleComparedToLogo(iconPngPath) ||
@@ -614,7 +640,12 @@ export function ensureBuildAssets(rootDir = process.cwd(), { force = false } = {
       icoItems.push({ size: s, png, rgba });
     }
 
-    if (force || !hasNonEmpty(iconIcoPath) || isStaleComparedToLogo(iconIcoPath)) {
+    if (
+      force ||
+      !hasNonEmpty(iconIcoPath) ||
+      !icoIsWinCompatible(iconIcoPath) ||
+      isStaleComparedToLogo(iconIcoPath)
+    ) {
       const icoBytes = buildIco(icoItems);
       fs.writeFileSync(iconIcoPath, icoBytes);
       console.log(`[build-assets] Generated ${path.relative(rootDir, iconIcoPath)} (${icoBytes.length} bytes)`);

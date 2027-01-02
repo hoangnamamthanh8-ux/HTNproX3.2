@@ -6,7 +6,7 @@
  *   node scripts/build-desktop.mjs --mac          (macOS arm64 & x64: .dmg + .zip on macOS, .app + .zip on Linux/Win)
  *   node scripts/build-desktop.mjs --win --mac    (Build both Windows and macOS targets)
  */
-import { execSync } from 'child_process';
+import { execSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { ensureBuildAssets } from './ensure-build-assets.mjs';
@@ -51,17 +51,76 @@ function hasCommand(cmd) {
   }
 }
 
+function hasValidElectronInstall() {
+  const electronDir = path.join(rootDir, 'node_modules', 'electron');
+  const pkgPath = path.join(electronDir, 'package.json');
+  const pathTxt = path.join(electronDir, 'path.txt');
+  const distDir = path.join(electronDir, 'dist');
+  if (!fs.existsSync(pkgPath) || !fs.existsSync(distDir)) return false;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    if (pkg.version !== '22.3.27') return false;
+    if (fs.existsSync(pathTxt)) {
+      const binRel = fs.readFileSync(pathTxt, 'utf8').trim();
+      if (!binRel || !fs.existsSync(path.join(distDir, binRel))) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const builderCli = path.join(rootDir, 'node_modules', 'electron-builder', 'cli.js');
+
+function runElectronBuilder(ebArgs) {
+  if (!fs.existsSync(builderCli)) {
+    throw new Error(`electron-builder CLI not found at ${builderCli}`);
+  }
+  const result = spawnSync(process.execPath, [builderCli, ...ebArgs], {
+    stdio: 'inherit',
+    cwd: rootDir,
+    env,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`electron-builder exited with code ${result.status ?? 'unknown'}`);
+  }
+}
+
+function prepareCleanElectronAppDir() {
+  const stageDir = path.join(rootDir, '.tmp-electron-app');
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  fs.mkdirSync(stageDir, { recursive: true });
+
+  const rootPkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  const minimalPkg = {
+    name: rootPkg.name || 'htnprox-x32-console',
+    productName: 'HTNproX X32',
+    version: rootPkg.version || '1.0.0',
+    description: rootPkg.description || 'HTNproX X32 Vintage Console 32CH',
+    author: rootPkg.author || 'HTNproX Audio',
+    main: 'electron/main.cjs',
+    private: true,
+  };
+  fs.writeFileSync(path.join(stageDir, 'package.json'), JSON.stringify(minimalPkg, null, 2), 'utf8');
+  fs.cpSync(path.join(rootDir, 'dist'), path.join(stageDir, 'dist'), { recursive: true, force: true });
+  fs.cpSync(path.join(rootDir, 'electron'), path.join(stageDir, 'electron'), { recursive: true, force: true });
+  fs.cpSync(path.join(rootDir, 'build'), path.join(stageDir, 'build'), { recursive: true, force: true });
+  return stageDir;
+}
+
 const env = {
   ...process.env,
   ELECTRON_BUILD: 'true',
   CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY || 'false',
 };
+delete env.ELECTRON_SKIP_BINARY_DOWNLOAD;
 
 console.log('[1/3] Building Vite production bundle (ELECTRON_BUILD=true)...');
 execSync('npm run build', { stdio: 'inherit', cwd: rootDir, env });
 
-const hasElectron = fs.existsSync(path.join(rootDir, 'node_modules', 'electron'));
-const hasBuilder = fs.existsSync(path.join(rootDir, 'node_modules', 'electron-builder'));
+const hasElectron = hasValidElectronInstall();
+const hasBuilder = fs.existsSync(builderCli);
 if (!hasElectron || !hasBuilder) {
   console.log('[2/3] Installing Electron 22.3.27 LTS & electron-builder 24.13.3 (--no-save --legacy-peer-deps)...');
   execSync('npm install --no-save --legacy-peer-deps --no-audit --no-fund electron@22.3.27 electron-builder@24.13.3', {
@@ -70,7 +129,7 @@ if (!hasElectron || !hasBuilder) {
     env,
   });
 } else {
-  console.log('[2/3] Electron & electron-builder already installed.');
+  console.log('[2/3] Electron 22.3.27 & electron-builder already installed.');
 }
 
 function detachStaleMacVolumes() {
@@ -152,29 +211,56 @@ if (isWinTarget) {
       ...(wantIa32 ? ['ia32'] : []),
     ];
   }
-  const archFlags = winArches.map((a) => `--${a}`).join(' ');
+  const archFlags = winArches.map((a) => `--${a}`);
   const canRunWineOrWin = process.platform === 'win32' || hasCommand('wine') || hasCommand('wine64');
+  const stageDir = prepareCleanElectronAppDir();
+  const baseConfigArgs = [
+    '--config',
+    winConfig,
+    `-c.directories.app=${stageDir}`,
+    `-c.directories.output=${winOutDir}`,
+    '-c.directories.buildResources=build',
+    '-c.forceCodeSigning=false',
+    '-c.npmRebuild=false',
+  ];
 
-  if (canRunWineOrWin) {
-    console.log(`[3/3] Packaging Windows 7+ Setup & Portable (.exe ${winArches.join(', ')}) using ${winConfig}...`);
-    execSync(`npx electron-builder --win nsis portable ${archFlags} --config ${winConfig}`, {
-      stdio: 'inherit',
-      cwd: rootDir,
-      env,
-    });
-  } else {
-    console.log(
-      `[3/3] Wine is not installed on ${process.platform}; packaging Windows Portable (.zip + unpacked .exe for ${winArches.join(', ')})...`,
-    );
-    console.log('      (Run BUILD_WIN_EXE.bat on Windows or trigger GitHub Actions "Build Windows EXE (Separate)" for Setup .exe)');
-    execSync(
-      `npx electron-builder --win zip ${archFlags} -c.win.signAndEditExecutable=false --config ${winConfig}`,
-      {
-        stdio: 'inherit',
-        cwd: rootDir,
-        env,
-      },
-    );
+  try {
+    if (canRunWineOrWin) {
+      console.log(`[3/3] Packaging Windows 7+ Setup & Portable (.exe ${winArches.join(', ')}) using ${winConfig}...`);
+      try {
+        runElectronBuilder(['--win', 'nsis', 'portable', ...archFlags, ...baseConfigArgs]);
+      } catch (firstErr) {
+        console.warn(
+          '[WARN] Standard Windows packaging failed (often winCodeSign symlink privilege error without Admin/Developer Mode). Retrying with -c.win.signAndEditExecutable=false...',
+          firstErr instanceof Error ? firstErr.message : String(firstErr),
+        );
+        for (const arch of winArches) {
+          console.log(`[3/3] Fallback packaging Windows (${arch}) Setup & Portable .exe...`);
+          runElectronBuilder([
+            '--win',
+            'nsis',
+            'portable',
+            `--${arch}`,
+            '-c.win.signAndEditExecutable=false',
+            ...baseConfigArgs,
+          ]);
+        }
+      }
+    } else {
+      console.log(
+        `[3/3] Wine is not installed on ${process.platform}; packaging Windows Portable (.zip + unpacked .exe for ${winArches.join(', ')})...`,
+      );
+      console.log('      (Run BUILD_WIN_EXE.bat on Windows or trigger GitHub Actions "Build Windows EXE (Separate)" for Setup .exe)');
+      runElectronBuilder([
+        '--win',
+        'zip',
+        ...archFlags,
+        '-c.win.signAndEditExecutable=false',
+        ...baseConfigArgs,
+      ]);
+    }
+  } finally {
+    fs.rmSync(stageDir, { recursive: true, force: true });
   }
 }
 

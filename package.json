@@ -22,7 +22,7 @@
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "lint": "tsc --noEmit",
     "verify:desktop": "node scripts/verify-desktop.mjs",
-    "test": "esbuild src/utils/dspMath.test.ts --bundle --platform=node --format=esm --outfile=/tmp/dspMath.test.mjs && node --test /tmp/dspMath.test.mjs"
+    "test": "node scripts/run-tests.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.11.1",

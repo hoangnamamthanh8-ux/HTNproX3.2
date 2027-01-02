@@ -5,7 +5,7 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
   static get parameterDescriptors() {
     return [
       { name: 'limiterOn', defaultValue: 1, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
-      { name: 'limiterCeilingDb', defaultValue: -1.5, minValue: -12, maxValue: 0, automationRate: 'k-rate' },
+      { name: 'limiterCeilingDb', defaultValue: -0.5, minValue: -12, maxValue: 0, automationRate: 'k-rate' },
       { name: 'stereoWidth', defaultValue: 1, minValue: 0, maxValue: 2, automationRate: 'k-rate' },
       { name: 'monoizer', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'trIntensity', defaultValue: 0, minValue: 0, maxValue: 100, automationRate: 'k-rate' },
@@ -48,21 +48,38 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
 
     const limiterOn = parameters.limiterOn[0] >= 0.5;
     const ceilingLin = Math.pow(10, parameters.limiterCeilingDb[0] / 20);
-    const width = parameters.monoizer[0] >= 0.5 ? 0 : parameters.stereoWidth[0];
+    const monoizer = parameters.monoizer[0] >= 0.5;
+    const width = monoizer ? 0 : parameters.stereoWidth[0];
+    const hasWidth = monoizer || Math.abs(width - 1) > 0.001;
     const trScale = parameters.trIntensity[0] / 100;
+    const hasTr = trScale > 0.01;
     const trAtkAmt = (parameters.trAtk[0] / 100) * trScale;
     const trSusAmt = (parameters.trSustain[0] / 100) * trScale;
     const clipperOn = parameters.clipperOn[0] >= 0.5;
     const clipThr = Math.pow(10, parameters.clipThrDb[0] / 20);
+    const hasClip = clipperOn && clipThr > 0.01;
     const clipMode = Math.round(parameters.clipMode[0]);
 
-    const sr = typeof sampleRate === 'number' && sampleRate > 8000 ? sampleRate : 48000;
-    const fastAtkCoef = 1 - Math.exp(-1 / (0.0025 * sr));
-    const slowRelCoef = 1 - Math.exp(-1 / (0.045 * sr));
-    const limFastAtkCoef = 1 - Math.exp(-1 / (0.00035 * sr));
-    const limSoftAtkCoef = 1 - Math.exp(-1 / (0.0018 * sr));
-    const limNormRelCoef = 1 - Math.exp(-1 / (0.075 * sr));
-    const limDeepRelCoef = 1 - Math.exp(-1 / (0.145 * sr));
+    const sr = typeof sampleRate === 'number' && sampleRate > 8000 ? sampleRate : 44100;
+    const fastAtkCoef = hasTr ? 1 - Math.exp(-1 / (0.0025 * sr)) : 0;
+    const slowRelCoef = hasTr ? 1 - Math.exp(-1 / (0.045 * sr)) : 0;
+    const limFastAtkCoef = limiterOn ? 1 - Math.exp(-1 / (0.00025 * sr)) : 0;
+    const limSoftAtkCoef = limiterOn ? 1 - Math.exp(-1 / (0.0008 * sr)) : 0;
+    const limNormRelCoef = limiterOn ? 1 - Math.exp(-1 / (0.055 * sr)) : 0;
+    const limDeepRelCoef = limiterOn ? 1 - Math.exp(-1 / (0.11 * sr)) : 0;
+    // Sample-rate-scaled DC blocker pole (~6 Hz cutoff at both 44.1 kHz and 48 kHz)
+    const dcR = Math.exp((-2 * Math.PI * 6.0) / sr);
+    const invClipThr = hasClip ? 1 / clipThr : 1;
+    const telemetryInterval = Math.max(1024, Math.round(sr * 0.04));
+
+    let dcInL = this.dcInPrevL;
+    let dcInR = this.dcInPrevR;
+    let dcOutL = this.dcOutPrevL;
+    let dcOutR = this.dcOutPrevR;
+    let fastEnv = this.fastEnv;
+    let slowEnv = this.slowEnv;
+    let limGain = this.limGain;
+    let minLimGain = this.minLimGain;
 
     for (let i = 0; i < len; i++) {
       let l = inL[i];
@@ -70,73 +87,90 @@ class HTNProXMasterDspProcessor extends AudioWorkletProcessor {
       if (!Number.isFinite(l)) l = 0;
       if (!Number.isFinite(r)) r = 0;
 
-      // M/S Stereo Width & Monoizer
-      const mid = 0.5 * (l + r);
-      const side = 0.5 * (l - r) * width;
-      l = mid + side;
-      r = mid - side;
+      // M/S Stereo Width & Monoizer (skipped in unity stereo mode to reduce CPU load)
+      if (hasWidth) {
+        const mid = 0.5 * (l + r);
+        const side = 0.5 * (l - r) * width;
+        l = mid + side;
+        r = mid - side;
+      }
 
       // Transient Shaper (sample-rate-aware fast vs slow envelope differential)
-      if (trScale > 0.01) {
+      if (hasTr) {
         const absMax = Math.max(Math.abs(l), Math.abs(r));
-        this.fastEnv += (absMax - this.fastEnv) * fastAtkCoef;
-        this.slowEnv += (absMax - this.slowEnv) * slowRelCoef;
-        const diff = this.fastEnv - this.slowEnv;
+        fastEnv += (absMax - fastEnv) * fastAtkCoef;
+        slowEnv += (absMax - slowEnv) * slowRelCoef;
+        const diff = fastEnv - slowEnv;
         const atkMod = diff > 0 ? 1 + Math.min(0.45, Math.max(-0.35, diff * 3.5 * trAtkAmt)) : 1;
-        const susMod = diff <= 0 && this.slowEnv > 0.004 ? 1 + Math.min(0.35, Math.max(-0.35, trSusAmt * 0.35)) : 1;
+        const susMod = diff <= 0 && slowEnv > 0.004 ? 1 + Math.min(0.35, Math.max(-0.35, trSusAmt * 0.35)) : 1;
         const trGain = Math.max(0.55, Math.min(1.55, atkMod * susMod));
         l *= trGain;
         r *= trGain;
       }
 
       // Studio Clipper (0: Smooth, 1: Hard Brickwall, 2: Tape)
-      if (clipperOn && clipThr > 0.01) {
-        const inv = 1 / clipThr;
+      if (hasClip) {
         if (clipMode === 1) {
           l = Math.max(-clipThr, Math.min(clipThr, l));
           r = Math.max(-clipThr, Math.min(clipThr, r));
         } else if (clipMode === 2) {
-          l = clipThr * Math.tanh(l * inv * 1.12);
-          r = clipThr * Math.tanh(r * inv * 1.12);
+          l = clipThr * Math.tanh(l * invClipThr * 1.12);
+          r = clipThr * Math.tanh(r * invClipThr * 1.12);
         } else {
-          l = clipThr * Math.tanh(l * inv);
-          r = clipThr * Math.tanh(r * inv);
+          l = clipThr * Math.tanh(l * invClipThr);
+          r = clipThr * Math.tanh(r * invClipThr);
         }
       }
 
-      // 1st-Order DC Blocker (keeps subwoofer excursion clean after asymmetric/tape clipping)
-      const dcL = l - this.dcInPrevL + 0.9992 * this.dcOutPrevL;
-      this.dcInPrevL = l;
-      this.dcOutPrevL = dcL;
-      l = dcL;
+      // 1st-Order DC Blocker (removes USB interface DC offset & asymmetric clip bias)
+      const nextDcL = l - dcInL + dcR * dcOutL;
+      dcInL = l;
+      dcOutL = Math.abs(nextDcL) < 1e-18 ? 0 : nextDcL;
+      l = dcOutL;
 
-      const dcR = r - this.dcInPrevR + 0.9992 * this.dcOutPrevR;
-      this.dcInPrevR = r;
-      this.dcOutPrevR = dcR;
-      r = dcR;
+      const nextDcR = r - dcInR + dcR * dcOutR;
+      dcInR = r;
+      dcOutR = Math.abs(nextDcR) < 1e-18 ? 0 : nextDcR;
+      r = dcOutR;
 
-      // True-Peak Soft-Knee Limiter with transparent musical attack/release (no LF waveform pumping)
+      // Safety pre-clamp protects speakers/limiter from rare USB hot-plug spikes
+      if (l > 4) l = 4;
+      else if (l < -4) l = -4;
+      if (r > 4) r = 4;
+      else if (r < -4) r = -4;
+
+      // True-Peak Soft-Knee Limiter (transparent attack/release prevents choking/pumping)
       if (limiterOn) {
         const peak = Math.max(Math.abs(l), Math.abs(r));
         const targetGain = peak > ceilingLin ? ceilingLin / (peak + 1e-9) : 1.0;
-        const isHeavyOvershoot = peak > ceilingLin * 1.08;
-        const attackCoef = isHeavyOvershoot ? limFastAtkCoef : limSoftAtkCoef;
-        const releaseCoef = this.limGain < 0.8 ? limDeepRelCoef : limNormRelCoef;
-        const coef = targetGain < this.limGain ? attackCoef : releaseCoef;
-        this.limGain += (targetGain - this.limGain) * coef;
-        if (this.limGain < this.minLimGain) this.minLimGain = this.limGain;
-        l *= this.limGain;
-        r *= this.limGain;
+        const attackCoef = peak > ceilingLin * 1.08 ? limFastAtkCoef : limSoftAtkCoef;
+        const releaseCoef = limGain < 0.8 ? limDeepRelCoef : limNormRelCoef;
+        const coef = targetGain < limGain ? attackCoef : releaseCoef;
+        limGain += (targetGain - limGain) * coef;
+        if (limGain > 0.9999 && targetGain >= 1.0) limGain = 1.0;
+        if (limGain < minLimGain) minLimGain = limGain;
+        l *= limGain;
+        r *= limGain;
       } else {
-        this.limGain = 1;
+        limGain = 1.0;
       }
 
       outL[i] = Number.isFinite(l) ? l : 0;
       if (outR !== outL) outR[i] = Number.isFinite(r) ? r : 0;
     }
 
+    // Flush tiny denormals to 0 so 44.1 kHz audio thread never stalls on subnormals
+    this.dcInPrevL = Math.abs(dcInL) < 1e-18 ? 0 : dcInL;
+    this.dcInPrevR = Math.abs(dcInR) < 1e-18 ? 0 : dcInR;
+    this.dcOutPrevL = Math.abs(dcOutL) < 1e-18 ? 0 : dcOutL;
+    this.dcOutPrevR = Math.abs(dcOutR) < 1e-18 ? 0 : dcOutR;
+    this.fastEnv = fastEnv < 1e-18 ? 0 : fastEnv;
+    this.slowEnv = slowEnv < 1e-18 ? 0 : slowEnv;
+    this.limGain = Number.isFinite(limGain) ? limGain : 1;
+    this.minLimGain = Number.isFinite(minLimGain) ? minLimGain : 1;
+
     this.telemetrySamples += len;
-    if (this.telemetrySamples >= 1920) {
+    if (this.telemetrySamples >= telemetryInterval) {
       const grDb =
         limiterOn && this.minLimGain < 0.9999
           ? Math.max(-24, 20 * Math.log10(Math.max(1e-4, this.minLimGain)))

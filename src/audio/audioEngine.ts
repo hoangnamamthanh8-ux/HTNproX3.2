@@ -166,7 +166,7 @@ export class MixerAudioEngine {
   masterPreAnalyser: AnalyserNode | null = null;
   masterCompressor: DynamicsCompressorNode | null = null;
   masterPostCompBus: GainNode | null = null;
-  private masterCompBypassed = true;
+  private masterTailSig = '00';
   masterWorklet: AudioWorkletNode | null = null;
   masterWorkletActive = false;
   masterLimiterGrDb = 0;
@@ -445,6 +445,15 @@ export class MixerAudioEngine {
     }
 
     const ctx = this.ctx;
+    ctx.onstatechange = () => {
+      if (
+        this.ctx === ctx &&
+        this.isAudioRunning &&
+        (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted')
+      ) {
+        void ctx.resume().catch(() => {});
+      }
+    };
     this.appliedSampleRate = ctx.sampleRate;
     this.appliedLatencyHint = this.preferredLatencyHint;
     this.appliedBufferSamples = this.preferredBufferSamples;
@@ -625,14 +634,11 @@ export class MixerAudioEngine {
       mTail = gf;
     });
     mTail.connect(this.masterSubDelay);
-    this.masterSubDelay.connect(this.masterSubOctShelf);
-    this.masterSubOctShelf.connect(this.masterMidSculpt);
-    this.masterMidSculpt.connect(this.masterExciterShelf);
     this.masterPostCompBus = ctx.createGain();
     this.masterPostCompBus.gain.value = 1;
-    this.masterCompBypassed = true;
-    // Bypass masterCompressor by default (eliminates ~6ms Web Audio lookahead delay & soft-knee coloration)
-    this.masterExciterShelf.connect(this.masterPostCompBus);
+    this.masterTailSig = '00';
+    // Bypass inactive master insert tone EQ & compressor by default for a clean transparent main bus
+    this.masterSubDelay.connect(this.masterPostCompBus);
     this.masterPostCompBus.connect(this.masterAnalyser);
     this.defaultOutGain = ctx.createGain();
     this.defaultOutGain.gain.value = this.defaultDestinationMuted ? 0 : 1;
@@ -1025,7 +1031,8 @@ export class MixerAudioEngine {
         lpf.type = 'lowpass';
 
         const eqLow = ctx.createBiquadFilter();
-        eqLow.type = 'lowshelf';
+        eqLow.type = ch.kind === 'fx' ? 'peaking' : 'lowshelf';
+        if (ch.kind === 'fx') eqLow.Q.value = 1.0;
         const eqLoMid = ctx.createBiquadFilter();
         eqLoMid.type = 'peaking';
         eqLoMid.Q.value = 1.4;
@@ -3420,19 +3427,37 @@ export class MixerAudioEngine {
     }
 
     const masterCompActive = masterCompRatio > 1.01 && masterCompThr < -0.05;
-    if (this.masterExciterShelf && this.masterCompressor && this.masterPostCompBus) {
-      if (masterCompActive === this.masterCompBypassed) {
-        try { this.masterExciterShelf.disconnect(this.masterPostCompBus); } catch { /* ignore */ }
-        try { this.masterExciterShelf.disconnect(this.masterCompressor); } catch { /* ignore */ }
-        try { this.masterCompressor.disconnect(this.masterPostCompBus); } catch { /* ignore */ }
-        if (masterCompActive) {
-          this.masterExciterShelf.connect(this.masterCompressor);
-          this.masterCompressor.connect(this.masterPostCompBus);
-          this.masterCompBypassed = false;
-        } else {
-          this.masterExciterShelf.connect(this.masterPostCompBus);
-          this.masterCompBypassed = true;
-        }
+    const masterToneActive =
+      Math.abs(subShelfDb) >= 0.05 || Math.abs(midPeakDb) >= 0.05 || Math.abs(hiShelfDb) >= 0.05;
+    const nextTailSig = `${masterToneActive ? 1 : 0}${masterCompActive ? 1 : 0}`;
+    if (
+      nextTailSig !== this.masterTailSig &&
+      this.masterSubDelay &&
+      this.masterSubOctShelf &&
+      this.masterMidSculpt &&
+      this.masterExciterShelf &&
+      this.masterCompressor &&
+      this.masterPostCompBus
+    ) {
+      this.masterTailSig = nextTailSig;
+      try { this.masterSubDelay.disconnect(); } catch { /* ignore */ }
+      try { this.masterSubOctShelf.disconnect(); } catch { /* ignore */ }
+      try { this.masterMidSculpt.disconnect(); } catch { /* ignore */ }
+      try { this.masterExciterShelf.disconnect(); } catch { /* ignore */ }
+      try { this.masterCompressor.disconnect(); } catch { /* ignore */ }
+
+      let tail: AudioNode = this.masterSubDelay;
+      if (masterToneActive) {
+        tail.connect(this.masterSubOctShelf);
+        this.masterSubOctShelf.connect(this.masterMidSculpt);
+        this.masterMidSculpt.connect(this.masterExciterShelf);
+        tail = this.masterExciterShelf;
+      }
+      if (masterCompActive) {
+        tail.connect(this.masterCompressor);
+        this.masterCompressor.connect(this.masterPostCompBus);
+      } else {
+        tail.connect(this.masterPostCompBus);
       }
     }
 
@@ -3485,7 +3510,8 @@ export class MixerAudioEngine {
 
   async resumeAudio(): Promise<AudioContextState | 'uninitialized'> {
     if (!this.ctx) return 'uninitialized';
-    if (this.ctx.state === 'suspended') {
+    const state = this.ctx.state as string;
+    if (state === 'suspended' || state === 'interrupted') {
       try {
         await withTimeout(this.ctx.resume(), 2000, 'AudioContext.resume');
       } catch {
@@ -3510,6 +3536,11 @@ export class MixerAudioEngine {
     }
     if (this.ctx) {
       try {
+        this.ctx.onstatechange = null;
+      } catch {
+        // ignore
+      }
+      try {
         await withTimeout(this.ctx.close(), 2000, 'AudioContext.close');
       } catch {
         // ignore close timeout/error
@@ -3526,6 +3557,7 @@ export class MixerAudioEngine {
     this.fxRouteSignature = '';
     this.masterWorklet = null;
     this.masterWorkletActive = false;
+    this.masterTailSig = '00';
     this.masterLimiterGrDb = 0;
     this.defaultOutGain = null;
     this.driveOutSum = null;
@@ -3560,6 +3592,68 @@ export class MixerAudioEngine {
     }
     await this.teardownContextOnly();
     return { recreated: true, sampleRate: this.preferredSampleRate, pendingRestart: false };
+  }
+
+  async resetContextKeepingExternalStream(
+    profile: WinAudioProfile,
+    bufferSamples: AudioBufferSize = this.preferredBufferSamples,
+    customLatencyMs: number | null = this.preferredCustomLatencyMs,
+    excludeStream?: MediaStream,
+  ): Promise<{
+    recreated: boolean;
+    sampleRate: number;
+    activeOutputs: { deviceId: string; bus: OutputBusTarget }[];
+  }> {
+    this.setWinAudioProfile(profile, bufferSamples, customLatencyMs);
+    const activeOutputs = Array.from(this.outputSinks.entries()).map(([deviceId, entry]) => ({
+      deviceId,
+      bus: entry.bus,
+    }));
+    if (!this.ctx) {
+      return { recreated: false, sampleRate: this.preferredSampleRate, activeOutputs: [] };
+    }
+    for (const [devId, route] of Array.from(this.splitInputRoutes.entries())) {
+      try {
+        route.gains.forEach((g) => g.disconnect());
+        route.splitter?.disconnect();
+        route.source.disconnect();
+        if (route.stream !== excludeStream) {
+          route.stream.getTracks().forEach((t) => {
+            t.onended = null;
+            t.stop();
+          });
+        }
+      } catch {
+        // ignore
+      }
+      this.splitInputRoutes.delete(devId);
+    }
+    for (const [chId, entry] of Array.from(this.micStreams.entries())) {
+      try {
+        entry.node.disconnect();
+        if (entry.stream !== excludeStream) {
+          entry.stream.getTracks().forEach((t) => {
+            t.onended = null;
+            t.stop();
+          });
+        }
+      } catch {
+        // ignore
+      }
+      this.micStreams.delete(chId);
+    }
+    this.usbAudioStream = null;
+    this.usbAudioSourceNode = null;
+    this.usbAudioSplitter = null;
+    for (const out of activeOutputs) {
+      this.stopOutputSink(out.deviceId);
+    }
+    await this.teardownContextOnly();
+    return {
+      recreated: true,
+      sampleRate: this.preferredSampleRate,
+      activeOutputs,
+    };
   }
 
   async forceRecreateContextForLatency(
@@ -3804,19 +3898,52 @@ export class MixerAudioEngine {
     let splitter: ChannelSplitterNode | null = null;
     let source: MediaStreamAudioSourceNode;
     try {
+      if (track && typeof track.applyConstraints === 'function') {
+        void track
+          .applyConstraints({
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          })
+          .catch(() => {});
+      }
       source = this.ctx.createMediaStreamSource(stream);
+      // Prevent Chromium from applying speaker-matrix downmix ((L+R)*0.5) on multi-channel USB interfaces
+      try {
+        source.channelInterpretation = 'discrete';
+      } catch {
+        // ignore
+      }
       if (routedChannels.length === 1) {
         const chId = routedChannels[0];
         const chain = this.chains.get(chId)!;
         const tapGain = this.ctx.createGain();
         tapGain.gain.value = 1;
-        source.connect(tapGain);
+        if (detectedCh >= 2) {
+          // Extract discrete Input 1 (L) cleanly instead of summing an open Input 2 (R)
+          splitter = this.ctx.createChannelSplitter(Math.max(2, detectedCh));
+          try {
+            splitter.channelInterpretation = 'discrete';
+          } catch {
+            // ignore
+          }
+          source.connect(splitter);
+          splitter.connect(tapGain, 0);
+          this.usbAudioSplitter = splitter;
+        } else {
+          source.connect(tapGain);
+        }
         tapGain.connect(chain.inputGain);
         gains.push(tapGain);
         this.micStreams.set(chId, { stream, node: tapGain, deviceId: opts.deviceId });
       } else {
         const splitterCount = Math.max(2, detectedCh);
         splitter = this.ctx.createChannelSplitter(splitterCount);
+        try {
+          splitter.channelInterpretation = 'discrete';
+        } catch {
+          // ignore
+        }
         source.connect(splitter);
         this.usbAudioSplitter = splitter;
         routedChannels.forEach((chId, idx) => {
@@ -3844,12 +3971,22 @@ export class MixerAudioEngine {
       return { routedChannels: [], channelCount: detectedCh, sampleRate, latencyMs, sampleRateMismatch };
     }
 
-    if (track && opts.onEnded) {
-      const cb = opts.onEnded;
-      track.onended = () => {
-        this.stopInputDeviceByDeviceId(opts.deviceId);
-        cb(opts.deviceId, opts.label);
+    if (track) {
+      track.onunmute = () => {
+        if (this.ctx && this.isAudioRunning) {
+          const st = this.ctx.state as string;
+          if (st === 'suspended' || st === 'interrupted') {
+            void this.ctx.resume().catch(() => {});
+          }
+        }
       };
+      if (opts.onEnded) {
+        const cb = opts.onEnded;
+        track.onended = () => {
+          this.stopInputDeviceByDeviceId(opts.deviceId);
+          cb(opts.deviceId, opts.label);
+        };
+      }
     }
 
     this.usbAudioStream = stream;
@@ -3980,6 +4117,9 @@ export class MixerAudioEngine {
     };
     audioEl.srcObject = dest.stream;
     audioEl.autoplay = true;
+    audioEl.defaultMuted = false;
+    audioEl.muted = false;
+    audioEl.volume = 1;
     let sinkSupported = false;
     let error: string | undefined;
     if (typeof audioEl.setSinkId === 'function' && deviceId && deviceId !== 'default') {

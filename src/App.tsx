@@ -2548,14 +2548,28 @@ export default function App() {
       try {
         const cardSpec = detectSoundcardSpec(labelHint || '');
         const isLegacyUsb = Boolean(cardSpec.isLegacyUsb);
-        const latencyCfg = resolveAudioLatencyConfig(effectiveProfile, effectiveBuffer, effectiveCustomMs);
+        const recLegacyProfile =
+          isLegacyUsb && !overrideLatency?.profile
+            ? getRecommendedLowLatencyProfile(labelHint || '')
+            : null;
+        const targetProfile: WinAudioProfile =
+          recLegacyProfile?.profile ?? effectiveProfile;
+        const targetBuffer: AudioBufferSize =
+          isLegacyUsb && effectiveBuffer === 0
+            ? (recLegacyProfile?.bufferSamples ?? 256)
+            : effectiveBuffer;
+        const targetCustomMs: number | null =
+          recLegacyProfile ? null : effectiveCustomMs;
+        const latencyCfg = resolveAudioLatencyConfig(targetProfile, targetBuffer, targetCustomMs);
         const idealCh = effectiveSplit === 'MULTI_CH' ? 8 : effectiveSplit === 'STEREO_SPLIT' ? 2 : 1;
         const targetSr =
-          isLegacyUsb && effectiveProfile === 'WASAPI_44K'
+          isLegacyUsb && targetProfile === 'WASAPI_44K'
             ? 44100
             : audioEngine.ctx?.sampleRate || latencyCfg.sampleRate;
         const idealLatency =
-          isLegacyUsb && effectiveBuffer === 0 ? 0.015 : latencyCfg.idealInputLatencySec;
+          isLegacyUsb && effectiveBuffer === 0
+            ? 256 / 44100
+            : latencyCfg.idealInputLatencySec;
 
         let stream: MediaStream;
         if (opts?.preOpenedStream && opts.preOpenedStream.active) {
@@ -2567,7 +2581,7 @@ export default function App() {
             exactDevice: true,
             channelCount: idealCh,
             sampleRate: targetSr,
-            latencySec: effectiveBuffer > 0 || effectiveCustomMs ? idealLatency : undefined,
+            latencySec: targetBuffer > 0 || targetCustomMs ? idealLatency : undefined,
           });
           try {
             stream = await withMediaTimeout(
@@ -2608,10 +2622,71 @@ export default function App() {
           openedStream = stream;
         }
 
-        // Step 2: Yield one frame so browser finishes painting before building Web Audio DSP graph
+        // Step 2: Lock AudioContext sampleRate & numeric buffer BEFORE creating/using DSP graph (Zero Resample)
+        const trackSr = Number(stream.getAudioTracks()[0]?.getSettings?.().sampleRate) || 0;
+        let lockProfile: WinAudioProfile = targetProfile;
+        let lockBuffer: AudioBufferSize = targetBuffer;
+        let lockCustomMs: number | null = targetCustomMs;
+        if (isLegacyUsb && trackSr === 44100) {
+          lockProfile = 'WASAPI_44K';
+          lockBuffer = effectiveBuffer > 0 ? effectiveBuffer : 256;
+          lockCustomMs = effectiveBuffer > 0 ? effectiveCustomMs : null;
+        } else if (isLegacyUsb && trackSr === 48000 && targetProfile === 'WASAPI_44K') {
+          lockProfile = 'ULTRA_LOW_LATENCY';
+          lockBuffer = effectiveBuffer > 0 ? effectiveBuffer : 256;
+          lockCustomMs = effectiveBuffer > 0 ? effectiveCustomMs : null;
+        }
+        const desiredSr =
+          trackSr === 44100 || trackSr === 48000
+            ? trackSr
+            : resolveAudioLatencyConfig(lockProfile, lockBuffer, lockCustomMs).sampleRate;
+        const shouldRecreateForRate =
+          Boolean(audioEngine.ctx) &&
+          Math.abs((audioEngine.ctx?.sampleRate || desiredSr) - desiredSr) > 200;
+
+        let outputsToReconnect: { deviceId: string; bus: OutputBusTarget }[] = [];
+        if (lockProfile !== winAudioProfile) setWinAudioProfile(lockProfile);
+        if (lockBuffer !== audioBufferSamples && (isLegacyUsb || overrideLatency?.bufferSamples !== undefined)) {
+          setAudioBufferSamples(lockBuffer);
+        }
+        if (isLegacyUsb && recLegacyProfile && customLatencyMs !== null) {
+          setCustomLatencyMs(null);
+        }
+
+        if (shouldRecreateForRate) {
+          const resetRes = await audioEngine.resetContextKeepingExternalStream(
+            lockProfile,
+            lockBuffer,
+            lockCustomMs,
+            stream,
+          );
+          outputsToReconnect = resetRes.activeOutputs;
+          await new Promise((r) => setTimeout(r, 90));
+        } else {
+          audioEngine.setWinAudioProfile(lockProfile, lockBuffer, lockCustomMs);
+        }
+
+        // Yield one frame so browser finishes painting before building Web Audio DSP graph
         await new Promise((r) => setTimeout(r, 0));
         const ctx = ensureAudio();
         void audioEngine.resumeAudio();
+        if (outputsToReconnect.length > 0) {
+          for (const out of outputsToReconnect) {
+            try {
+              const outRes = await audioEngine.startOutputSink(out.deviceId, out.bus);
+              if (!outRes.ok) {
+                setMultiOutputRoutes((prev) =>
+                  prev.map((r) => (r.deviceId === out.deviceId ? { ...r, enabled: false, error: outRes.error } : r)),
+                );
+              }
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : 'Lỗi kết nối lại Output';
+              setMultiOutputRoutes((prev) =>
+                prev.map((r) => (r.deviceId === out.deviceId ? { ...r, enabled: false, error: msg } : r)),
+              );
+            }
+          }
+        }
 
         const resolvedDeviceId =
           deviceId || stream.getAudioTracks()[0]?.getSettings?.().deviceId || `live-${chId}`;
@@ -2655,18 +2730,16 @@ export default function App() {
               : c,
           ),
         );
-        if (isLegacyUsb && routed.sampleRate === 44100 && winAudioProfile !== 'WASAPI_44K') {
-          setWinAudioProfile('WASAPI_44K');
-          audioEngine.setWinAudioProfile('WASAPI_44K');
-        }
         const chSpanLabel =
           routed.routedChannels.length > 1
             ? `CH${String(routed.routedChannels[0]).padStart(2, '0')}-CH${String(routed.routedChannels[routed.routedChannels.length - 1]).padStart(2, '0')}`
             : targetCh.code;
+        const lockSmp = lockBuffer > 0 ? lockBuffer : Math.round((ctx.sampleRate * Math.max(2, routed.latencyMs)) / 1000);
+        const lockMs = lockBuffer > 0 ? ((lockBuffer / ctx.sampleRate) * 1000).toFixed(1) : String(routed.latencyMs);
         pushPacketLog(
           'RX',
           isLegacyUsb ? 'USB-1.1' : 'WIN-USB',
-          `Routed ${labelHint || 'USB Audio'} (${(routed.sampleRate / 1000).toFixed(1)}kHz • ${routed.channelCount}CH • ${routed.latencyMs}ms) -> ${chSpanLabel} [SR:${ctx.sampleRate}]${routed.sampleRateMismatch ? ' [MISMATCH]' : ''}`,
+          `Routed ${labelHint || 'USB Audio'} (${(routed.sampleRate / 1000).toFixed(1)}kHz • ${routed.channelCount}CH • ${lockSmp} smp / ~${lockMs}ms) -> ${chSpanLabel} [SR:${ctx.sampleRate}]${routed.sampleRateMismatch ? ' [MISMATCH]' : ' [ZERO-RESAMPLE]'}`,
         );
         if (routed.sampleRateMismatch) {
           showToast(
@@ -2674,7 +2747,7 @@ export default function App() {
           );
         } else {
           showToast(
-            `Đã kết nối ${labelHint || 'USB Audio'} (${(routed.sampleRate / 1000).toFixed(1)}kHz • ${routed.channelCount}CH → ${chSpanLabel}${isLegacyUsb ? ' • Chống rè' : ''})`,
+            `Đã khóa ${labelHint || 'USB Audio'}: ${(ctx.sampleRate / 1000).toFixed(1)}kHz • ${lockSmp} smp (~${lockMs}ms) • Zero Resample → ${chSpanLabel}`,
           );
         }
         return {
@@ -5254,6 +5327,7 @@ export default function App() {
             slotId={fxPopupSlotId}
             slot={slot}
             allSlots={fxRackState.slots}
+            inputChannels={channels}
             fxChannel={fxCh}
             onClose={() => setFxPopupSlotId(null)}
             onSwitchSlot={(sid) => {
@@ -5278,10 +5352,6 @@ export default function App() {
             onOpenFullRack={(sid) => {
               setFxRackState((p) => ({ ...p, activeSlot: sid }));
               setActiveLcdPage('EFFECTS');
-            }}
-            onOpenChannelSettings={() => {
-              setSelectedChId(fxCh.id);
-              setPopupChId(fxCh.id);
             }}
           />
         );

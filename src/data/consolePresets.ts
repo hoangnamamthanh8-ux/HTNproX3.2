@@ -51,14 +51,14 @@ export const SOF_LABELS = [
 ];
 
 export const BANK_LAYERS: { id: BankLayerId; label: string }[] = [
-  { id: '1-12fx', label: '1-12+FX' },
+  { id: '1-12fx', label: 'HOME' },
   { id: '1-8', label: 'CH 1-8' },
   { id: '9-16', label: 'CH 9-16' },
   { id: '17-24', label: 'CH 17-24' },
   { id: '25-32', label: 'CH 25-32' },
-  { id: 'FX', label: 'FX RET' },
   { id: 'GRP', label: 'BUS 1-8' },
   { id: 'AUX', label: 'AUX/MON' },
+  { id: 'FX', label: 'FX RET' },
   { id: 'DCA', label: 'DCA 1-8' },
   { id: 'MATRIX', label: 'MATRIX' },
 ];
@@ -846,7 +846,7 @@ export const BASE_INPUT_PRESETS: {
   { code: 'CH05', name: 'BASS', group: 'music', color: 'cyan', fader: 81, gain: 12, hpfFreq: 30, fxSend: 0 },
   { code: 'CH06', name: 'E.GTR', group: 'music', color: 'cyan', fader: 75, gain: 9, hpfFreq: 85, fxSend: 0 },
   { code: 'CH07', name: 'KB', group: 'music', color: 'cyan', fader: 76, gain: 8, hpfFreq: 60, fxSend: 0 },
-  { code: 'CH08', name: 'LEAD', group: 'vocals', color: 'amber', fader: 85, gain: 16, hpfFreq: 100, fxSend: 8 },
+  { code: 'CH08', name: 'LEAD', group: 'vocals', color: 'amber', fader: 85, gain: 16, hpfFreq: 100, fxSend: 18 },
   { code: 'CH09', name: 'BGV1', group: 'vocals', color: 'amber', fader: 74, gain: 12, hpfFreq: 110, fxSend: 0 },
   { code: 'CH10', name: 'BGV2', group: 'vocals', color: 'amber', fader: 73, gain: 12, hpfFreq: 110, fxSend: 0 },
   { code: 'CH11', name: 'LPB L', group: 'music', color: 'cyan', fader: 74, gain: 8, hpfFreq: 40, fxSend: 0, inputSource: 'LPB L' },
@@ -937,10 +937,10 @@ export function createInitialChannels(): MixerChannel[] {
   }
 
   [
-    { id: 33, kind: 'fx' as const, code: 'FX1', name: 'REVERB', group: 'fx', color: 'purple' as const, fader: 36, gain: 0, hpfFreq: 140, fxSend: 0 },
-    { id: 34, kind: 'fx' as const, code: 'FX2', name: 'DELAY', group: 'fx', color: 'purple' as const, fader: 28, gain: 0, hpfFreq: 180, fxSend: 0 },
-    { id: 35, kind: 'fx' as const, code: 'FX3', name: 'CHORUS', group: 'fx', color: 'purple' as const, fader: 66, gain: 0, hpfFreq: 120, fxSend: 0 },
-    { id: 36, kind: 'fx' as const, code: 'FX4', name: 'PLATE/AMB', group: 'fx', color: 'purple' as const, fader: 66, gain: 0, hpfFreq: 140, fxSend: 0 },
+    { id: 33, kind: 'fx' as const, code: 'FX1', name: 'REVERB', group: 'fx', color: 'purple' as const, fader: 62, gain: 0, hpfFreq: 95, fxSend: 0 },
+    { id: 34, kind: 'fx' as const, code: 'FX2', name: 'DELAY', group: 'fx', color: 'purple' as const, fader: 58, gain: 0, hpfFreq: 85, fxSend: 0 },
+    { id: 35, kind: 'fx' as const, code: 'FX3', name: 'CHORUS', group: 'fx', color: 'purple' as const, fader: 66, gain: 0, hpfFreq: 100, fxSend: 0 },
+    { id: 36, kind: 'fx' as const, code: 'FX4', name: 'PLATE/AMB', group: 'fx', color: 'purple' as const, fader: 66, gain: 0, hpfFreq: 90, fxSend: 0 },
   ].forEach((c) => raw.push(c));
 
   for (let i = 1; i <= 8; i++) {

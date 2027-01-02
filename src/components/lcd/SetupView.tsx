@@ -836,7 +836,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                       <option value="ULTRA_LOW_LATENCY">Ultra-Low 48kHz (~2.7ms)</option>
                       <option value="LOW_LATENCY">Low-Latency 48kHz (5ms)</option>
                       <option value="WASAPI_48K">WASAPI 48kHz (10ms)</option>
-                      <option value="WASAPI_44K">USB 1.1 · 44.1kHz (Ổn định)</option>
+                      <option value="WASAPI_44K">UA-25EX / USB 1.1 · 44.1kHz</option>
                     </select>
                     <select
                       aria-label="Audio Buffer Size"

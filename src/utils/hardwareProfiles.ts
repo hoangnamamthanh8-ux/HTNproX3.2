@@ -97,7 +97,7 @@ const SOUNDCARD_MATCH_RULES: {
     tier: 'interface_stereo',
     recommendedProfile: 'WASAPI_44K',
     recommendedSplit: 'STEREO_SPLIT',
-    hint: 'USB 1.1 • Khớp công tắc mặt sau 44.1/48kHz • Buffer ổn định chống rè nghẹt',
+    hint: 'USB 1.1 • Khóa chuẩn 44.1kHz / 256 smp (~5.8ms) • Chống rè nghẹt & không resample',
     isLegacyUsb: true,
   },
   {

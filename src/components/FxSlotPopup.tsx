@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Power, RotateCcw, Sliders, Waves, X } from 'lucide-react';
+import { Activity, Power, RotateCcw, Waves, X } from 'lucide-react';
 import { audioEngine } from '../audio/audioEngine';
 import { X32_PLUGIN_CATALOG } from '../data/consolePresets';
 import { FxEqBand, FxEqBandType, FxSlotId, FxSlotState, MixerChannel } from '../types/mixer';
@@ -16,6 +16,7 @@ export interface FxSlotPopupProps {
   slotId: FxSlotId;
   slot: FxSlotState;
   allSlots?: Record<FxSlotId, FxSlotState>;
+  inputChannels?: MixerChannel[];
   fxChannel: MixerChannel;
   onClose: () => void;
   onSwitchSlot?: (slotId: FxSlotId) => void;
@@ -27,7 +28,6 @@ export interface FxSlotPopupProps {
   onUpdateReturnFader: (chId: number, pct: number) => void;
   onToggleReturnMute: (chId: number) => void;
   onOpenFullRack: (slotId: FxSlotId) => void;
-  onOpenChannelSettings?: () => void;
 }
 
 const BAND_COLORS = ['#38bdf8', '#a78bfa', '#34d399', '#facc15', '#fb7185', '#fb923c'] as const;
@@ -42,9 +42,9 @@ const EQ_TYPE_OPTIONS: { id: FxEqBandType; label: string }[] = [
 const EQ_FREQ_GRID = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
 const EQ_DB_GRID = [12, 6, 0, -6, -12];
 
-function createDefaultFxEqBands(ch?: MixerChannel): FxEqBand[] {
+function createDefaultFxEqBands(ch?: MixerChannel, engineLoCut?: number): FxEqBand[] {
   return [
-    { type: 'highpass', freq: Math.max(20, Math.min(1000, ch?.hpfFreq || 95)), gain: 0, q: 0.71 },
+    { type: 'highpass', freq: Math.max(20, Math.min(1000, engineLoCut ?? ch?.hpfFreq ?? 95)), gain: 0, q: 0.71 },
     { type: 'bell', freq: ch?.eqBands?.low?.freq || 250, gain: ch?.eqBands?.low?.gain ?? 0, q: 1.0 },
     { type: 'bell', freq: ch?.eqBands?.lomid?.freq || 630, gain: ch?.eqBands?.lomid?.gain ?? 0, q: 1.1 },
     { type: 'bell', freq: ch?.eqBands?.himid?.freq || 1600, gain: ch?.eqBands?.himid?.gain ?? 0, q: 1.3 },
@@ -307,6 +307,7 @@ export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
   slotId,
   slot,
   allSlots,
+  inputChannels,
   fxChannel,
   onClose,
   onSwitchSlot,
@@ -315,7 +316,6 @@ export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
   onUpdateReturnFader,
   onToggleReturnMute,
   onOpenFullRack,
-  onOpenChannelSettings,
 }) => {
   const [selectedBandIdx, setSelectedBandIdx] = useState(0);
   const [saveStamp, setSaveStamp] = useState(false);
@@ -344,10 +344,26 @@ export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
 
   const pluginDef = resolveX32PluginDef(X32_PLUGIN_CATALOG, slot.engine);
   const mergedParams = mergePluginParams(pluginDef, slot.pluginParams);
+  const engineLoCut = mergedParams.loCut ?? mergedParams.lowCut;
   const eqBands: FxEqBand[] = useMemo(
-    () => (Array.isArray(slot.eqBands) && slot.eqBands.length === 6 ? slot.eqBands : createDefaultFxEqBands(fxChannel)),
-    [slot.eqBands, fxChannel],
+    () =>
+      Array.isArray(slot.eqBands) && slot.eqBands.length === 6
+        ? slot.eqBands
+        : createDefaultFxEqBands(fxChannel, engineLoCut),
+    [slot.eqBands, fxChannel, engineLoCut],
   );
+  const activeSenders = useMemo(() => {
+    if (!inputChannels || slotId > 4) return [];
+    const idx = slotId - 1;
+    return inputChannels
+      .filter((c) => c.kind === 'input')
+      .map((c) => {
+        const pct = Array.isArray(c.sends) && c.sends.length > idx ? c.sends[idx] : idx === 0 ? c.fxSend : 0;
+        return { id: c.id, code: c.code, name: c.name, pct: Math.round(pct || 0), mute: c.mute, fader: c.fader };
+      })
+      .filter((s) => s.pct > 0)
+      .sort((a, b) => b.pct - a.pct);
+  }, [inputChannels, slotId]);
   const activeBand = eqBands[selectedBandIdx] ?? eqBands[0];
   const activeColor = BAND_COLORS[selectedBandIdx] ?? BAND_COLORS[0];
 
@@ -378,28 +394,32 @@ export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
       const b3 = nextBands[3];
       const b4 = nextBands[4];
       const b5 = nextBands[5];
+      // Route Band 1 low-cut directly to the FX engine's internal loCut (no duplicate return HPF).
+      // Only enable return-channel EQ when at least one band has non-zero gain so flat EQ is truly bypassed.
+      const hasNonZeroEq = [b1, b2, b3, b5].some((b) => Math.abs(b.gain) >= 0.1);
+      const hasNotch = (b4.type === 'notch' || b4.type === 'bell') && Math.abs(b4.gain) >= 0.2;
+      const loCutHz = Math.round(clamp(b0.freq, 20, 1000));
       const patch: Partial<MixerChannel> = {
-        eqOn: true,
-        hpfOn: b0.type === 'highpass',
-        hpfFreq: Math.round(clamp(b0.freq, 20, 1000)),
+        eqOn: hasNonZeroEq,
+        hpfOn: false,
+        hpfFreq: loCutHz,
         eqBands: {
           low: { freq: Math.round(b1.freq), gain: Number(b1.gain.toFixed(1)) },
           lomid: { freq: Math.round(b2.freq), gain: Number(b2.gain.toFixed(1)) },
           himid: { freq: Math.round(b3.freq), gain: Number(b3.gain.toFixed(1)) },
           high: { freq: Math.round(b5.freq), gain: Number(b5.gain.toFixed(1)) },
         },
-        fbeNotches:
-          (b4.type === 'notch' || b4.type === 'bell') && Math.abs(b4.gain) >= 0.2
-            ? [
-                {
-                  freq: Math.round(b4.freq),
-                  q: Number(clamp(b4.q, 0.5, 16).toFixed(2)),
-                  gain: Number(clamp(b4.gain, -12, 12).toFixed(1)),
-                  active: true,
-                  source: 'fbe',
-                },
-              ]
-            : [],
+        fbeNotches: hasNotch
+          ? [
+              {
+                freq: Math.round(b4.freq),
+                q: Number(clamp(b4.q, 0.5, 16).toFixed(2)),
+                gain: Number(clamp(b4.gain, -12, 12).toFixed(1)),
+                active: true,
+                source: 'fbe',
+              },
+            ]
+          : [],
       };
       onUpdateFxChannel(fxChannel.id, patch);
     },
@@ -409,11 +429,18 @@ export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
   const updateEqBand = useCallback(
     (idx: number, patch: Partial<FxEqBand>) => {
       const next = eqBands.map((b, i) => (i === idx ? { ...b, ...patch } : b));
-      onUpdateSlot(slotId, { eqBands: next });
+      const slotPatch: Partial<FxSlotState> = { eqBands: next };
+      if (idx === 0 && typeof patch.freq === 'number') {
+        const def = resolveX32PluginDef(X32_PLUGIN_CATALOG, slot.engine);
+        const curParams = mergePluginParams(def, slot.pluginParams);
+        const loKey = def.params.some((p) => p.key === 'loCut') || curParams.loCut !== undefined ? 'loCut' : 'lowCut';
+        slotPatch.pluginParams = { ...curParams, [loKey]: Math.round(clamp(patch.freq, 20, 1000)) };
+      }
+      onUpdateSlot(slotId, slotPatch);
       syncEqToChannelDsp(next);
       pulseSaved();
     },
-    [eqBands, onUpdateSlot, pulseSaved, slotId, syncEqToChannelDsp],
+    [eqBands, onUpdateSlot, pulseSaved, slot.engine, slot.pluginParams, slotId, syncEqToChannelDsp],
   );
 
   const handleResetEq = () => {
@@ -425,7 +452,13 @@ export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
       { type: 'notch', freq: 4470, gain: 0, q: 6.0 },
       { type: 'highshelf', freq: 9800, gain: 0, q: 0.8 },
     ];
-    onUpdateSlot(slotId, { eqBands: flat });
+    const def = resolveX32PluginDef(X32_PLUGIN_CATALOG, slot.engine);
+    const curParams = mergePluginParams(def, slot.pluginParams);
+    const loKey = def.params.some((p) => p.key === 'loCut') || curParams.loCut !== undefined ? 'loCut' : 'lowCut';
+    onUpdateSlot(slotId, {
+      eqBands: flat,
+      pluginParams: { ...curParams, [loKey]: 95 },
+    });
     syncEqToChannelDsp(flat);
     pulseSaved();
   };
@@ -518,12 +551,13 @@ export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
             ctx.fillText(db > 0 ? `+${db}` : `${db}`, plotX - 5, y + 3);
           }
 
-          // Real Web Audio RTA spectrum from FX return channel analyser
-          const analyser =
-            audioEngine.isAudioRunning
-              ? audioEngine.chains.get(fxChannel.id)?.analyser ||
-                (slotId <= 4 ? audioEngine.fxSlotInputAnalysers[slotId as 1 | 2 | 3 | 4] : null)
+          // Real Web Audio RTA spectrum: prefer pre-fader FX send input bus so incoming CH sends remain visible
+          const retAnalyser = audioEngine.isAudioRunning ? audioEngine.chains.get(fxChannel.id)?.analyser || null : null;
+          const inAnalyser =
+            audioEngine.isAudioRunning && slotId <= 4
+              ? audioEngine.fxSlotInputAnalysers[slotId as 1 | 2 | 3 | 4] || null
               : null;
+          const analyser = inAnalyser || retAnalyser;
           let peakNorm = 0;
           if (analyser && audioEngine.ctx) {
             const binCount = analyser.frequencyBinCount;
@@ -809,6 +843,29 @@ export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
               <span>0 (double-click)</span>
               <span>+10 dB</span>
             </div>
+            {inputChannels && slotId <= 4 && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-sky-400/15 pt-2 text-[10.5px]">
+                <span className="font-black tracking-[.12em] text-cyan-400">CH GỬI VÀO FX{slotId}:</span>
+                {activeSenders.length === 0 ? (
+                  <span className="font-semibold text-amber-300/90">
+                    Chưa có kênh nào gửi (tăng Send FX{slotId} trên CH)
+                  </span>
+                ) : (
+                  activeSenders.slice(0, 6).map((s) => (
+                    <span
+                      key={s.id}
+                      className={`rounded-md border px-1.5 py-0.5 font-bold tabular-nums ${
+                        s.mute || s.fader <= 0
+                          ? 'border-rose-400/35 bg-rose-500/10 text-rose-300'
+                          : 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                      }`}
+                    >
+                      {s.code} {s.pct}%{s.mute ? ' (MUTE)' : ''}
+                    </span>
+                  ))
+                )}
+              </div>
+            )}
           </div>
 
           {/* EQ 6-Band Interactive Card */}
@@ -1027,18 +1084,6 @@ export const FxSlotPopup: React.FC<FxSlotPopupProps> = ({
             {saveStamp ? `✓ Đã lưu thông số FX${slotId}` : `● Tự động lưu FX${slotId}`}
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {onOpenChannelSettings && (
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenChannelSettings();
-                  onClose();
-                }}
-                className="flex items-center gap-1 rounded-xl border border-sky-400/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-extrabold text-sky-100 hover:bg-sky-500/25 cursor-pointer"
-              >
-                <Sliders size={13} /> Cài đặt kênh
-              </button>
-            )}
             <button
               type="button"
               onClick={() => {

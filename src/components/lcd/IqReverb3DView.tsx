@@ -93,17 +93,17 @@ interface FxFaderStudioConfig {
 
 const DEFAULT_STUDIO_CONFIG_BASE: Omit<FxFaderStudioConfig, 'mode' | 'irId'> = {
   inGainDb: 0,
-  earlyMixPct: 36,
-  layer2MixPct: 18,
+  earlyMixPct: 0,
+  layer2MixPct: 0,
   modRatePct: 22,
   modDepthPct: 16,
-  satDrivePct: 12,
+  satDrivePct: 0,
   compThrPct: 64,
   gateThrPct: 14,
-  lowShelfDb: -2,
-  midPeakDb: -1.5,
+  lowShelfDb: 0,
+  midPeakDb: 0,
   midPeakFreqHz: 2600,
-  highShelfDb: -3,
+  highShelfDb: 0,
   envAttackPct: 6,
   envHoldPct: 28,
   envDecayPct: 72,
@@ -112,8 +112,8 @@ const DEFAULT_STUDIO_CONFIG_BASE: Omit<FxFaderStudioConfig, 'mode' | 'irId'> = {
   duckReleaseMs: 260,
   posX: 0,
   posY: 0.42,
-  stereoWidthPct: 115,
-  delayToReverbPct: 28,
+  stereoWidthPct: 100,
+  delayToReverbPct: 0,
 };
 
 function createDefaultFxFaderConfigs(): Record<1 | 2 | 3 | 4, FxFaderStudioConfig> {

@@ -349,17 +349,25 @@ export const MasterDock: React.FC<MasterDockProps> = React.memo(({
                 ? 'is-green'
                 : 'is-cyan'
               : '';
+            const showDividerAfter = b.id === '1-12fx' || b.id === '25-32';
             return (
-              <button
-                key={b.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => onSelectBankLayer(b.id)}
-                className={`fd4d-btn px-2.5 py-0.5 text-[8.5px] font-extrabold shrink-0 whitespace-nowrap ${activeCls}`}
-              >
-                {b.label}
-              </button>
+              <div key={b.id} className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => onSelectBankLayer(b.id)}
+                  className={`fd4d-btn px-2.5 py-0.5 text-[8.5px] font-extrabold shrink-0 whitespace-nowrap ${activeCls}`}
+                >
+                  {b.label}
+                </button>
+                {showDividerAfter && (
+                  <span
+                    aria-hidden="true"
+                    className="h-4 w-px bg-slate-600/60 mx-0.5 shrink-0"
+                  />
+                )}
+              </div>
             );
           })}
           <span className="ml-1 hidden sm:inline-flex items-center gap-1 text-[7px] font-mono-tech font-extrabold text-emerald-300 tracking-wider shrink-0">
